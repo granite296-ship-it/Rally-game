@@ -885,17 +885,17 @@ export class DestructionWorld {
     }
     if (b.solving) {
       if (b.local) { const t0 = performance.now(); let s; do s = b.local.next(); while (!s.done && performance.now() - t0 < budget); if (s.done) { b.local = null; b.counting = true; } return; }
-      if (b.counting) { if (!b.solver.iterate(budget)) return; const u = b.solver.utilization(); b.answer = { u, fail: b.solver.failing(u), seat: b.solver.seat, iter: b.solver.iter }; b.counting = false; }
+      if (b.counting) { if (!b.solver.iterate(budget)) return; const u = b.solver.utilization(); b.answer = { u, fail: b.solver.failing(u), seat: null, iter: b.solver.iter }; b.counting = false; }
       if (!b.answer) return;
-      const { u, fail, seat } = b.answer, bonds = b.solving.bonds; b.iters = b.answer.iter;
+      const { u, fail } = b.answer, seat = b.answer.seat || fail.map((i) => b.solver.seat[i]), bonds = b.solving.bonds; b.iters = b.answer.iter;
       b.solving = b.answer = null;
       // сильно перегруженное рвётся сразу; слегка перегруженное — только если соседи не разгрузили его к следующему расчёту
-      const turn = b.turn = (b.turn || 0) + 1, mark = (i) => (bonds[i].joint ? bonds[i].ref[0] : bonds[i].ref), hard = fail.filter((i) => u[i] > 1.7 || mark(i).over === turn - 1);
+      const turn = b.turn = (b.turn || 0) + 1, mark = (i) => (bonds[i].joint ? bonds[i].ref[0] : bonds[i].ref), hard = fail.some((i) => u[i] > 1.7), old = [...fail].map((i) => mark(i).over === turn - 1);
       for (const i of fail) mark(i).over = turn;
-      for (const i of hard.length ? hard : fail) {
-        const B = bonds[i];
+      for (let k = 0; k < fail.length; k++) {
+        const i = fail[k], B = bonds[i]; if (hard && !(u[i] > 1.7 || old[k])) continue;
         if (B.joint ? !B.ref.some((w) => w.ok) : B.ref.broken) continue;
-        Building.breakBond(B, seat[i] === 1);
+        Building.breakBond(B, seat[k] === 1);
         if (B.A > 0.08) this.hooks.crack({ pos: b.toWorld(B.c), area: B.A });
       }
       for (const el of b.elements) { el.extra *= 0.35; if (!el.pristine) for (const c of el.cells) c.extra *= 0.35; }

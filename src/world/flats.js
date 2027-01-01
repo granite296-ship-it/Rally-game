@@ -33,7 +33,7 @@ export function furnish(B, rng, { kind, x0, x1, y, side: s, z: z0, z0: za, to, l
     const wall = (d) => (to > 0 ? x1 - d : x0 + d); put(F.tub(), wall(0.36), za + 0.82, 0);
     put(F.toilet(), (to > 0 ? x0 : x1) + to * 0.3, -TI / 2 - 0.36, Math.PI); if (w > 1.6 && rng() < 0.8) put(F.washer(), (to > 0 ? x0 : x1) + to * 0.34, za + 0.3, 0); return;
   }
-  if (kind === 'lobby') { if (rng() < 0.8) put(F.shoes(wood()), cx + (rng() < 0.5 ? -0.5 : 0.35), TI / 2 + 1.55 + 0.05, Math.PI); return; }
+  if (kind === 'lobby') { if (rng() < 0.8) put(F.shoes(wood()), r.sx, TI / 2 + 0.17, 0); return; } // у средней стены, чтобы не загородить дверь на кухню
   const side = rng() < 0.5 ? -1 : 1, wall = (d) => (side < 0 ? x0 + d : x1 - d), far = (d) => (side < 0 ? x1 - d : x0 + d), yawIn = side < 0 ? Math.PI / 2 : -Math.PI / 2;
   const near = side < 0 ? near0 : far0, opp = side < 0 ? far0 : near0;
   /** Повесить на стену el у координаты x: коробки даны в мировых осях дома. */

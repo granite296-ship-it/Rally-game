@@ -266,7 +266,7 @@ export function buildPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
       // комнаты под мебель: [вид, сторона, начало по z]
       const room = (kind, side, z) => rooms.push({ kind, side, z, x0: xa, x1: xb, y: y0, i, f });
       if (k === 0 || k === 4) { room('hall', 1, 0); room('bed', -1, k === 4 ? WET : 0); }
-      else if (k === 2) room('kitchen', -1, PIT); else { room('kitchen', 1, WET); room(k === 3 ? 'studio' : 'bed', -1, WET); rooms.push({ kind: 'lobby', x0: xa, x1: xb, y: y0, left: k === 1 }); }
+      else if (k === 2) room('kitchen', -1, PIT); else { room('kitchen', 1, WET); room(k === 3 ? 'studio' : 'bed', -1, WET); rooms.push({ kind: 'lobby', x0: xa, x1: xb, y: y0, sx: at(s, k === 1 ? 5.35 : 10.6) }); }
     }
   }
   // --- лестничные клетки -------------------------------------------------------------------------------
@@ -298,7 +298,8 @@ export function buildPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
       flight(xb - wF, xb, y + H / 2, H / 2, 9, -1);
       // перила: стойки и поручень по ступеням
       const g = [];
-      for (let k = 0; k <= 8; k++) { const t = k / 8, zz = Z0 + (Z1 - Z0) * t, h = y + (H / 2) * t; g.push([cx - 0.06, h + 0.45, zz, 0.018, 0.9, 0.018, L.METAL, 0x4c5a55]); if (k < 8) g.push([cx - 0.06, h + 0.9 + H / 32, zz + (Z1 - Z0) / 16, 0.05, H / 16 + 0.03, 0.31, L.WOOD, 0x6e3b26]); }
+      for (let k = 0; k <= 8; k++) { const t = k / 8; g.push([cx - 0.06, y + (H / 2) * t + 0.45, Z0 + (Z1 - Z0) * t, 0.018, 0.9, 0.018, L.METAL, 0x4c5a55]); }
+      for (let k = 0; k < 20; k++) { const t = (k + 0.5) / 20; g.push([cx - 0.06, y + (H / 2) * t + 0.92, Z0 + (Z1 - Z0) * t, 0.045, H / 40 + 0.035, (Z1 - Z0) / 20 + 0.006, L.WOOD, 0x6e3b26]); }
       up.decor.push({ boxes: g, anchors: [[Z1 - 2.4, 0.05], [Z1 - 3.6, 0.6]], need: 1, kind: 'rail' });
       // мусоропровод: ствол в углу площадки, через этаж — клапан
       const px = at(s, 6.62), pz = 5.62, l = half.toLocal([px, y + H / 2, pz]), pipe = [];

@@ -14,6 +14,7 @@ varying float vEdge; varying vec2 vTuv; varying vec3 vRest; varying vec3 vVisP; 
 `;
 const FPARS = /* glsl */`
 uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform vec2 uScale[20];
+vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
 uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick, uSnow, uLamp; uniform vec3 uBounce;
 vec3 gNrm; float gVis; float gPit; vec3 gGlow;
 float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
@@ -93,6 +94,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         vec2 tuv = vTuv * uScale[li];
         vec4 ta = texture(uAlbedo, vec3(tuv, lay)); ta.rgb *= ta.rgb;
         vec4 tn = texture(uNormal, vec3(tuv, lay));
+        if (li == 0 || li == ${L.MOSAIC} || li == ${L.SILICATE} || li == ${L.REDBRICK} || li == ${L.ROOF}) ta.rgb = even(ta.rgb, vec3(tuv, lay), .85);
         if (li == ${L.METAL}) ta.rgb = mix(vec3(.72,.71,.70), ta.rgb, .40 + .60*smoothstep(.66, .84, n2(vRest.xy*.9 + vRest.z*.7)*.8 + fine*.3)); // ржавчина пятнами кое-где, а не на каждом холодильнике
         vec3 col = ta.rgb; if (li != 1) col *= tint;
         if (li == 1) { // в бетоне на изломе виден щебень: камешки 1–3 см разного цвета, часть выпала и оставила лунки

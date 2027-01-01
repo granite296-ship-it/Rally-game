@@ -90,13 +90,14 @@ export class Environment {
         .replace('#include <common>', `#include <common>
           varying vec2 vW; varying vec4 vG; varying float vY; uniform sampler2D uDug; uniform float uDusty, uSnow, uGreen; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform sampler2D uSplat; uniform sampler2D uMarks; uniform sampler2D uMirror; uniform mat4 uMirrorM; uniform float uMirrorOn, uMirrorLod, uT;
           vec4 gA, gN; float gWet; const vec2 wetT = vec2(.475,.445);
-          void lay(inout vec4 a, inout vec4 n, vec3 p, float w){ vec4 q=texture(uAlbedo,p); q.rgb*=q.rgb; a=mix(a,q,w); n=mix(n,texture(uNormal,p),w); }`)
+          vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
+          void lay(inout vec4 a, inout vec4 n, vec3 p, float w){ if (w<.003) return; vec4 q=texture(uAlbedo,p); q.rgb=even(q.rgb*q.rgb,p,.8); a=mix(a,q,w); n=mix(n,texture(uNormal,p),w); }`)
         .replace('#include <map_fragment>', `
           if (vG.w < .0005) { vec2 du=(vW-vec2(${Terrain.AREA[0]}.,${Terrain.AREA[1]}.))/vec2(${Terrain.AREA[2]}.,${Terrain.AREA[3]}.); if (all(greaterThan(du,vec2(0.)))&&all(lessThan(du,vec2(1.)))&&texelFetch(uDug,ivec2(du*vec2(${Terrain.AREA[4]}.,${Terrain.AREA[5]}.)),0).r>.5) discard; } // этот квадрат перерыт, у него своя сетка
           vec2 su = vW/${SPAN}.+.5; float nz = texture(uAlbedo, vec3(vW*.31,1.)).g, mz = texture(uAlbedo, vec3(vW*.021,0.)).g, m2 = texture(uAlbedo, vec3(vW*.11+.3,0.)).g;
           vec3 sp = texture(uSplat, su + (vec2(nz, texture(uAlbedo, vec3(vW.yx*.31,1.)).g)-.6)*.006).rgb;
           if (abs(su.x-.5)>.497 || abs(su.y-.5)>.497) sp = vec3(0.);
-          gA = texture(uAlbedo, ${sc('GRASS')}); gA.rgb*=gA.rgb; gN = texture(uNormal, ${sc('GRASS')}); { float lu=dot(gA.rgb,vec3(.3,.6,.1)); gA.rgb=mix(gA.rgb,vec3(.38,.86,.16)*lu*1.05,uGreen*.88); }
+          gA = texture(uAlbedo, ${sc('GRASS')}); gA.rgb=even(gA.rgb*gA.rgb, ${sc('GRASS')}, .85); gN = texture(uNormal, ${sc('GRASS')}); { float lu=dot(gA.rgb,vec3(.3,.6,.1)); gA.rgb=mix(gA.rgb,vec3(.38,.86,.16)*lu*1.05,uGreen*.88); }
           lay(gA, gN, ${sc('LEAVES')}, smoothstep(.50,.66,m2 + (nz-.6)*.5)*.85*(1.-uGreen)*(1.-uSnow)); // осенью листва лежит пятнами
           float eject = smoothstep(.30,.62,vG.w + (nz-.6)*.9 + (mz-.53)*.8); sp = mix(sp, vec3(0.,0.,1.), eject);
           lay(gA, gN, ${sc('DIRT')}, smoothstep(.3,.7,sp.b + (nz-.55)*.9)); gA.rgb *= mix(vec3(1.), vec3(.50,.43,.36), eject);

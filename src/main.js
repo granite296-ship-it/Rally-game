@@ -640,7 +640,7 @@ class Game {
     this.hurt = (this.hurt || 0) * Math.exp(-dt * 0.9);
     const U = this.post.grade.uniforms; U.uHurt.value = this.hurt;
     // глаз привыкает: в тёмной комнате картинка светлеет, на улице возвращается
-    const c = cam.position, want = clamp(Math.max(0.035, this.skyAt(c.x, c.y, c.z)) ** -0.55, 1, 3.2);
+    const c = cam.position, want = clamp(Math.max(0.035, this.skyAt(c.x, c.y, c.z)) ** -0.62, 1, 4.4);
     this.expo = first ? want : lerp(this.expo, want, 1 - Math.exp(-dt * (want > this.expo ? 1.3 : 2.6)));
     U.uExp.value = this.expo * MOOD.expo * this.settings.v.bright / 100;
     this.shockwave(sim);
