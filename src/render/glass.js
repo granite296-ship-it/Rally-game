@@ -68,7 +68,7 @@ function litter() {
 export class Shards {
   /** floor(x, z) — высота земли, sky(x, y, z) — сколько неба видно оттуда. */
   constructor({ scene, world, R, floor, sky, time }) {
-    Object.assign(this, { scene, world, floor, sky, time }); this.cells = new Map(); this.total = 0; this.max = 5000; this.zones = []; this.todo = []; this.born = null; this.ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 }); this.skip = undefined; this.turn = 0;
+    Object.assign(this, { scene, world, floor, sky, time }); this.cells = new Map(); this.total = 0; this.max = 5000; this.zones = []; this.todo = []; this.born = null; this.ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 }); this.skip = undefined; this.turn = 0; this.firm = R.QueryFilterFlags.EXCLUDE_DYNAMIC; this.at = [0, 0]; // на падающие и шаткие обломки стекло не ложится: они уедут, а оно повиснет
     this.base = litter(); this.mat = this.paint(); this.page('warm', 0, 0).mesh.frustumCulled = false; // шейдер собирается до игры
   }
 
@@ -125,7 +125,7 @@ export class Shards {
   /** Место кончилось: убираем одну россыпь там, где их много и далеко. */
   spare() { let best = null, top = -1; for (const c of this.cells.values()) { const q = c.n * (1 + (c.d || 0) / 30); if (c.n && q > top) { top = q; best = c; } } if (best) this.drop(best, (R1() * best.n) | 0); }
 
-  cast(x, y, z, dx, dy, dz, l) { const r = this.ray; r.origin.x = x; r.origin.y = y; r.origin.z = z; r.dir.x = dx; r.dir.y = dy; r.dir.z = dz; return this.world.castRayAndGetNormal(r, l, true, undefined, undefined, undefined, this.skip); }
+  cast(x, y, z, dx, dy, dz, l) { const r = this.ray; r.origin.x = x; r.origin.y = y; r.origin.z = z; r.dir.x = dx; r.dir.y = dy; r.dir.z = dz; return this.world.castRayAndGetNormal(r, l, true, this.firm, undefined, undefined, this.skip); }
 
   /** Горсть полетела из точки w со скоростью v: находим, где и когда она ляжет. false — улетела за карту. */
   throw(w, v, { pane = 1, size = 1, r = 0 } = {}) {
@@ -134,7 +134,8 @@ export class Shards {
       const dx = vx * dt, dy = vy * dt - (G / 2) * dt * dt, dz = vz * dt, l = Math.hypot(dx, dy, dz) || 1e-6, h = this.cast(x, y, z, dx / l, dy / l, dz / l, l), g = this.floor(x + dx, z + dz);
       if (h && h.timeOfImpact > 1e-4) {
         const k = h.timeOfImpact / l, n = h.normal; x += dx * k; y += dy * k; z += dz * k; t += dt * k;
-        if (n.y > 0.55) return this.land([x, y + 0.004, z], w, t, r || clamp(0.3 + t * 0.55, 0.4, 1.3), pane, [n.x, n.y, n.z], size);
+        if (n.y > 0.82) return this.land([x, y + 0.004, z], w, t, r || clamp(0.3 + t * 0.55, 0.4, 1.3), pane, [n.x, n.y, n.z], size);
+        if (n.y > 0.3) { x += n.x * 0.05; y += 0.03; z += n.z * 0.05; vx = vx * 0.3 + n.x * 1.6; vz = vz * 0.3 + n.z * 1.6; vy = -0.4; continue; } // с наклонного съезжает
         const q = vx * n.x + vy * n.y + vz * n.z; vx = (vx - 1.25 * q * n.x) * 0.45; vy = Math.min(0, vy) * 0.6; vz = (vz - 1.25 * q * n.z) * 0.45; x += n.x * 0.04; z += n.z * 0.04; continue;
       }
       x += dx; y += dy; z += dz; t += dt; vy -= G * dt; vx *= 0.985; vz *= 0.985;
@@ -144,8 +145,23 @@ export class Shards {
   }
   /** Легла на узкое — подоконник, балкон, край плиты: сгребаем в кучку, чтобы осколки не повисли в воздухе. */
   land(p, w, t, r, pane, n, size) {
-    if (p[1] > this.floor(p[0], p[2]) + 0.1) for (let i = 0; i < 4; i++) { const a = i * 1.5708 + 0.4, h = this.cast(p[0] + Math.cos(a) * r * 0.9, p[1] + 0.25, p[2] + Math.sin(a) * r * 0.9, 0, -1, 0, 0.6); if (!h || h.timeOfImpact < 0.02) { r *= 0.62; if (r < 0.16) break; } }
+    if (p[1] > this.floor(p[0], p[2]) + 0.1) r = this.seat(p, r);
     this.put(p, w, t, r, pane, n, size); return true;
+  }
+  /** Насколько широко россыпь может лежать здесь: щупаем края, пока под ними не окажется опора на той же высоте. */
+  seat(p, r) {
+    for (let m = 0; m < 5 && r > 0.1; m++) { let ok = true; for (let i = 0; i < 4 && ok; i++) { const a = i * 1.5708 + 0.4 + m * 0.5, h = this.cast(p[0] + Math.cos(a) * r, p[1] + 0.2, p[2] + Math.sin(a) * r, 0, -1, 0, 0.32); ok = !!h && h.timeOfImpact > 0.02; } if (ok) break; r *= 0.66; }
+    return Math.max(0.07, r);
+  }
+  /** Обход: что бы ни случилось с опорой, через пару секунд стекло это заметит и упадёт или соберётся в кучку. */
+  patrol(k) {
+    const K = this.rota && this.rota.size === this.cells.size ? this.rota : (this.rota = { size: this.cells.size, list: [...this.cells.values()] }); if (!K.list.length) return;
+    for (let m = 90; k > 0 && m > 0; m--) { // k — сколько раз можно пощупать, m — сколько просмотреть
+      const c = K.list[this.at[0] % K.list.length]; if (c.key === 'warm' || (c.d ?? 0) > 60 || this.at[1] >= c.n) { this.at[0] = (this.at[0] + 1) % K.list.length; this.at[1] = 0; continue; }
+      const i = this.at[1]++, A = c.a.array, o = i * 15, x = A[o], y = A[o + 1], z = A[o + 2], r = A[o + 8]; if (this.time.value - A[o + 7] < A[o + 3] + 0.1 || y < this.floor(x, z) + 0.1) continue;
+      k--; const h = this.cast(x, y + 0.12, z, 0, -1, 0, 0.3); if (!h) { this.again(c, i, [0, 0, 0]); this.at[1]--; continue; }
+      if (r > 0.1) { const a = R1() * 6.28, e = this.cast(x + Math.cos(a) * r * 0.9, y + 0.2, z + Math.sin(a) * r * 0.9, 0, -1, 0, 0.34); if (!e) { A[o + 8] = this.seat([x, y, z], r * 0.8); c.a.needsUpdate = true; } }
+    }
   }
 
   /** Окно вылетело: w — середина, v — куда толкнуло, k — доля от обычного (когда окон летит сразу много). Большая часть по ходу волны, остальное осыпается назад. */
@@ -164,7 +180,7 @@ export class Shards {
     }
   }
   /** Поднять россыпь и бросить заново. */
-  again(c, k, v) { const A = c.a.array, o = k * 15, w = [A[o], A[o + 1] + 0.06, A[o + 2]], opt = { pane: A[o + 8], size: A[o + 14] }; this.drop(c, k); this.throw(w, v, opt); }
+  again(c, k, v) { const A = c.a.array, o = k * 15, w = [A[o], A[o + 1] + 0.06, A[o + 2]], opt = { pane: A[o + 9], size: A[o + 14] }; this.drop(c, k); this.throw(w, v, opt); }
   /** Взрыв разметает то, что уже лежит рядом. */
   blow(P, r) { const L = []; this.near(P[0], P[1], P[2], r, (c, k, d) => { if (L.length < 40) L.push([c, k, d]); }); L.sort((a, b) => b[1] - a[1]); for (const [c, k, d] of L) { const A = c.a.array, o = k * 15, l = Math.max(0.3, d), s = 9 * (1 - d / r) + 2; this.again(c, k, [((A[o] - P[0]) / l) * s, rr(1, 3.5), ((A[o + 2] - P[2]) / l) * s]); } }
   /** Здесь пропала опора: проверим, на чём теперь лежит стекло. */
@@ -173,7 +189,7 @@ export class Shards {
   /** Раскладка идёт очередью: окна бьются сразу, а куда упало стекло, досчитываем по миллисекунде за кадр. */
   update(dt, cam) {
     const t0 = performance.now(); while (this.todo.length && performance.now() - t0 < 1) { const [w, a, b, v, k, t] = this.todo.shift(); this.born = t; this.spread(w, a, b, v, k); } this.born = null;
-    let left = 14;
+    this.patrol(8); let left = 14;
     for (let i = this.zones.length - 1; i >= 0; i--) {
       const q = this.zones[i]; if ((q.t -= dt) > 0 || left <= 0) continue; const L = [];
       this.near(q.x, q.y, q.z, q.r, (c, k) => { if (left-- > 0) { const A = c.a.array, o = k * 15, h = this.cast(A[o], A[o + 1] + 0.12, A[o + 2], 0, -1, 0, 0.4); if (!h && A[o + 1] > this.floor(A[o], A[o + 2]) + 0.15) L.push([c, k]); } });

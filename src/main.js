@@ -52,7 +52,6 @@ import { Aftermath } from './aftermath.js';
 const AIM_FOV = 14; // поле зрения ПГО-7 — 13°; у оружия со своим прицелом — gun.zoom
 
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
-const CLOTHS = [0xe9e4d8, 0xd8c8a4, 0xb98d7a, 0x9db0a4, 0xe8e8ee, 0xc7a86a, 0xa44a3c];
 const PAPER = new Set([L.WALLPAPER_A, L.WALLPAPER_B]);
 
 const $ = (id) => document.getElementById(id);
@@ -212,7 +211,7 @@ class Game {
       detach: (k) => { const p = k.toWorld(k.origin); this.fx.dust(...p, 0, -0.5, 0, clamp(k.vol * 0.35, 0.3, 2.2), dustC[k.cells.values().next().value.el.reinf ? 'concrete' : 'brick']); },
       // стекло сыплется в обе стороны: наружу кучей под окно, внутрь — по комнате
       glass: (g, b, w, left, P) => {
-        const d = this.camera.position.distanceTo(this.v3.set(...w)); V(b).breakGlass(g, left); if (d < 90) this.audio.glass(w); if (left === 0.04) return; if (P && d < 80) this.curtain(g, b);
+        const d = this.camera.position.distanceTo(this.v3.set(...w)); V(b).breakGlass(g, left); if (d < 90) this.audio.glass(w); if (left === 0.04) return;
         let v = [0, 0.2, 0]; if (P) { const x = w[0] - P[0], y = w[1] - P[1], z = w[2] - P[2], l = Math.max(1, Math.hypot(x, y, z)), q = clamp(28 / l, 0.6, 8.5); v = [(x / l) * q, (y / l) * q * 0.4 + 0.3, (z / l) * q]; }
         this.shards.burst(w, g.w, g.h, v, clamp(1.5 - d / 70, 0.5, 1) / (1 + this.storm++ / 260)); if (d > 26) return; // вблизи ещё и отдельные куски: они отскакивают и звенят
         const n = clamp(Math.round((g.w * g.h * 16) / (1 + this.storm / 12)), 2, 22), sp = Math.max(g.w, g.h) * 0.42;
@@ -224,13 +223,6 @@ class Game {
       decorBroken: (d, w) => this.spill(d.name || d.kind, w, {}),
       struck: (h, J, p) => this.env.struck(h, J, p),
     };
-  }
-
-  /** Штору выносит наружу через выбитое окно. */
-  curtain(g, b) {
-    const o = g.decor, z = g.c[2]; if (o.kind !== 'window' || o.blown || g.axis !== 'z' || g.h < 0.9 || Math.abs(Math.abs(z) - b.size.depth) > 0.7) return; o.blown = true; if (R1() > 0.5 || this.peels.cloths > 46) return;
-    const s = Math.sign(z), at = [g.c[0] + rr(-0.1, 0.1), g.c[1] + g.h / 2 - 0.02, z + s * 0.05], w = b.toWorld(at), q = b.toWorld([at[0], at[1], at[2] + s]); this.peels.cloths = (this.peels.cloths || 0) + 1;
-    this.peels.curtain(w, q.map((v, i) => v - w[i]), Math.min(1.1, g.w * rr(0.8, 1.2)), g.h * rr(0.85, 1.25), CLOTHS[Math.floor(R1() * CLOTHS.length)]);
   }
 
   /** Бетонная крошка на земле вокруг удара. */
@@ -284,7 +276,7 @@ class Game {
       Q.flakes({ pos: at, vel: n.map((v) => v * side * sp * 0.7), spread: r, count: big, layer: L.WHITEWASH, tint: 0xd9d4c8, size: 0.06, fan: 1.8, thick: 0.25 }); // голая штукатурка из-под обоев
       if (soft || layer === L.ROOF) { // обои рвутся полосами: что-то улетает, что-то повисает на краю; на крыше так же рвётся рубероид
         Q.curls(at, clamp(Math.round(r * r * 7), 3, heavy ? 9 : 16), n.map((v) => v * side * 3), layer, tint, soft ? 0.27 : 0.42, r * 0.7);
-        if (!cluster && !heavy) this.peels.fringe({ pos, n, r, layer, tint, side, t: el.t, count: clamp(Math.round(3 + r * 5), 4, 11) });
+        if (!cluster && !heavy) this.peels.fringe({ pos, n, r, layer, tint, side, t: el.t, count: clamp(Math.round(2 + r * 3), 2, 7) });
       }
       if (layer === L.PARQUET) for (let i = clamp(Math.round(r * 9), 4, 16); i > 0; i--) { const q = rr(0.7, 1.1); Q.emit('piece', at[0] + rr(-r, r) * 0.7, at[1], at[2] + rr(-r, r) * 0.7, rr(-3, 3), rr(1, 5), rr(-3, 3), rr(0.15, 0.4), 0.016, 0.052, [0.62 * q, 0.44 * q, 0.27 * q], L.WOOD, null, 12); }
     }
@@ -425,8 +417,9 @@ class Game {
         for (const side of [1, -1]) {
           const layer = side > 0 ? el.front : el.back; if (!PAPER.has(layer) || R1() < 0.45) continue;
           const at = el.lo.map((lo, i) => lerp(lo, el.hi[i], R1())); at[1] = el.hi[1] - 0.05; const l = el.toLocal(at), c = el.locate(l[0], l[1]); if (!c || c.cluster) continue;
-          const len = rr(0.6, 2), rest = el.toRest(l[0], l[1], side * (el.t / 2 + 0.006)), w = b.toWorld(rest), t = b.toWorld(el.toRest(l[0], l[1], side * (el.t / 2 + 1))), n = w.map((x, i) => (t[i] - x) / (1 - 0.006));
-          left--; this.chores.push(() => { this.peels.sheet({ root: w, n, len, layer, tint: (side > 0 ? el.tint : el.tint2) ?? 0xffffff }); for (let y = 0.2; y < len * 1.1; y += 0.3) v.volume.burn([rest[0], rest[1] - y, rest[2]], 0.42, 0.75, 1); }); // под полосой голая стена
+          let len = 0; const free = (x, y) => { const c = el.locate(x, y); return c && !c.cluster; }, want = rr(0.5, 1.4); while (len < want && free(l[0], l[1] - len - 0.15) && free(l[0] - 0.27, l[1] - len - 0.15) && free(l[0] + 0.27, l[1] - len - 0.15)) len += 0.1; if (len < 0.35) continue; // полоса висит на стене, а не поперёк окна
+          const rest = el.toRest(l[0], l[1], side * (el.t / 2 + 0.006)), w = b.toWorld(rest), t = b.toWorld(el.toRest(l[0], l[1], side * (el.t / 2 + 1))), n = w.map((x, i) => (t[i] - x) / (1 - 0.006));
+          left--; const born = this.time; this.chores.push(() => { if (this.time - born > 0.6) return; this.peels.sheet({ root: w, n, len, layer, tint: (side > 0 ? el.tint : el.tint2) ?? 0xffffff }); for (let y = 0.2; y < len * 1.1; y += 0.3) v.volume.burn([rest[0], rest[1] - y, rest[2]], 0.42, 0.75, 1); }); // под полосой голая стена
         }
       }
     }

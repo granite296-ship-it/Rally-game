@@ -68,23 +68,20 @@ export class Peels {
     const N = n.map((v) => v * side), h = Math.hypot(N[0], N[2]), ux = h > 0.3 ? [-N[2] / h, 0, N[0] / h] : [1, 0, 0], uy = [N[1] * ux[2] - N[2] * ux[1], N[2] * ux[0] - N[0] * ux[2], N[0] * ux[1] - N[1] * ux[0]], up = uy[1] < 0 ? -1 : 1, c = [((tint >> 16) / 255) ** 2, (((tint >> 8) & 255) / 255) ** 2, ((tint & 255) / 255) ** 2];
     for (let i = 0; i < count; i++) {
       const a = i < count * 0.6 ? rr(0.35, 2.8) : rr(0, 6.28), ca = Math.cos(a), sa = Math.sin(a) * up, rad = r * rr(1.0, 1.22), root = pos.map((v, k) => v + (ux[k] * ca + uy[k] * sa) * rad + N[k] * (t / 2 + 0.004));
-      const along = ux.map((v, k) => -(v * ca + uy[k] * sa) * 0.55 + (k === 1 ? -1 : 0) * (h > 0.3 ? 0.8 : 0)), len = rr(0.35, 1.25) * Math.min(1.5, 0.5 + r * 0.5), k = rr(0.75, 1);
-      this.add({ root, along, n: N, w: rr(0.16, 0.62), len, curl: R4(0.4, 3.4), layer, col: c.map((v) => v * k) });
+      const along = ux.map((v, k) => -(v * ca + uy[k] * sa) * 0.55 + (k === 1 ? -1 : 0) * (h > 0.3 ? 0.8 : 0)), len = rr(0.16, 0.5) * Math.min(1.3, 0.5 + r * 0.5), k = rr(0.75, 1);
+      this.add({ root, along, n: N, w: rr(0.10, 0.34), len, curl: R4(0.4, 3.4), layer, col: c.map((v) => v * k) });
     }
   }
 
   /** Полоса отстала от самого потолка и свесилась. */
   sheet({ root, n, len, w = 0.53, layer, tint }) { const k = rr(0.85, 1); this.add({ root, along: [0, -1, 0], n, w, len, curl: rr(0.5, 2.3), layer, col: [((tint >> 16) / 255) ** 2 * k, (((tint >> 8) & 255) / 255) ** 2 * k, ((tint & 255) / 255) ** 2 * k] }); }
 
-  /** Штора, которую волной вынесло в разбитое окно. */
-  curtain(root, n, w, len, tint) { const c = [((tint >> 16) / 255) ** 2, (((tint >> 8) & 255) / 255) ** 2, ((tint & 255) / 255) ** 2]; this.add({ root, along: [0, -1, 0], n, w, len, curl: 1, layer: L.FABRIC, col: c, hold: [0, 1, 0] }); }
-
   /** Оборванный провод. */
   cable(root, n, len) { this.add({ root, along: [rr(-0.3, 0.3), -1, rr(-0.3, 0.3)], n, w: rr(0.008, 0.016), len, curl: rr(0.5, 1.7), layer: L.METAL, col: Math.random() < 0.5 ? [0.02, 0.02, 0.02] : [0.55, 0.53, 0.48] }); }
 
   update(dt) {
     const N = this.list; if (!N.length || dt <= 0) return;
-    for (const q of N) if (q.open < 1) { q.open = Math.min(1, q.open + dt * 1.6); this.p.setW(q.i, q.open); this.p.needsUpdate = true; }
+    for (const q of N) if (q.open < 1) { q.open = Math.min(1, q.open + dt * 6); this.p.setW(q.i, q.open); this.p.needsUpdate = true; }
     for (let k = Math.min(8, N.length); k > 0; k--) { // стены под корнем полосы больше нет — полоса падает
       this.at = (this.at + 1) % N.length; const q = N[this.at], r = this.ray, a = q.hold, o = a ? 0 : 0.08; Object.assign(r.origin, { x: q.root[0] + q.n[0] * o, y: q.root[1] + q.n[1] * o, z: q.root[2] + q.n[2] * o }); Object.assign(r.dir, a ? { x: a[0], y: a[1], z: a[2] } : { x: -q.n[0], y: -q.n[1], z: -q.n[2] });
       const h = this.world.castRay(r, a ? 0.45 : 0.3, true), b = h?.collider.parent(); if (!h || (b && b.isDynamic())) { this.drop(this.at); if (!N.length) return; continue; }
@@ -96,5 +93,5 @@ export class Peels {
     const N = this.list, q = N[i], last = N.pop(); if (!quiet && q.layer !== L.METAL) this.rubble.emit('curl', q.root[0] + q.n[0] * 0.1, q.root[1] - q.len * 0.4, q.root[2] + q.n[2] * 0.1, q.n[0], 0, q.n[2], q.w, q.len, q.len, q.col, q.layer, null, 6, q.burn);
     if (last !== q) { last.i = i; N[i] = last; this.write(last); } this.im.count = N.length;
   }
-  clear() { this.cloths = 0; this.list.length = 0; this.im.count = 0; }
+  clear() { this.list.length = 0; this.im.count = 0; }
 }
