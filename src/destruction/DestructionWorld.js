@@ -22,6 +22,14 @@ export function tunePhysics(world) {
 }
 
 /** Оторвавшаяся часть здания — одно твёрдое тело. */
+/** Место, где остался кусок, которого в физике уже нет. */
+class Still {
+  constructor(t, q) { this.t = t; this.q = q; }
+  translation() { return this.t; } rotation() { return this.q; } linvel() { return { x: 0, y: 0, z: 0 }; } angvel() { return { x: 0, y: 0, z: 0 }; } mass() { return 1; }
+  isSleeping() { return true; } isValid() { return false; }
+  applyImpulse() {} applyImpulseAtPoint() {} applyTorqueImpulse() {} setLinvel() {} setAngvel() {} setTranslation() {} setRotation() {} setLinearDamping() {} setAngularDamping() {} wakeUp() {} sleep() {}
+}
+
 export class Cluster {
   constructor(building) {
     this.building = building;
@@ -304,11 +312,14 @@ export class DestructionWorld {
     return null;
   }
 
+  /** Тело убрано из физики. Отложенная работа может ещё спросить, где оно было: вместо него остаётся снимок. */
+  bury(k) { const t = k.body.translation(), q = k.body.rotation(), body = k.body; k.body = new Still(t, q); this.world.removeRigidBody(body); }
+
   removeCluster(k) {
     if (!this.clusters.delete(k)) return;
     for (const c of k.cells) if (c.collider) this.byCollider.delete(c.collider.handle);
-    this.world.removeRigidBody(k.body);
-    this.hooks.clusterRemoved(k);
+    for (const d of k.decor) if (d.host === k) { d.gone = true; d.host = null; } // рама погибла вместе с куском
+    this.bury(k); this.hooks.clusterRemoved(k);
   }
 
   /** Превратить ячейки в щебень и пыль. */
@@ -928,7 +939,7 @@ export class DestructionWorld {
       for (const d of k.decor) d.gone = true;
       for (const c of k.cells) if (c.collider) this.byCollider.delete(c.collider.handle);
       k.building.destroy([...k.cells]);
-      this.world.removeRigidBody(k.body); this.clusters.delete(k); this.ghosts.push(k);
+      this.bury(k); this.clusters.delete(k); this.ghosts.push(k);
     }
     while (this.ghosts.length > LIMITS.ghosts) { const k = this.ghosts.shift(); k.gone = true; this.hooks.clusterRemoved(k); }
   }

@@ -2,7 +2,7 @@
 
 import { clamp, lerp } from './core/math.js';
 
-const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, spark: 2, reload: 2, click: 5 }; // сколько вариантов, 0 — один файл
+const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, spark: 2, reload: 2, click: 5 }; // сколько вариантов, 0 — один файл
 
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.85; this.amb = 0.6; this.voices = 0; this.pos = { x: 0, y: 0, z: 0 }; this.right = { x: 1, z: 0 }; this.last = {}; }
@@ -55,7 +55,8 @@ export class Audio {
   }
   gate(k, sec) { const n = this.ctx.currentTime; if (n - (this.last[k] || -9) < sec) return false; this.last[k] = n; return true; }
 
-  launch() { if (!this.ctx) return; const t = this.ctx.currentTime; this.play('launch', t, { g: 1.15, wet: 0.7 }); this.play('ignite', t + 0.06, { g: 0.55, rate: 1.25, wet: 0.5 }); }
+  /** Пуск: свой — у самого уха, чужой — с самолёта, p и громкость g. */
+  launch(p = null, g = 1) { if (!this.ctx) return; if (p) { const { t, pan } = this.at([p.x, p.y, p.z]); this.play('ignite', t - 0.6, { g: 0.5 * g, rate: 1.1, pan, wet: 0.6, cut: 3200 }); return; } const t = this.ctx.currentTime; this.play('launch', t, { g: 1.15, wet: 0.7 }); this.play('ignite', t + 0.06, { g: 0.55, rate: 1.25, wet: 0.5 }); }
 
   /** Резкий хлопок вблизи, раскат издалека; у бомбы сверху тяжёлый удар. */
   explosion(p, k = 1) {
@@ -69,6 +70,7 @@ export class Audio {
     }
   }
 
+  gun(p) { if (!this.ctx) return; const { t, pan } = this.at([p.x, p.y, p.z]); this.play('shot', t - 0.6, { g: 0.5, rate: 0.8, pan, wet: 0.5, cut: 4200 }); }
   glass(p) { if (!this.ctx || !this.gate('gl', 0.03)) return; const { t, pan, att } = this.at(p); this.play('glass', t, { g: 0.75 * att, pan, rate: 0.85 + Math.random() * 0.35 }); }
   /** Удар по железу. */
   clang(p, k) { if (!this.ctx || !this.gate('clang', 0.06)) return; const { t, pan, att } = this.at(p); this.play('metal', t, { g: 0.95 * k * att, pan, rate: 0.8 + Math.random() * 0.3, wet: 0.35 }); }

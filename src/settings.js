@@ -1,5 +1,7 @@
 // Настройки: схема, пресеты графики, определение устройства, сохранение.
 
+import { KIT } from './arsenal.js';
+
 const KEY = 'khr.settings.2', OLD = 'khr.settings.1';
 const store = {
   get() {
@@ -46,9 +48,7 @@ const pct = (v) => `${Math.round(v)} %`;
 /** Описание экрана настроек: из него строится меню. only: 'touch' | 'desktop' */
 export const SCHEMA = [
   { id: 'rpg', title: 'Оружие', items: [
-    { k: 'round', label: 'Чем бить', hint: 'В игре меняется кнопками под названием снаряда', type: 'seg', wide: true, opts: [{ v: 0, t: 'Фугас' }, { v: 1, t: 'Кумулятив' }, { v: 2, t: 'Термобар' }, { v: 3, t: 'КАБ' }, { v: 4, t: 'Заряд' }] },
-    { k: 'kabSize', label: 'Калибр КАБ', type: 'seg', opts: [{ v: 250, t: '250 кг' }, { v: 500, t: '500 кг' }, { v: 1500, t: '1500 кг' }] },
-    { k: 'fuse', label: 'Взрыватель КАБ', hint: 'С задержкой бомба пробивает перекрытия и рвётся внутри дома', type: 'seg', opts: [{ v: 0, t: 'Сразу' }, { v: 1, t: 'С задержкой' }] },
+    { k: 'fuse', label: 'Взрыватель бомб', hint: 'С задержкой бомба пробивает перекрытия и рвётся внутри дома', type: 'seg', opts: [{ v: 0, t: 'Сразу' }, { v: 1, t: 'С задержкой' }] },
     { k: 'power', label: 'Мощность взрыва', type: 'range', min: 50, max: 300, step: 10, fmt: pct },
     { k: 'salvo', label: 'Гранат за выстрел', type: 'seg', opts: [1, 3, 5].map((v) => ({ v, t: `${v}` })) },
     { k: 'reload', label: 'Перезарядка', type: 'range', min: 0, max: 4, step: 0.1, fmt: (v) => (v ? `${v.toFixed(1).replace('.', ',')} с` : 'нет') },
@@ -111,8 +111,8 @@ const COMMON = {
   autoRes: 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
   vol: 85, amb: 60, siren: false, dust: 1,
-  kabSize: 500, fuse: 1, daze: true, season: 0, time: 0, fall: true,
-  round: 0, power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
+  slots: KIT, slot: 0, fuse: 1, daze: true, season: 0, time: 0, fall: true,
+  power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
 };
 
 /** Какой пресет потянет устройство. gl нужен, чтобы узнать видеочип. */

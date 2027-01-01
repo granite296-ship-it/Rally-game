@@ -1,10 +1,13 @@
 // Интерфейс поверх игры: прицел, боезапас, подсказки, сетка ПГО-7.
 
+import { ARSENAL } from './arsenal.js';
+import { icon } from './ui/inventory.js';
+
 const $ = (id) => document.getElementById(id);
 
 export class Hud {
   constructor() {
-    this.el = { hud: $('hud'), cross: $('cross'), scope: $('scope'), state: $('ammoState'), bar: $('bar').firstElementChild, ico: document.querySelector('#ammo svg'), name: $('ammoName'), kind: $('ammoKind'), rounds: [...$('rounds').children], hint: $('hint'), mode: $('mode'), perf: $('perf') };
+    this.el = { hud: $('hud'), cross: $('cross'), scope: $('scope'), state: $('ammoState'), bar: $('bar').firstElementChild, ico: document.querySelector('#ammo svg'), name: $('ammoName'), kind: $('ammoKind'), rounds: [...$('rounds').children].slice(0, 4), hint: $('hint'), mode: $('mode'), perf: $('perf') };
     this.drawScope();
     this.perf = false;
   }
@@ -32,9 +35,10 @@ export class Hud {
   }
 
   show(on) { this.el.hud.hidden = !on; $('rounds').hidden = !on; }
-  round(i, r) {
-    const e = this.el; this.kind = r.kind; e.name.textContent = r.name; e.kind.textContent = r.kind; e.ico.innerHTML = e.rounds[i].querySelector('svg').innerHTML;
-    e.rounds.forEach((b, k) => b.setAttribute('aria-pressed', k === i));
+  /** ids — что лежит в ячейках, i — какая выбрана. */
+  slots(ids, i) {
+    const e = this.el, A = ids.map((id) => ARSENAL.find((a) => a.id === id)), r = A[i]; this.kind = r.kind; e.name.textContent = r.name; e.kind.textContent = r.kind; e.ico.innerHTML = r.icon;
+    e.rounds.forEach((b, k) => { b.innerHTML = `${icon(A[k])}<span>${A[k].name}</span>`; b.setAttribute('aria-pressed', k === i); });
   }
   hint(text, sec = 4) { const h = this.el.hint; h.textContent = text; h.style.opacity = 1; clearTimeout(this.ht); this.ht = setTimeout(() => (h.style.opacity = 0), sec * 1000); }
 
@@ -45,7 +49,7 @@ export class Hud {
     }
     if (this._t !== tool) { this._t = tool; e.scope.dataset.tool = tool || ''; }
     const k = tool === 'charge' && charges ? `поставлено ${charges}` : this.kind; if (this._k !== k) { this._k = k; e.kind.textContent = k; }
-    const a = aim > 0.85 ? 1 : 0; if (a && tool === 'kab') { const q = `${Math.round(range || 0)} м`; if (this._q !== q) { this._q = q; e.rng.textContent = q; } }
+    const a = aim > 0.85 ? 1 : 0; if (a && tool === 'laser') { const q = `${Math.round(range || 0)} м`; if (this._q !== q) { this._q = q; e.rng.textContent = q; } }
     if (this._a !== a) { this._a = a; e.scope.style.opacity = a; e.cross.style.opacity = a ? 0 : 0.85; }
     const m = [slow && 'замедление', fly && 'полёт'].filter(Boolean).join(', ');
     if (this._m !== m) { this._m = m; e.mode.textContent = m; }

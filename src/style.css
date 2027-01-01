@@ -101,7 +101,7 @@ body:not(.touch) #rounds button { position: relative; }
 #tJump { right: calc(18px + var(--sr)); bottom: calc(26px + 48px * var(--k) + var(--sb)); --s: 58px; }
 #tCrouch { --s: 50px; right: calc(40px + 168px * var(--k) + var(--sr)); bottom: calc(20px + var(--sb)); }
 #tBoom { --s: 64px; right: calc(34px + 168px * var(--k) + var(--sr)); bottom: calc(28px + 54px * var(--k) + var(--sb)); font-size: calc(16px * var(--k)); font-weight: 700; background: rgba(217, 78, 34, .8); border-color: rgba(255, 255, 255, .7); }
-#scope .las, #scope[data-tool=kab] .pgo { display: none; } #scope[data-tool=kab] .las { display: inline; }
+#scope .las, #scope[data-tool=laser] .pgo { display: none; } #scope[data-tool=laser] .las { display: inline; }
 #tTop { right: calc(14px + var(--sr)); top: calc(12px + var(--st)); display: flex; gap: 6px; }
 #tTop button { display: grid; place-items: center; min-height: 44px; min-width: 48px; padding: 0 12px; font-size: 17px; opacity: max(var(--a), .55); background: rgba(20, 19, 15, .55); }
 #tTop svg { width: 24px; }
@@ -168,3 +168,20 @@ body.touch #perf { top: calc(60px + var(--st)); left: calc(12px + var(--sl)); }
   #tTop { left: auto; right: calc(10px + var(--sr)); } body.touch #rounds { top: calc(58px + var(--st)); right: 10px; } body.touch #rounds button { flex: 1; } body.touch #hint { top: calc(112px + var(--st)); max-width: 88%; } body.touch #perf { top: calc(112px + var(--st)); }
   .panel[data-page=modes] { height: 86%; }
 }
+
+/* ---------- инвентарь */
+#rounds svg { height: auto; } #bagBtn { border-left: 1px solid rgba(241, 236, 224, .35); }
+#bag { position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column; padding: var(--st) var(--sr) var(--sb) var(--sl); background: rgba(18, 17, 14, .9); }
+#bag header { flex: none; display: flex; align-items: center; gap: 8px; padding: 4px 16px; border-bottom: 1px solid var(--line); } #bag h2 { flex: 1; margin: 0; font-size: 22px; }
+#bag header button { min-height: 42px; padding: 2px 14px 4px; background: var(--fill); } #bag #bagClose { background: var(--accent); color: #fff; font-weight: 700; }
+#bagBody { flex: 1; min-height: 0; display: grid; grid-template-columns: 148px 1fr; }
+#bagSlots { display: grid; grid-template-rows: repeat(4, minmax(0, 76px)); min-height: 0; gap: 3px; padding: 8px 0 8px 16px; }
+#bagSlots button { display: grid; place-items: center; align-content: center; padding: 2px; font-size: 15px; line-height: 1.1; background: var(--fill); } #bagSlots svg { width: 62px; height: auto; fill: currentColor; }
+#bag button[aria-pressed=true] { background: var(--ink); color: #1a1814; }
+#bagList { overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 2px 16px 16px; scrollbar-width: thin; }
+#bagList h3 { margin: 8px 0 4px; font-size: 16px; font-weight: 400; color: var(--dim); }
+.cards { display: grid; grid-template-columns: repeat(auto-fill, minmax(176px, 1fr)); gap: 3px; }
+.cards button { display: grid; grid-template-columns: 62px 1fr; gap: 9px; align-items: center; min-height: 56px; padding: 5px 9px; text-align: left; background: var(--fill); } .cards svg { width: 62px; height: auto; fill: currentColor; }
+.cards span { font-size: 15px; line-height: 1.12; color: var(--dim); } .cards b { display: block; font-size: 18px; color: var(--ink); } .cards button[aria-pressed=true] :is(span, b) { color: #1a1814; }
+@media (max-height: 420px) and (min-width: 561px) { #bagBody { grid-template-columns: 164px 1fr; } #bagSlots button { grid-template-columns: 54px 1fr; gap: 7px; padding: 0 8px; text-align: left; } #bagSlots svg { width: 54px; } #bag header { padding-block: 2px; } }
+@media (max-width: 560px) { #bag header { flex-wrap: wrap; } #bagFuse { order: 3; width: 100%; } #bagBody { grid-template-columns: 1fr; grid-template-rows: auto 1fr; } #bagSlots { grid-template: 58px / repeat(4, 1fr); padding: 8px 16px 4px; } #bagSlots svg { width: 54px; } }

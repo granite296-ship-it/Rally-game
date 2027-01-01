@@ -17,7 +17,9 @@ import { Environment } from './world/environment.js';
 import { buildKhrushchevka } from './world/khrushchevka.js';
 import { DestructionWorld } from './destruction/DestructionWorld.js';
 import { Player } from './player/Player.js';
-import { RPG7, ROUNDS } from './player/rpg7.js';
+import { INDEX, slots } from './arsenal.js';
+import { Inventory } from './ui/inventory.js';
+import { RPG7 } from './player/rpg7.js';
 import { Fire } from './fire.js';
 import { L } from './world/layers.js';
 import { Audio } from './audio.js';
@@ -33,7 +35,7 @@ import { warmup } from './warmup.js';
 import { Peels } from './render/peels.js';
 import { Strands } from './render/strands.js';
 import { Wells } from './world/water.js';
-import { Strike } from './kab.js';
+import { Strike } from './strike.js';
 import { Charges } from './charges.js';
 import { Aftermath } from './aftermath.js';
 
@@ -47,6 +49,11 @@ const BLAST = {
   tbg: { R: 2.2, jet: 0, glass: 24, decor: 1.75, props: 4.2, push: 2.4, bias: 0.25, panels: 4.4, rays: 26, scar: 4.8, soot: 4.4, fire: 1, fireR: 7, yard: 1.7, fx: 1, pit: 0.9 },
   tank: { R: 0.8, jet: 0, glass: 9, decor: 0.9, props: 1.6, push: 0.9, rays: 20, scar: 2.4, soot: 2.2, fire: 0.9, fireR: 3.4, yard: 0.8, fx: 0.75, pit: 0.6 },
   charge: { R: 1.45, jet: 0.15, glass: 11, decor: 1, props: 2, push: 0.9, rays: 44, scar: 2.9, soot: 1.9, fire: 0.15, fireR: 2.4, yard: 0.9, fx: 0.85, pit: 1.2 },
+  bit: { R: 0.85, jet: 0.15, glass: 7, decor: 0.8, props: 1.4, push: 0.6, rays: 12, scar: 2, soot: 1.3, fire: 0.1, fireR: 1.6, yard: 0.55, fx: 0.55, pit: 0.6 },
+  s8: { R: 1.15, jet: 0.3, glass: 9, decor: 0.9, props: 1.8, push: 0.8, rays: 18, scar: 2.4, soot: 1.7, fire: 0.2, fireR: 2, yard: 0.7, fx: 0.7, pit: 0.8 },
+  gsh: { R: 0.45, jet: 0.2, glass: 4, decor: 0.45, props: 0.8, push: 0.35, rays: 5, scar: 0.9, soot: 0.6, fire: 0.05, fireR: 1, yard: 0.3, fx: 0.32, pit: 0.35 },
+  odab: { bomb: { core: 1.7, R: 6.6, panels: 12, glass: 85, decor: 5, props: 12, push: 7 }, rays: 24, scar: 13, soot: 9, fire: 1, fireR: 15, yard: 5, fx: 0 },
+  deep: { bomb: { core: 4.3, R: 5.8, panels: 7, glass: 45, decor: 2.6, props: 7, push: 5.5 }, rays: 70, scar: 8, soot: 6, fire: 0.3, fireR: 7, yard: 3.8, fx: 0 },
   kab: { bomb: { core: 3.3, R: 5, panels: 8.5, glass: 62, decor: 3, props: 7.5, push: 5 }, rays: 120, scar: 9, soot: 6.5, fire: 0.5, fireR: 9, yard: 4.2, fx: 0 },
 };
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
@@ -103,7 +110,7 @@ class Game {
     this.rpg = new RPG7({ scene: this.scene, camera: this.camera, physics: this.physics, player: this.player, fx: this.fx, audio: this.audio, onHit: (h) => this.boom(h) });
     this.rpg.onPass = (a, b) => this.throughGlass(a, b); this.player.floor = this.rubble.floor;
     this.strike = new Strike(this); this.charges = new Charges(this); this.after = new Aftermath(this);
-    this.rpg.onTool = (id) => (id === 'kab' ? this.strike.call() : this.charges.throw());
+    this.rpg.onTool = (id) => (id === 'laser' ? this.strike.call() : this.charges.throw());
     this.post = new Post(r, this.scene, this.camera, this.fx);
     this.mirror.hide.push(this.rpg.view);
     this.timeScale = 1; this.slow = false; this.time = 0; this.acc = 0; this.playing = false; this.expo = 1; this.shockT = 9;
@@ -430,9 +437,13 @@ class Game {
         settings: this.settings, player: () => P, playing: () => this.playing, isAim: () => this.aimHeld,
         look: (dx, dy) => P.look(dx, dy, 0.0056 * sens()),
         fire: (on) => { this.fireHeld = on; if (on) this.fireTap = true; }, aim: () => (this.aimHeld = !this.aimHeld),
-        boom: () => this.charges.blow(), round: (i) => this.settings.set('round', i), slow: () => (this.slow = !this.slow), fly: () => { P.fly = !P.fly; P.vy = 0; }, rebuild: () => this.rebuild(), pause: () => this.pause(),
+        boom: () => this.charges.blow(), slot: (i) => this.settings.set('slot', i), bag: () => this.openBag(), slow: () => (this.slow = !this.slow), fly: () => { P.fly = !P.fly; P.vy = 0; }, rebuild: () => this.rebuild(), pause: () => this.pause(),
       });
     }
+    // инвентарь: время стоит, пока выбираешь
+    this.openBag = () => { if (!this.playing || this.bag) return; this.bag = true; this.fireHeld = this.fireTap = false; this.edge.x = this.edge.y = 0; P.keys.clear(); this.hud.show(false); this.touch?.show(false); this.inventory.show(true); if (document.pointerLockElement) document.exitPointerLock(); };
+    this.closeBag = (back = true) => { if (!this.bag) return; this.bag = false; this.inventory.show(false); if (!back) return; this.hud.show(true); if (this.touch) this.touch.show(true); else lock(); };
+    this.inventory = new Inventory({ settings: this.settings, onClose: () => this.closeBag() });
     this.start = () => {
       if (this.playing || $('play').disabled) return;
       if (this.lost) return;
@@ -444,12 +455,12 @@ class Game {
     };
     this.pause = () => {
       if (!this.playing) return;
-      this.playing = false; alive.set(false); P.keys.clear(); this.fireHeld = this.fireTap = this.aimHeld = false; this.edge.x = this.edge.y = 0;
+      this.closeBag(false); this.playing = false; alive.set(false); P.keys.clear(); this.fireHeld = this.fireTap = this.aimHeld = false; this.edge.x = this.edge.y = 0;
       this.hud.show(false); this.touch?.show(false); this.audio.sleep(); this.wake?.release?.().catch(() => {}); this.wake = null;
       if (document.pointerLockElement) document.exitPointerLock();
       this.menu.show(true);
     };
-    document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement) this.pause(); });
+    document.addEventListener('pointerlockchange', () => { if (!document.pointerLockElement && !this.bag) this.pause(); });
     document.addEventListener('visibilitychange', () => { if (document.hidden) this.pause(); });
     document.addEventListener('fullscreenchange', () => { if (!document.fullscreenElement && this.touch) this.pause(); });
     addEventListener('contextmenu', (e) => e.preventDefault());
@@ -457,10 +468,12 @@ class Game {
     addEventListener('keydown', (e) => {
       if (e.code === 'F3') { e.preventDefault(); this.settings.set('perf', !this.settings.v.perf); return; }
       if (!this.playing) { if (e.code === 'Escape' && !e.repeat) this.menu.view('main'); return; }
+      if (e.code === 'KeyI' || e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { if (this.bag) this.closeBag(); else this.openBag(); } return; }
+      if (this.bag) { if (e.code === 'Escape') this.closeBag(); return; }
       if (['Space', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.code)) e.preventDefault();
       P.keys.add(e.code);
       if (e.repeat) return;
-      const num = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code); if (num >= 0) this.settings.set('round', num);
+      const num = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (num >= 0) this.settings.set('slot', num);
       if (e.code === 'KeyE') this.charges.blow();
       if (e.code === 'KeyT') this.slow = !this.slow;
       if (e.code === 'KeyV') { P.fly = !P.fly; P.vy = 0; }
@@ -470,13 +483,13 @@ class Game {
     addEventListener('keyup', (e) => P.keys.delete(e.code));
     if (isTouch) return;
     addEventListener('mousemove', (e) => {
-      if (!this.playing) return;
+      if (!this.playing || this.bag) return;
       P.look(e.movementX, e.movementY, 0.0021 * sens());
       // захват курсора может быть запрещён (встроенный просмотр): тогда у края окна камера доворачивает сама
       const f = (v, n) => { const q = v / n; return q < 0.06 ? 1 - q / 0.06 : q > 0.94 ? -(q - 0.94) / 0.06 : 0; };
       this.edge.x = document.pointerLockElement ? 0 : f(e.clientX, innerWidth); this.edge.y = document.pointerLockElement ? 0 : f(e.clientY, innerHeight);
     });
-    addEventListener('wheel', (e) => { if (this.playing && e.deltaY) this.settings.set('round', (this.settings.v.round + (e.deltaY > 0 ? 1 : ROUNDS.length - 1)) % ROUNDS.length); }, { passive: true });
+    addEventListener('wheel', (e) => { if (this.playing && !this.bag && e.deltaY) this.settings.set('slot', (this.settings.v.slot + (e.deltaY > 0 ? 1 : 3)) % 4); }, { passive: true });
     document.addEventListener('mouseleave', () => (this.edge.x = this.edge.y = 0));
     addEventListener('mousedown', (e) => { if (!this.playing) return; if (!document.pointerLockElement) lock(); if (e.button === 0) this.fireHeld = this.fireTap = true; if (e.button === 2) this.aimHeld = true; });
     addEventListener('mouseup', (e) => { if (e.button === 0) this.fireHeld = false; if (e.button === 2) this.aimHeld = false; });
@@ -517,7 +530,8 @@ class Game {
     this.fx.dustK = DUST[v.dust]; this.power = v.power / 100;
     if (has('flames')) { this.fire.level = v.flames; if (!v.flames) this.fire.clear(); }
     Object.assign(this.rpg.cfg, { power: v.power / 100, speed: v.rspeed / 100, reload: v.reload, spread: v.spread / 100, drop: v.drop, salvo: v.salvo, recoil: v.recoil / 100 });
-    if (has('round', 'kabSize')) { this.rpg.select(v.round, !this.playing); this.hud.round(v.round, v.round === 3 ? { ...ROUNDS[3], name: `КАБ-${v.kabSize}` } : ROUNDS[v.round]); }
+    if (has('slots', 'slot')) { const ids = slots(v.slots), i = clamp(v.slot, 0, 3); this.rpg.select(INDEX[ids[i]], !this.playing); this.hud.slots(ids, i); }
+    this.inventory?.sync();
     if (has('shadow')) { this.sun.userData.fit = false; this.shadowDirty = true; }
     if (has('ao', 'bloom', 'smaa', 'smoke')) { const key = `${v.ao}${v.bloom}${v.smaa}${SMOKE[v.smoke].res}`; if (key !== this.postKey) { this.postKey = key; this.post.configure({ ao: [false, 'half', 'full'][v.ao], bloom: v.bloom, smaa: v.smaa, fx: SMOKE[v.smoke].res }); } }
     if (has('res', 'mirror', 'ao', 'bloom', 'smaa', 'autoRes', 'debris', 'smoke')) { this.gov.reset(); this.relief(); this.stale = true; }
@@ -597,7 +611,7 @@ class Game {
     const now = performance.now() * 0.001;
     const { player: P, rpg, camera: cam } = this;
     this.timeScale = lerp(this.timeScale, this.slow ? 0.16 : this.hold > 0 ? 0.3 : 1, 1 - Math.exp(-dt * (this.hold > 0 ? 25 : 6))); this.hold -= dt;
-    const sim = this.playing || this.demo ? dt * this.timeScale : 0;
+    const sim = (this.playing && !this.bag) || this.demo ? dt * this.timeScale : 0;
     this.time += sim;
     if (sim > 0 && !this.busy) {
       if ((this.fireHeld || this.fireTap) && rpg.fire()) { this.touch?.buzz(45); if (!this.settings.v.auto) this.fireHeld = false; }
@@ -608,7 +622,7 @@ class Game {
     }
     for (const t = performance.now(); this.chores.length && performance.now() - t < 2.5;) this.chores.shift()(); // мелкие последствия взрыва разносим по кадрам
     if (sim > 0) { this.after.update(sim); this.storm *= Math.exp(-sim * 3); if (this.env.land.update()) this.shadowDirty = true; }
-    this.strike.update(sim, this.playing && rpg.tool === 'kab'); this.charges.update(sim); this.peels.update(sim); this.wells.update(sim); this.strands.update(this.D.hangs);
+    this.strike.update(sim, this.playing && rpg.tool === 'laser'); this.charges.update(sim); this.peels.update(sim); this.wells.update(sim); this.strands.update(this.D.hangs);
     if (this.intro && !this.demo) this.fly(now);
     rpg.aim = lerp(rpg.aim, this.aimHeld && this.playing ? 1 : 0, 1 - Math.exp(-dt * 13));
     const fov = lerp(this.baseFov(), AIM_FOV, rpg.aim ** 1.5);
