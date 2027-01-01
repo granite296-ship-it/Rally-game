@@ -55,6 +55,7 @@
       <button id="mRebuild" type="button" hidden>Отстроить дома</button>
       <button id="mSettings" type="button">Настройки</button>
       <button id="mControls" type="button">Управление</button>
+      <button id="mInfo" type="button">Инфо</button>
       <button id="mFull" type="button" hidden>На весь экран</button>
     </nav>
     <p id="status" role="status"></p>
@@ -93,6 +94,10 @@
       <div><dt>F3</dt><dd>счётчик кадров</dd></div>
       <div><dt>Esc</dt><dd>меню</dd></div>
     </dl>
+  </section>
+  <section class="sheet panel" data-page="info" aria-label="Инфо" hidden>
+    <header><button class="back" type="button">Назад</button><h2 id="infoTitle">Инфо</h2></header>
+    <div id="notes" tabindex="0"></div>
   </section>
 </main>
 <script type="module" src="/src/main.js"></script>

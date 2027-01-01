@@ -1,6 +1,7 @@
 // Главное меню, пауза и экран настроек. Настройки строятся из схемы и применяются сразу.
 
 import { SCHEMA, isTouch } from '../settings.js';
+import { NOTES } from './notes.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -13,6 +14,7 @@ export class Menu {
     $('mRebuild').onclick = () => { onRebuild(); onPlay(); };
     $('mSettings').onclick = () => this.view('settings');
     $('mControls').onclick = () => this.view('controls');
+    $('mInfo').onclick = () => { this.view('info'); $('notes').scrollTop = 0; };
     $('sReset').onclick = () => settings.reset();
     for (const b of document.querySelectorAll('.back')) b.onclick = () => this.view('main');
     const fs = $('mFull');
@@ -20,7 +22,7 @@ export class Menu {
     fs.onclick = () => (document.fullscreenElement ? document.exitFullscreen() : document.documentElement.requestFullscreen({ navigationUI: 'hide' })).catch(() => {});
     document.addEventListener('fullscreenchange', () => { fs.textContent = document.fullscreenElement ? 'Выйти из полного экрана' : 'На весь экран'; });
     $('helpTouch').hidden = !isTouch; $('helpKeys').hidden = isTouch;
-    this.build();
+    this.build(); this.notes();
     settings.onChange(() => this.sync());
     this.view('main');
   }
@@ -38,6 +40,12 @@ export class Menu {
     this.root.dataset.view = name;
     for (const s of this.root.querySelectorAll('[data-page]')) s.hidden = s.dataset.page !== name;
     if (name === 'settings') this.sync();
+  }
+
+  /** История версий: новые сверху. */
+  notes() {
+    $('infoTitle').textContent = `Версия ${NOTES[0][0]}`;
+    for (const [v, name, list] of NOTES) { const s = el('section', 'note'), h = el('h3', '', name), ul = el('ul'); h.prepend(el('b', '', v)); for (const t of list) ul.append(el('li', '', t)); s.append(h, ul); $('notes').append(s); }
   }
 
   tab(id) {

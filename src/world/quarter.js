@@ -90,8 +90,8 @@ export class Quarter {
   decals() {
     const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d'), R = makeRng(4);
     for (let i = 0; i < 260; i++) { const a = R() * 6.28, r = 40 + 86 * R() ** 2; g.strokeStyle = `rgba(14,12,10,${0.10 + R() * 0.25})`; g.lineWidth = 1 + R() * 5; g.beginPath(); g.moveTo(128, 128); g.lineTo(128 + Math.cos(a) * r, 128 + Math.sin(a) * r); g.stroke(); }
-    for (let i = 0; i < 120; i++) { const a = R() * 6.28, r = R() ** 0.6 * 60; g.fillStyle = `rgb(${120 + R() * 60},${112 + R() * 55},${100 + R() * 50})`; g.beginPath(); g.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 2 + R() * 11, 2 + R() * 9, R() * 3, 0, 7); g.fill(); }
-    for (let i = 0; i < 46; i++) { const a = R() * 6.28, r = R() * 30; g.fillStyle = `rgba(${8 + R() * 20},${7 + R() * 18},${6 + R() * 16},.9)`; g.beginPath(); g.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 5 + R() * 15, 5 + R() * 12, R() * 3, 0, 7); g.fill(); }
+    for (let i = 0; i < 260; i++) { const a = R() * 6.28, r = R() ** 0.6 * 84, q = 92 + R() * 74; g.fillStyle = `rgb(${q},${q * 0.96},${q * 0.9})`; g.beginPath(); g.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 2 + R() * 11, 2 + R() * 9, R() * 3, 0, 7); g.fill(); }
+    for (let i = 0; i < 60; i++) { const a = R() * 6.28, r = R() * 40, q = 14 + R() * 34; g.fillStyle = `rgba(${q},${q * 0.94},${q * 0.86},.85)`; g.beginPath(); g.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 5 + R() * 15, 5 + R() * 12, R() * 3, 0, 7); g.fill(); }
     const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; const im = this.dec = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.97, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), 60); im.count = 0; im.frustumCulled = false; this.nd = 0; this.scene.add(im);
   }
   /** Взрыв радиуса r у стены дальнего дома. Возвращает точку и нормаль, если задело. */
@@ -99,7 +99,7 @@ export class Quarter {
     for (const h of this.list) {
       const c = Math.cos(h.a), s = Math.sin(h.a), dx = p.x - h.x, dz = p.z - h.z, x = dx * c - dz * s, z = dx * s + dz * c, ox = Math.abs(x) - h.len / 2, oz = Math.abs(z) - 6, end = ox > oz; if (Math.max(ox, oz) > r * 0.6 || p.y > h.h + 1) continue;
       const lx = end ? Math.sign(x) * (h.len / 2 + 0.03) : clamp(x, -h.len / 2 + 1, h.len / 2 - 1), lz = end ? clamp(z, -5, 5) : Math.sign(z) * 6.09, yaw = h.a + (end ? Math.sign(x) * Math.PI / 2 : z > 0 ? 0 : Math.PI), y = clamp(p.y, r * 0.4, h.h - 0.3), P = [h.x + lx * c + lz * s, y, h.z - lx * s + lz * c];
-      const i = this.nd++ % 60, k = r * rr(1.5, 1.9); this.dec.setMatrixAt(i, new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationZ(rr(0, 6.28))).scale(new THREE.Vector3(k, k, 1)).setPosition(...P)); this.dec.count = Math.min(60, this.nd); this.dec.instanceMatrix.needsUpdate = true;
+      const i = this.nd++ % 60, k = r * rr(1.9, 2.4); this.dec.setMatrixAt(i, new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationZ(rr(0, 6.28))).scale(new THREE.Vector3(k, k, 1)).setPosition(...P)); this.dec.count = Math.min(60, this.nd); this.dec.instanceMatrix.needsUpdate = true;
       const A = this.aG; this.win.forEach(([wx, wz], n) => { if (Math.hypot(wx - p.x, wz - p.z) < r * 4) A.setY(n, 1); }); A.needsUpdate = true; return { p: P, n: [Math.sin(yaw), 0, Math.cos(yaw)] };
     }
     return null;
