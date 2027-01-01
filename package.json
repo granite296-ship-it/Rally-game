@@ -1,0 +1,21 @@
+{
+  "name": "military-sandbox",
+  "private": true,
+  "version": "0.1.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node --test \"test/*.test.js\""
+  },
+  "dependencies": {
+    "@dimforge/rapier3d-compat": "0.21.0",
+    "@fontsource/pt-sans-narrow": "5.3.1",
+    "n8ao": "2.1.1",
+    "three": "0.187.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6"
+  }
+}

@@ -1,0 +1,45 @@
+// Интерфейс поверх игры: прицел, боезапас, подсказки, сетка ПГО-7.
+
+const $ = (id) => document.getElementById(id);
+
+export class Hud {
+  constructor() {
+    this.el = { hud: $('hud'), cross: $('cross'), scope: $('scope'), state: $('ammoState'), bar: $('bar').firstElementChild, ico: document.querySelector('#ammo svg'), hint: $('hint'), mode: $('mode'), perf: $('perf') };
+    this.drawScope();
+    this.perf = false;
+  }
+
+  /** Сетка ПГО-7: вертикальная шкала дальности и боковые поправки. */
+  drawScope() {
+    const ink = '#120d08', R = 430, s = [];
+    s.push(`<path fill="#050505" fill-rule="evenodd" d="M-2500-2500H2500V2500H-2500ZM${-R} 0A${R} ${R} 0 1 0 ${R} 0A${R} ${R} 0 1 0 ${-R} 0Z"/>`);
+    s.push(`<circle r="${R}" fill="url(#vg)"/><defs><radialGradient id="vg"><stop offset=".72" stop-opacity="0"/><stop offset="1" stop-opacity=".75"/></radialGradient></defs>`);
+    const l = (x0, y0, x1, y1, w = 2.4) => s.push(`<path d="M${x0} ${y0}L${x1} ${y1}" stroke="${ink}" stroke-width="${w}"/>`);
+    const t = (x, y, v, a = 'start') => s.push(`<text x="${x}" y="${y}" fill="${ink}" font-size="27" text-anchor="${a}" font-family="PT Sans Narrow, sans-serif">${v}</text>`);
+    l(0, -40, 0, 250); l(-9, 0, 9, 0);
+    for (let i = 1; i <= 5; i++) for (const k of [-1, 1]) { l(k * i * 42, 32, k * i * 42, 56); t(k * i * 42, 26, i, 'middle'); }
+    l(-226, 44, 226, 44);
+    [[2, 44], [3, 82], [4, 126], [5, 178]].forEach(([n, y]) => { if (n > 2) l(-34, y, 34, y); t(n > 2 ? 44 : 238, y + 9, n); });
+    l(-320, 250, -130, 250); // дальномерная шкала по высоте цели 2.7 м
+    s.push(`<path d="M-320 130C-280 178-220 208-130 224" fill="none" stroke="${ink}" stroke-width="2.4"/>`);
+    [[-312, 10, 138], [-284, 8, 164], [-250, 6, 186], [-206, 4, 207], [-150, 2, 222]].forEach(([x, v, y]) => { l(x, y, x, y + 12, 2); t(x, y - 8, v, 'middle'); });
+    t(-120, 258, '2,7');
+    this.el.scope.innerHTML = s.join('');
+  }
+
+  show(on) { this.el.hud.hidden = !on; }
+  hint(text, sec = 4) { const h = this.el.hint; h.textContent = text; h.style.opacity = 1; clearTimeout(this.ht); this.ht = setTimeout(() => (h.style.opacity = 0), sec * 1000); }
+
+  update({ ready, aim, slow, fly, perf }) {
+    const e = this.el, full = ready >= 1;
+    if (this._r !== ready) {
+      this._r = ready; e.state.textContent = full ? 'готов' : 'заряжаю'; e.bar.style.transform = `scaleX(${ready})`; e.ico.style.opacity = full ? 1 : 0.35;
+    }
+    const a = aim > 0.85 ? 1 : 0;
+    if (this._a !== a) { this._a = a; e.scope.style.opacity = a; e.cross.style.opacity = a ? 0 : 0.85; }
+    const m = [slow && 'замедление', fly && 'полёт'].filter(Boolean).join(', ');
+    if (this._m !== m) { this._m = m; e.mode.textContent = m; }
+    e.perf.hidden = !this.perf;
+    if (this.perf && perf) e.perf.textContent = perf;
+  }
+}

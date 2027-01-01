@@ -1,0 +1,85 @@
+<!DOCTYPE html>
+<html lang="ru">
+<head>
+<meta charset="utf-8">
+<title>Хрущёвка — песочница разрушений</title>
+<meta name="claude:search" content="Трёхмерная игра-песочница от первого лица на three.js: советский двор с двумя пятиэтажками-хрущёвками, которые можно разносить из РПГ-7. Панели ломаются по-настоящему: дыры, арматура, обвал секций. Похоже на Teardown, но без вокселей.">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+<meta name="theme-color" content="#14130f">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="icon" href="data:,">
+</head>
+<body>
+<canvas id="view"></canvas>
+
+<div id="hud" hidden>
+  <div id="cross"><i></i><i></i><i></i><i></i></div>
+  <svg id="scope" viewBox="-450 -450 900 900" preserveAspectRatio="xMidYMid meet" aria-hidden="true"></svg>
+  <div id="ammo"><svg viewBox="0 0 120 22" aria-hidden="true"><path d="M2 11l9-4h6l10-5h22l14 5h34v8H63l-14 5H27L17 15h-6zM99 7l14-6h5l-5 10 5 10h-5L99 15z"/></svg><div><b>ПГ-7В</b><span id="ammoState">готов</span></div><div id="bar"><i></i></div></div>
+  <div id="hint"></div>
+  <div id="mode"></div>
+  <pre id="perf" hidden></pre>
+</div>
+
+<div id="touch" hidden>
+  <div id="pad"></div>
+  <div id="stick"><i></i></div>
+  <div id="tTop">
+    <button id="tSlow" type="button">Замедление</button>
+    <button id="tFly" type="button">Полёт</button>
+    <button id="tReset" type="button">Отстроить</button>
+    <button id="tMenu" type="button" aria-label="Меню"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+  </div>
+  <button id="tFire2" class="act-btn" type="button" aria-label="Огонь" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l5-5M7 13l4 4L20 8l1-5-5 1zM4.500 14.500L9 15l.5 4.500"/></svg></button>
+  <button id="tFire" class="act-btn" type="button" aria-label="Огонь"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l5-5M7 13l4 4L20 8l1-5-5 1zM4.500 14.500L9 15l.5 4.500"/></svg></button>
+  <button id="tAim" class="act-btn" type="button" aria-label="Прицел"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7"/></svg></button>
+  <button id="tJump" class="act-btn" type="button" aria-label="Прыжок, в полёте вверх"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l7-7 7 7M12 6v14"/></svg></button>
+  <button id="tCrouch" class="act-btn" type="button" aria-label="Присесть, в полёте вниз"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l7 7 7-7M12 4v14"/></svg></button>
+</div>
+
+<main id="menu" data-view="main">
+  <section class="sheet" data-page="main">
+    <h1>Хрущёвка</h1>
+    <p class="lead" id="lead">Двор, две пятиэтажки и РПГ-7. Дома держатся на несущих стенах: выбьешь достаточно, и секция сложится сама.</p>
+    <nav>
+      <button id="play" type="button" disabled>Загрузка</button>
+      <button id="mRebuild" type="button" hidden>Отстроить дома</button>
+      <button id="mSettings" type="button">Настройки</button>
+      <button id="mControls" type="button">Управление</button>
+      <button id="mFull" type="button" hidden>На весь экран</button>
+    </nav>
+    <p id="status" role="status"></p>
+  </section>
+
+  <section class="sheet panel" data-page="settings" aria-label="Настройки" hidden>
+    <header><button class="back" type="button">Назад</button><div id="tabs" role="tablist" aria-label="Разделы настроек"></div></header>
+    <div id="panes"></div>
+    <footer><button id="sReset" type="button">Сбросить настройки</button></footer>
+  </section>
+
+  <section class="sheet panel" data-page="controls" aria-label="Управление" hidden>
+    <header><button class="back" type="button">Назад</button><h2>Управление</h2></header>
+    <dl id="helpTouch" hidden>
+      <div><dt>Левая половина</dt><dd>стик появляется под пальцем; вытяни его вверх до упора, чтобы бежать</dd></div>
+      <div><dt>Правая половина</dt><dd>обзор</dd></div>
+      <div><dt>Огонь</dt><dd>выстрел; не отпуская, можно вести прицел</dd></div>
+      <div><dt>Прицел</dt><dd>оптика ПГО-7, нажать ещё раз, чтобы убрать</dd></div>
+      <div><dt>Стрелки</dt><dd>прыжок и присед, в полёте вверх и вниз</dd></div>
+      <div><dt>Наклон</dt><dd>точная наводка телефоном, включается в настройках управления</dd></div>
+    </dl>
+    <dl id="helpKeys">
+      <div><dt>W A S D</dt><dd>идти, Shift бежать</dd></div>
+      <div><dt>ЛКМ</dt><dd>выстрел</dd></div>
+      <div><dt>ПКМ</dt><dd>прицел ПГО-7</dd></div>
+      <div><dt>Пробел</dt><dd>прыжок, C присесть; в полёте вверх и вниз</dd></div>
+      <div><dt>T</dt><dd>замедлить время</dd></div>
+      <div><dt>V</dt><dd>свободный полёт</dd></div>
+      <div><dt>R</dt><dd>отстроить дома заново</dd></div>
+      <div><dt>F3</dt><dd>счётчик кадров</dd></div>
+      <div><dt>Esc</dt><dd>меню</dd></div>
+    </dl>
+  </section>
+</main>
+<script type="module" src="/src/main.js"></script>
+</body>
+</html>
