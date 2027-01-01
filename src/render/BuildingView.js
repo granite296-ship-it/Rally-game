@@ -86,7 +86,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         vec2 tuv = vTuv * uScale[li];
         vec4 ta = texture(uAlbedo, vec3(tuv, lay)); ta.rgb *= ta.rgb;
         vec4 tn = texture(uNormal, vec3(tuv, lay));
-        if (li == ${L.METAL}) ta.rgb = mix(vec3(.72,.71,.70), ta.rgb, .10 + .75*smoothstep(.66, .84, n2(vRest.xy*.9 + vRest.z*.7)*.8 + fine*.3)); // ржавчина пятнами кое-где, а не на каждом холодильнике
+        if (li == ${L.METAL}) ta.rgb = mix(vec3(.72,.71,.70), ta.rgb, .40 + .60*smoothstep(.66, .84, n2(vRest.xy*.9 + vRest.z*.7)*.8 + fine*.3)); // ржавчина пятнами кое-где, а не на каждом холодильнике
         vec3 col = ta.rgb; if (li != 1) col *= tint;
         if (li == 1) { // в бетоне на изломе виден щебень: камешки 1–3 см разного цвета, часть выпала и оставила лунки
           vec2 gp = vTuv*38.; float gf = 1. - smoothstep(.25, .8, max(fwidth(gp.x), fwidth(gp.y)));

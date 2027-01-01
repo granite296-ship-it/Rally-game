@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { LAYERS } from '../world/layers.js';
+import { PHOTO, shot } from './photos.js';
 
 const NOISE = /* glsl */`
 float h11(float p){ p=fract(p*.1031); p*=p+33.33; p*=p+p; return fract(p); }
@@ -118,22 +119,57 @@ M brickcore(vec2 u){ M m; M a=brick(u,S(.72,.68,.60),S(.80,.77,.70),.8); M k=cor
 M eval(int L, vec2 u){
   if(L==0)return concrete(u); if(L==1)return core(u); if(L==2)return mosaic(u); if(L==3)return brick(u,S(.74,.72,.67),S(.84,.825,.78),.86); if(L==4)return brick(u,S(.50,.24,.16),S(.64,.34,.23),.66);
   if(L==5)return whitewash(u); if(L==6)return paperA(u); if(L==7)return paperB(u); if(L==8)return podezd(u); if(L==9)return parquet(u); if(L==10)return roofm(u); if(L==11)return metal(u);
-  if(L==12)return wood(u); if(L==13)return asphalt(u); if(L==14)return grass(u); if(L==15)return carpet(u); if(L==16)return fabric(u); if(L==17)return dirtm(u); if(L==18)return sheet(u); return brickcore(u); }
+  if(L==12)return wood(u); if(L==13)return asphalt(u); if(L==14)return grass(u); if(L==15)return carpet(u); if(L==16)return fabric(u); if(L==17)return dirtm(u); if(L==18)return sheet(u); if(L==20)return dirtm(u); return brickcore(u); }
 `;
 
 const FRAG = /* glsl */`
 precision highp float; precision highp int;
 uniform int uLayer; uniform int uPass; uniform vec2 uTile; uniform float uTexel;
 in vec2 vUv; out vec4 o;
+uniform sampler2D uPh, uPhN; uniform vec4 uPhK; uniform vec3 uMean, uGoal; // x: 1 фото есть, y: вместо рисунка, z: сила
 ${NOISE}${MATS}
 void main(){
   M m=eval(uLayer,vUv);
+  vec3 ph=vec3(1.), pn=vec3(.5,.5,1.); if(uPhK.x>.5){ ph=texture(uPh,vUv).rgb/uMean; pn=texture(uPhN,vUv).rgb; float lu=dot(ph,vec3(.3,.6,.1)); m.c=uPhK.y>.5?uGoal*mix(vec3(1.),ph,uPhK.z):m.c*mix(1.,lu,uPhK.z); m.r=clamp(m.r+(lu-1.)*.10*uPhK.z,.04,1.); }
   if(uPass==0){ o=vec4(pow(clamp(m.c,0.,1.),vec3(2.2)),clamp(m.r,0.04,1.)); o.rgb=sqrt(o.rgb); return; }
   float e=uTexel; M a=eval(uLayer,vUv+vec2(e,0)), b=eval(uLayer,vUv+vec2(0,e)), a2=eval(uLayer,vUv-vec2(e,0)), b2=eval(uLayer,vUv-vec2(0,e));
   vec2 g=vec2(a.h-a2.h,b.h-b2.h)/(2.*e*uTile); vec3 n=normalize(vec3(-g,1.));
   float cv=(a.h+a2.h+b.h+b2.h)*.25-m.h; float ao=clamp(1.-cv/(e*uTile.x)*1.6,.45,1.);
+  if(uPhK.x>.5){ vec2 q=(pn.xy*2.-1.)*uPhK.z; n.xy=uPhK.y>.5?q:clamp(n.xy+q,-.95,.95); ao=uPhK.y>.5?pn.z:ao*mix(1.,pn.z,uPhK.z); }
   o=vec4(n.xy*.5+.5,ao,1.);
 }`;
+
+const press = (size) => {
+  const mat = new THREE.RawShaderMaterial({
+    glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
+    uniforms: { uLayer: { value: 0 }, uPass: { value: 0 }, uTile: { value: new THREE.Vector2() }, uTexel: { value: 1 / size }, uPh: { value: null }, uPhN: { value: null }, uPhK: { value: new THREE.Vector4() }, uMean: { value: new THREE.Vector3(1, 1, 1) }, uGoal: { value: new THREE.Vector3(1, 1, 1) } },
+    vertexShader: 'in vec3 position; in vec2 uv; out vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
+    fragmentShader: FRAG,
+  });
+  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat), scene = new THREE.Scene(), cam = new THREE.Camera();
+  quad.frustumCulled = false; scene.add(quad); return { mat, scene, cam, quad };
+};
+
+/** Проявить фото поверх уже запечённых слоёв, по одному за кадр. tex.turn отменяет прошлую проявку. */
+export async function developPhotos(renderer, tex, size) {
+  const turn = tex.turn = (tex.turn || 0) + 1, { mat, scene, cam, quad } = press(size), U = mat.uniforms; let done = 0, pair = null;
+  const load = (bmp) => { const t = new THREE.Texture(bmp); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; t.needsUpdate = true; return t; };
+  const drop = () => { if (pair) for (const t of pair.t) { t.image.close?.(); t.dispose(); } pair = null; };
+  const files = [...new Set(PHOTO.map((p) => p.file))], got = new Map(); let next = 0; // качаем по четыре, чтобы не держать всё в памяти
+  const pull = () => { while (next < files.length && got.size < 4) { const f = files[next++]; got.set(f, shot(f).catch((e) => { console.warn('фото', e.message); return null; })); } }; pull();
+  for (const p of PHOTO) {
+    if (pair?.file !== p.file) { drop(); const b = await got.get(p.file); got.delete(p.file); pull(); if (tex.turn !== turn) { b?.forEach((x) => x.close?.()); break; } if (!b) { pair = { file: p.file, t: [] }; continue; } pair = { file: p.file, t: b.map(load) }; }
+    if (!pair.t.length) continue;
+    U.uLayer.value = p.layer; U.uPh.value = pair.t[0]; U.uPhN.value = pair.t[1]; U.uPhK.value.set(1, p.own, p.k, 0); U.uMean.value.fromArray(p.mean); U.uGoal.value.fromArray(p.goal); U.uTile.value.set(LAYERS[p.layer][1], LAYERS[p.layer][2]);
+    const old = renderer.getRenderTarget();
+    tex.rt.forEach((rt, pass) => { U.uPass.value = pass; rt.texture.generateMipmaps = false; renderer.setRenderTarget(rt, p.layer); renderer.render(scene, cam); });
+    renderer.setRenderTarget(old); done++;
+    await new Promise((r) => setTimeout(r, 0));
+  }
+  drop(); for (const b of got.values()) b.then((x) => x?.forEach((q) => q.close?.()));
+  if (done && tex.turn === turn) { const old = renderer.getRenderTarget(), v = quad.visible; quad.visible = false; const clear = renderer.autoClear; renderer.autoClear = false; for (const rt of tex.rt) { rt.texture.generateMipmaps = true; renderer.setRenderTarget(rt, 0); renderer.render(scene, cam); } renderer.autoClear = clear; quad.visible = v; renderer.setRenderTarget(old); }
+  mat.dispose(); quad.geometry.dispose(); return done;
+}
 
 /** Запечь все слои. Возвращает { albedo, normal, scale } — массивы текстур и масштабы повтора. */
 export function bakeTextures(renderer, size, into) {
@@ -147,14 +183,8 @@ export function bakeTextures(renderer, size, into) {
   };
   const albedo = into ? into.rt[0] : make(), normal = into ? into.rt[1] : make();
   if (into) { albedo.setSize(size, size, n); normal.setSize(size, size, n); }
-  const mat = new THREE.RawShaderMaterial({
-    glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
-    uniforms: { uLayer: { value: 0 }, uPass: { value: 0 }, uTile: { value: new THREE.Vector2() }, uTexel: { value: 1 / size } },
-    vertexShader: 'in vec3 position; in vec2 uv; out vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
-    fragmentShader: FRAG,
-  });
-  const quad = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), mat), scene = new THREE.Scene(), cam = new THREE.Camera();
-  quad.frustumCulled = false; scene.add(quad);
+  const { mat, scene, cam, quad } = press(size);
+  if (into) into.turn = (into.turn || 0) + 1;
   const old = renderer.getRenderTarget();
   for (const [pass, rt] of [[0, albedo], [1, normal]]) for (let i = 0; i < n; i++) {
     mat.uniforms.uLayer.value = i; mat.uniforms.uPass.value = pass;

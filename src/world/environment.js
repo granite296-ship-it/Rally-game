@@ -97,6 +97,7 @@ export class Environment {
           vec3 sp = texture(uSplat, su + (vec2(nz, texture(uAlbedo, vec3(vW.yx*.31,1.)).g)-.6)*.006).rgb;
           if (abs(su.x-.5)>.497 || abs(su.y-.5)>.497) sp = vec3(0.);
           gA = texture(uAlbedo, ${sc('GRASS')}); gA.rgb*=gA.rgb; gN = texture(uNormal, ${sc('GRASS')}); { float lu=dot(gA.rgb,vec3(.3,.6,.1)); gA.rgb=mix(gA.rgb,vec3(.38,.86,.16)*lu*1.05,uGreen*.88); }
+          lay(gA, gN, ${sc('LEAVES')}, smoothstep(.50,.66,m2 + (nz-.6)*.5)*.85*(1.-uGreen)*(1.-uSnow)); // осенью листва лежит пятнами
           float eject = smoothstep(.30,.62,vG.w + (nz-.6)*.9 + (mz-.53)*.8); sp = mix(sp, vec3(0.,0.,1.), eject);
           lay(gA, gN, ${sc('DIRT')}, smoothstep(.3,.7,sp.b + (nz-.55)*.9)); gA.rgb *= mix(vec3(1.), vec3(.50,.43,.36), eject);
           gA.rgb *= mix(.80, 1.35, smoothstep(.44,.62,mz)); 
@@ -139,10 +140,13 @@ export class Environment {
     g.fillStyle = '#d9d5cb'; g.fillRect(0, 0, 256, 512);
     for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(${40 + R.int(40)},${36 + R.int(36)},${34 + R.int(30)},${0.3 + R() * 0.6})`; const w = R.range(6, 60); g.fillRect(R() * 256, R() * 512, w, R.range(1, 5)); }
     for (let i = 0; i < 12; i++) { g.fillStyle = '#26221f'; g.beginPath(); g.ellipse(R() * 256, R() * 512, R.range(8, 24), R.range(5, 14), 0, 0, 7); g.fill(); }
+    const [bark, barkN] = [['bark', '#9a8f7e', 1.7], ['bark_n', '#8080ff', 1]].map(([f, tint, k], i) => { // кора: сначала ровный цвет, фото подъедет позже
+      const c = document.createElement('canvas'); c.width = c.height = 512; const q = c.getContext('2d'), t = new THREE.CanvasTexture(c), im = new Image(); q.fillStyle = tint; q.fillRect(0, 0, 512, 512); if (!i) t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
+      im.onload = () => { q.filter = k > 1 ? `brightness(${k}) saturate(.8)` : 'none'; q.drawImage(im, 0, 0, 512, 512); t.needsUpdate = true; }; im.src = `./tex/${f}.webp`; return t; });
     const birch = new THREE.CanvasTexture(cv); birch.colorSpace = THREE.SRGBColorSpace; birch.wrapS = birch.wrapT = THREE.RepeatWrapping;
     const mats = [
       new THREE.MeshStandardMaterial({ map: birch, vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }),
-      new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }),
+      new THREE.MeshStandardMaterial({ map: bark, normalMap: barkN, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }),
     ];
     for (const mat of mats) mat.onBeforeCompile = (sh) => { // деревья дышат на ветру, гнутся от взрыва и теряют листья
       sh.uniforms.uT = this.time; sh.uniforms.uWave = WAVE; sh.uniforms.uSnow = SNOW; sh.uniforms.uGreen = GREEN;
@@ -264,7 +268,7 @@ export class Environment {
     const tube = (p0, p1, r0, r1, sides, lvl, v0) => {
       d.subVectors(p1, p0).normalize(); a.crossVectors(d, Math.abs(d.y) > 0.9 ? c.set(1, 0, 0) : up).normalize(); b.crossVectors(d, a);
       const base = pos.length / 3, L0 = p0.distanceTo(p1);
-      const tone = birch ? (lvl === 0 ? 0.95 : lvl === 1 ? 0.55 : 0.16) : 0.17 + R() * 0.05;
+      const tone = birch ? (lvl === 0 ? 0.95 : lvl === 1 ? 0.55 : 0.16) : 0.50 + R() * 0.14;
       for (let e = 0; e < 2; e++) for (let i = 0; i <= sides; i++) {
         const t = (i / sides) * Math.PI * 2, cs = Math.cos(t), sn = Math.sin(t), r = e ? r1 : r0, q = e ? p1 : p0;
         const nx = a.x * cs + b.x * sn, ny = a.y * cs + b.y * sn, nz = a.z * cs + b.z * sn;

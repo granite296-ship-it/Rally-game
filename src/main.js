@@ -5,7 +5,7 @@ import '@fontsource/pt-sans-narrow/latin-700.css';
 import './style.css';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-simd-compat';
-import { bakeTextures } from './render/textures.js';
+import { bakeTextures, developPhotos } from './render/textures.js';
 import { createSky, bakeSky, fitSun } from './render/sky.js';
 import { MOOD, setMood, SUN_COLOR, LAMP } from './render/mood.js';
 import { SITES, SPAWN, SPAWN_YAW } from './world/plan.js';
@@ -77,7 +77,7 @@ class Game {
     this.scene.add(this.camera);
 
     await say('Мешаю бетон и клею обои');
-    this.tex = bakeTextures(r, TEX[S.tex]);
+    this.tex = bakeTextures(r, TEX[S.tex]); this.photos = this.develop(S.tex);
     await say('Разгоняю облака');
     setMood(S.season, S.time); this.moodKey = `${S.season}${S.time}`;
     this.sun = createSky(r, this.scene, S.tex ? 1024 : 512).sun;
@@ -99,7 +99,7 @@ class Game {
 
     this.physics = { world: this.world, R: RAPIER, D: this.D };
     this.player = new Player({ physics: this.physics, camera: this.camera, spawn: SPAWN, yaw: SPAWN_YAW });
-    this.player.onStep = (k) => this.audio.step(k); this.rubble.skip = this.player.body;
+    this.player.onStep = (k) => { const q = this.camera.position, [a, c] = this.env.surface(q.x, q.z), out = !this.env.inHouse(q.x, q.z); this.audio.step(k, !out ? 'step' : MOOD.season === 2 ? 'snow' : a > 90 || c > 90 ? 'step' : 'soft'); }; this.rubble.skip = this.player.body;
     this.yardHooks(); this.strands = new Strands(this.scene); this.wells = new Wells({ scene: this.scene, time: this.env.time, fx: this.fx, audio: this.audio, land: this.env.land, quench: (...a) => this.fire.quench(...a) });
     this.rpg = new RPG7({ scene: this.scene, camera: this.camera, physics: this.physics, player: this.player, fx: this.fx, audio: this.audio, onHit: (h) => this.boom(h) });
     this.rpg.onPass = (a, b) => this.throughGlass(a, b); this.player.floor = this.rubble.floor;
@@ -175,10 +175,10 @@ class Game {
       // когда рушится всё сразу, на каждый предмет тратим меньше кусков: общее число на экране то же
       shatter: (o) => this.rubble.shatter({ max: clamp(Math.round(70 / (1 + this.storm++ / 14)), 9, 70), ...o }),
       seam: (p, el) => { if (el.t > 0.2 || R1() < 0.4) this.rubble.wool(p, 3 + Math.floor(R1() * 5), [0, 0.5, 0], { spread: 0.25, size: 0.16, kind: el.reinf ? 1 : 0 }); },
-      dust: ({ pos, amount, vel, kind, burst }) => { this.fx.dust(...pos, ...vel, amount, dustC[kind], burst); if (pos[1] < 3) this.soil(pos, 2.2 + amount * 1.6, 0.14 * amount); },
+      dust: ({ pos, amount, vel, kind, burst }) => { this.fx.dust(...pos, ...vel, amount, dustC[kind], burst); if (pos[1] < 3) this.smudge(pos, 2.2 + amount * 1.6, 0.14 * amount); },
       impact: ({ pos, J, dv, vol, kind }) => {
         this.audio.impact(pos, J, kind);
-        if (vol > 0.05) { const a = clamp(Math.sqrt(J / 9000), 0.1, 2.6); this.fx.dust(...pos, 0, 0.4, 0, a, dustC[kind], J > 12000); if (pos[1] < 2.5) this.soil(pos, 1.2 + a * 2, 0.1 * Math.min(1, a)); }
+        if (vol > 0.05) { const a = clamp(Math.sqrt(J / 9000), 0.1, 2.6); this.fx.dust(...pos, 0, 0.4, 0, a, dustC[kind], J > 12000); if (pos[1] < 2.5) this.smudge(pos, 1.2 + a * 2, 0.1 * Math.min(1, a)); }
         if (vol > 0.12) this.rubble.burst({ pos, vel: [0, dv * 0.25, 0], spread: 0.35, count: clamp(Math.round(J / 4000), 2, 16), kind, size: 0.07 });
         const d = this.camera.position.distanceTo(this.v3.set(...pos));
         if (J > 15000 && vol > 0.1 && this.time > (this.dentT || 0) && pos[1] < this.env.height(pos[0], pos[2]) + 0.5) { this.dentT = this.time + 0.14; this.env.dent(pos[0], pos[2], J); }
@@ -215,7 +215,7 @@ class Game {
   }
 
   /** Бетонная крошка на земле вокруг удара. */
-  soil(p, r, k) { this.env.mark(p[0], p[2], r, 1, k * (0.35 + this.fx.dustK)); }
+  smudge(p, r, k) { this.env.mark(p[0], p[2], r, 1, k * (0.35 + this.fx.dustK)); }
 
   /** Машины и утварь во дворе сообщают, что с ними случилось. */
   yardHooks() {
@@ -486,13 +486,15 @@ class Game {
     addEventListener('mouseup', (e) => { if (e.button === 0) this.fireHeld = false; if (e.button === 2) this.aimHeld = false; });
   }
 
+  develop(q) { return developPhotos(this.renderer, this.tex, TEX[q]).then((n) => { this.tex.photos = n; this.shadowDirty = true; return n; }).catch((e) => { console.warn('фото', e); return 0; }); }
+
   /** Видеопамять могут отобрать в любой момент: не падаем, а восстанавливаем картинку, разрушения остаются. */
   guard(r) {
     const cv = r.domElement;
     cv.addEventListener('webglcontextlost', (e) => { e.preventDefault(); this.lost = true; $('status').textContent = 'Телефон забрал видеопамять, восстанавливаю картинку'; this.pause(); });
     cv.addEventListener('webglcontextrestored', () => {
       this.settings.lighten(); const S = this.settings.v;
-      bakeTextures(r, TEX[S.tex], this.tex); this.texSize = S.tex; bakeSky(r, this.scene, S.tex ? 1024 : 512); bakePuffs(r, SMOKE[S.smoke].puff, this.fx.puffs);
+      bakeTextures(r, TEX[S.tex], this.tex); this.develop(S.tex); this.texSize = S.tex; bakeSky(r, this.scene, S.tex ? 1024 : 512); bakePuffs(r, SMOKE[S.smoke].puff, this.fx.puffs);
       this.sun.shadow.mapSize.set(0, 0); this.sun.userData.fit = false; this.shadowDirty = true; this.grassLvl = undefined; this.postKey = null; this.lost = false;
       this.apply(new Set(Object.keys(S))); $('status').textContent = 'Картинка восстановлена, качество чуть снижено';
     });
@@ -506,7 +508,7 @@ class Game {
   // ---------------------------------------------------------------- настройки
   apply(ch) {
     const v = this.settings.v, has = (...k) => k.some((q) => ch.has(q)), r = this.renderer;
-    if (has('tex') && this.texSize !== v.tex) { if (this.texSize !== undefined) bakeTextures(r, TEX[v.tex], this.tex); this.texSize = v.tex; }
+    if (has('tex') && this.texSize !== v.tex) { if (this.texSize !== undefined) { bakeTextures(r, TEX[v.tex], this.tex); this.develop(v.tex); } this.texSize = v.tex; }
     if (has('season', 'time', 'fall')) {
       const key = `${v.season}${v.time}`; if (key !== this.moodKey) { this.moodKey = key; setMood(v.season, v.time); bakeSky(r, this.scene, v.tex ? 1024 : 512); this.sun.color.copy(SUN_COLOR); this.sun.userData.fit = false; this.shadowDirty = true; }
       this.after.sun0 = this.sun.intensity = MOOD.k; this.env.setMood(v.fall);

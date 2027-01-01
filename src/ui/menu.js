@@ -1,7 +1,7 @@
 // Главное меню, пауза и экран настроек. Настройки строятся из схемы и применяются сразу.
 
 import { SCHEMA, isTouch } from '../settings.js';
-import { NOTES } from './notes.js';
+import { NOTES, CREDITS } from './notes.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -46,6 +46,7 @@ export class Menu {
   notes() {
     $('infoTitle').textContent = `Версия ${NOTES[0][0]}`;
     for (const [v, name, list] of NOTES) { const s = el('section', 'note'), h = el('h3', '', name), ul = el('ul'); h.prepend(el('b', '', v)); for (const t of list) ul.append(el('li', '', t)); s.append(h, ul); $('notes').append(s); }
+    $('notes').append(el('p', 'credits', CREDITS));
   }
 
   tab(id) {
