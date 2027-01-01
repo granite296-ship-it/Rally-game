@@ -7,6 +7,8 @@ import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { bakeTextures } from './render/textures.js';
 import { createSky, bakeSky, fitSun } from './render/sky.js';
+import { MOOD, setMood, SUN_COLOR, LAMP } from './render/mood.js';
+import { SITES, SPAWN, SPAWN_YAW } from './world/plan.js';
 import { BuildingView } from './render/BuildingView.js';
 import { Particles, bakePuffs } from './render/particles.js';
 import { Rubble } from './render/rubble.js';
@@ -35,11 +37,6 @@ import { Strike } from './kab.js';
 import { Charges } from './charges.js';
 import { Aftermath } from './aftermath.js';
 
-const SITES = [
-  { type: 'panel', pos: [-15.4, 0, -18], yaw: 0, seed: 3, name: 'панельная' },
-  { type: 'brick', pos: [27, 0, -13.4], yaw: -Math.PI / 2, seed: 11, name: 'кирпичная' },
-];
-const SPAWN = [-13.5, 0, 14.5], SPAWN_YAW = -0.60;
 const AIM_FOV = 14; // поле зрения ПГО-7 — 13°
 
 // Что делает снаряд. R — дыра в бетоне, scar — сколько отделки отбито, rays — осколки, yard — волна по двору,
@@ -82,6 +79,7 @@ class Game {
     await say('Мешаю бетон и клею обои');
     this.tex = bakeTextures(r, TEX[S.tex]);
     await say('Разгоняю облака');
+    setMood(S.season, S.time); this.moodKey = `${S.season}${S.time}`;
     this.sun = createSky(r, this.scene, S.tex ? 1024 : 512).sun;
 
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
@@ -332,6 +330,22 @@ class Game {
     if (car && R1() < 0.75) { car.tank = Math.min(car.tank, rr(3, 10)); this.fire.car(car, 0.4); }
   }
 
+  /** Грунт из воронки: комья летят во все стороны и остаются лежать, дёрн и асфальт — пластами. r — радиус воронки. */
+  soil(x, z, r) {
+    const Q = this.rubble, [a, c] = this.env.surface(x, z), hard = a > 90 || c > 90, snow = MOOD.season === 2, n = Math.round(clamp(r * r * 46, 70, 520) * clamp(this.rubble.maxLive / 1600, 0.45, 1)), V = 5.2 + 2.6 * Math.sqrt(r);
+    const jets = Array.from({ length: 11 }, () => [R1() * 6.28, rr(0.55, 1.25)]); // выброс идёт лучами
+    for (let i = 0; i < n; i++) {
+      const J = jets[i % 11], t = R1() < 0.6 ? J[0] + rr(-0.16, 0.16) : R1() * 6.28, up = R1() < 0.6 ? J[1] + rr(-0.12, 0.12) : rr(0.5, 1.35), v = V * rr(0.45, 1.25), q = r * Math.sqrt(R1()) * 0.75, e = (0.035 + R1() ** 3.2 * 0.2) * (0.75 + 0.12 * r), k = rr(0.6, 1.15), clay = R1() < 0.3;
+      Q.emit('concrete', x + Math.cos(t) * q, 0.25 + R1() * 0.5, z + Math.sin(t) * q, Math.cos(t) * Math.cos(up) * v, Math.sin(up) * v, Math.sin(t) * Math.cos(up) * v, e * rr(0.8, 1.3), e * rr(0.6, 0.95), e, clay ? [0.24 * k, 0.15 * k, 0.085 * k] : [0.12 * k, 0.088 * k, 0.06 * k]);
+    }
+    for (let i = Math.round(clamp(r * 11, 8, 46)); i > 0; i--) { // пласты с травой или асфальтом сверху
+      const t = R1() * 6.28, v = V * rr(0.35, 0.8), up = rr(0.6, 1.25), s = rr(0.14, 0.42) * (0.7 + r * 0.12), k = rr(0.7, 1.1), co = snow && !hard ? [0.8 * k, 0.84 * k, 0.9 * k] : hard ? [0.5 * k, 0.5 * k, 0.5 * k] : MOOD.season === 1 ? [0.42 * k, 0.62 * k, 0.28 * k] : [0.8 * k, 0.78 * k, 0.6 * k];
+      Q.emit('piece', x + Math.cos(t) * r * 0.85, 0.35, z + Math.sin(t) * r * 0.85, Math.cos(t) * Math.cos(up) * v, Math.sin(up) * v, Math.sin(t) * Math.cos(up) * v, s, hard ? rr(0.05, 0.1) : rr(0.06, 0.12), s * rr(0.6, 1.1), co, hard ? L.ASPHALT : snow ? L.WHITEWASH : L.GRASS, null, 9);
+    }
+    const w = MOOD.light, d = hard ? [0.20, 0.185, 0.165] : [0.155, 0.115, 0.078]; void w; // земляные струи веером
+    for (const [t, up] of jets) for (let i = Math.round(5 * this.fx.mult + 1); i > 0; i--) { const v = V * rr(0.5, 1.5), k = rr(0.8, 1.25); this.fx.add(x + Math.cos(t) * r * 0.4, 0.3, z + Math.sin(t) * r * 0.4, Math.cos(t) * Math.cos(up) * v, Math.sin(up) * v, Math.sin(t) * Math.cos(up) * v, { life: rr(1.1, 2.4), s0: 0.16 * r, s1: rr(0.45, 0.85) * r, c: d.map((q) => q * k), a: rr(0.6, 0.9), drag: 1.1, lift: -7.5, swirl: 0.4 }); }
+  }
+
   /** Взрыв с полным набором последствий. */
   detonate(p, dir, n, id, { skip = null, hit = true, size = 1 } = {}) {
     const B = BLAST[id], k = size * (id === 'tank' || id === 'gas' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
@@ -347,11 +361,10 @@ class Game {
     this.shock = { p: new THREE.Vector3(p.x, p.y, p.z), k: B.yard * k }; this.shockT = 0;
     this.flash.position.set(p.x + n.x * 0.6, p.y + n.y * 0.6 + 0.3, p.z + n.z * 0.6); this.flash.intensity = 900 * Math.min(8, B.yard * k); this.flashK = B.bomb ? 6 : 16;
     if (p.y < 1.8) this.env.mark(p.x, p.z, 3.1 * k * (id === 'heat' ? 0.6 : 1), 0, 0.9);
-    if (B.pit && p.y < 1.3 + this.env.height(p.x, p.z) && !this.env.inHouse(p.x, p.z)) { const [a, c] = this.env.surface(p.x, p.z); this.env.crater(p.x, p.z, B.pit * k * (a > 90 || c > 90 ? 0.8 : 1) * clamp(1.25 - Math.max(0, p.y) * 0.6, 0.45, 1), 0.42); }
+    if (B.pit && p.y < 1.3 + this.env.height(p.x, p.z) && !this.env.inHouse(p.x, p.z)) { const [a, c] = this.env.surface(p.x, p.z); this.env.crater(p.x, p.z, B.pit * k * (a > 90 || c > 90 ? 0.8 : 1) * clamp(1.25 - Math.max(0, p.y) * 0.6, 0.45, 1), 0.42); if (!B.bomb) this.soil(p.x, p.z, B.pit * k); }
     if (!hit && p.y < 0.4) { // попали в землю
       const [a, c] = this.env.surface(p.x, p.z), hard = a > 90 || c > 90;
       this.fx.dust(p.x, 0.4, p.z, 0, 5, 0, 2.6, hard ? [0.32, 0.31, 0.30] : [0.24, 0.19, 0.14], true);
-      for (let i = 0; i < 70; i++) { const t = R1() * 6.28, s = 1 + R1() * 5; Q.spawn('concrete', p.x, 0.15, p.z, Math.cos(t) * s, 4 + R1() * 9, Math.sin(t) * s, 0.03 + R1() * 0.1); }
     }
     const d = this.camera.position.distanceTo(p), r = 7 * B.yard * k;
     this.player.shake(clamp((1.05 - d / 48) * Math.sqrt(B.yard * k), 0.1, 1)); this.touch?.buzz(Math.round(clamp(160 * B.yard - d * 3, 20, 220)));
@@ -492,6 +505,10 @@ class Game {
   apply(ch) {
     const v = this.settings.v, has = (...k) => k.some((q) => ch.has(q)), r = this.renderer;
     if (has('tex') && this.texSize !== v.tex) { if (this.texSize !== undefined) bakeTextures(r, TEX[v.tex], this.tex); this.texSize = v.tex; }
+    if (has('season', 'time', 'fall')) {
+      const key = `${v.season}${v.time}`; if (key !== this.moodKey) { this.moodKey = key; setMood(v.season, v.time); bakeSky(r, this.scene, v.tex ? 1024 : 512); this.sun.color.copy(SUN_COLOR); this.sun.userData.fit = false; this.shadowDirty = true; }
+      this.after.sun0 = this.sun.intensity = MOOD.k; this.env.setMood(v.fall);
+    }
     if (has('grass') && this.grassLvl !== v.grass) {
       this.grassLvl = v.grass; this.env.setGrass(GRASS[v.grass]);
     }
@@ -610,9 +627,10 @@ class Game {
     // глаз привыкает: в тёмной комнате картинка светлеет, на улице возвращается
     const c = cam.position, want = clamp(Math.max(0.035, this.skyAt(c.x, c.y, c.z)) ** -0.55, 1, 3.2);
     this.expo = first ? want : lerp(this.expo, want, 1 - Math.exp(-dt * (want > this.expo ? 1.3 : 2.6)));
-    U.uExp.value = this.expo * this.settings.v.bright / 100;
+    U.uExp.value = this.expo * MOOD.expo * this.settings.v.bright / 100;
     this.shockwave(sim);
     this.audio.update(cam, this.playing ? clamp(this.D.stats.awake / 170, 0, 1) * this.timeScale : 0, this.playing ? this.fire.power : 0);
+    this.lampLights(cam);
     // тени перерисовываем, только когда что-то двигалось, и не чаще, чем нужно глазу
     const sh = SHADOW[this.settings.v.shadow];
     const f = this.v3.copy(cam.position).addScaledVector(cam.getWorldDirection(this.dir), sh.half * 0.45);
@@ -626,11 +644,19 @@ class Game {
     this.touch?.sync({ aim: !!this.aimHeld, slow: this.slow, fly: P.fly, crouch: P.keys.has('KeyC'), charges: this.charges.count });
   }
 
+  /** Ночью свободные от пожара лампы светят за фонарик и ближайшие фонари: новых источников не заводим, они дороги. */
+  lampLights(cam) {
+    const W = this.env.weather; W.U.uCam.value.copy(cam.position); const L = this.fire.lights, k = LAMP.value, c = cam.position; if (MOOD.lamp < 0.5) { if (this.lamped) { this.lamped = false; for (const l of L) l.distance = 8.5; } return; }
+    this.lamped = true; const free = L.filter((l) => l.intensity < 0.4 || l.userData.lamp); for (const l of L) { l.userData.lamp = false; if (!free.includes(l)) l.distance = 8.5; }
+    if (MOOD.time === 2 && this.playing && free.length) { const l = free.shift(), d = this.dir.set(0, 0, -1).applyQuaternion(cam.quaternion); l.userData.lamp = true; l.position.copy(c).addScaledVector(d, 1.1); l.position.y += 0.15; l.intensity = 5; l.distance = 17; l.color.setRGB(1, 0.94, 0.82); }
+    const P = this.env.street.lamps.filter((o) => !o.state).map((o) => this.env.street.headAt(o)).sort((a, b) => Math.hypot(a[0] - c.x, a[2] - c.z) - Math.hypot(b[0] - c.x, b[2] - c.z)); free.forEach((l, i) => { const p = P[i]; if (!p || !k) { l.intensity = 0; return; } l.userData.lamp = true; l.position.set(p[0], p[1] - 0.25, p[2]); l.intensity = 120 * k; l.distance = 24; l.color.setRGB(1, 0.74, 0.42); });
+  }
+
   /** Облёт двора за главным меню. */
   fly(t) {
     const a = t * 0.06, c = this.camera;
-    c.position.set(-4.5 + Math.sin(a) * 2.6, 2.1 + Math.sin(a * 0.7) * 0.6, 11 + Math.cos(a * 0.8) * 1.2);
-    c.lookAt(this.v3.set((c.aspect > 1 ? 5 : 2) + Math.sin(a * 0.9 + 1) * 3.5, c.aspect > 1 ? 5.6 : 2.5, -12)); c.updateMatrixWorld();
+    c.position.set(-15.6 + Math.sin(a) * 1.3, 2.0 + Math.sin(a * 0.7) * 0.35, 17.2 + Math.cos(a * 0.8) * 0.8);
+    c.lookAt(this.v3.set((c.aspect > 1 ? 1 : -4) + Math.sin(a * 0.9 + 1) * 3, c.aspect > 1 ? 4.8 : 1.5, -12)); c.updateMatrixWorld();
   }
 
   /** Кольцо преломления от взрыва расходится по экрану. */

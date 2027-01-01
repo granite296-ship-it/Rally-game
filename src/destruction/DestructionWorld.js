@@ -4,7 +4,7 @@ import { Building, exposedSpans } from './Structure.js';
 import { StressSolver } from './StressSolver.js';
 import { quatRotate, clamp, makeRng, smoothstep, rigidAt } from '../core/math.js';
 
-export const LIMITS = { bodies: 420, awake: 240, clusterEls: 12, ghosts: 1500, props: 1100, hangs: 14 };
+export const LIMITS = { bodies: 420, awake: 240, clusterEls: 12, ghosts: 1500, props: 1100, hangs: 30 };
 const tmp = [0, 0, 0];
 const V = (a) => ({ x: a[0], y: a[1], z: a[2] });
 const conj = (q) => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });
@@ -315,7 +315,7 @@ export class DestructionWorld {
   pulverize(b, cells, from, vel) {
     for (const c of cells) {
       const w = (from || b).toWorld(c.pos);
-      this.hooks.shards({ pos: w, vel, spread: c.rad * 0.7, count: clamp(Math.round(c.vol * 420), 3, 18), kind: c.el.reinf ? 'concrete' : 'brick', size: clamp(Math.cbrt(c.vol) * 0.35, 0.03, 0.14) });
+      this.hooks.shards({ pos: w, vel, spread: c.rad * 0.7, count: clamp(Math.round(c.vol * 420), 3, 18), kind: c.el.reinf ? 'concrete' : 'brick', size: clamp(Math.cbrt(c.vol) * 0.42, 0.03, 0.24) });
       this.hooks.vacated(w, c.rad + 0.35);
       this.dropCollider(c);
       if (c.cluster) { c.cluster.cells.delete(c); c.cluster.dirtyMesh = true; } else this.dirtyEls.add(c.el);
@@ -559,16 +559,19 @@ export class DestructionWorld {
     if (d > core) { this.blastElement(b, el, null, p, P, dir, R, { bias: 0.15, push: push * 0.5, fine: 0.42 }); return; }
     const out = (at, k) => at.map((v, i) => ((v - P[i]) / l) * k + (i === 1 ? k * 0.35 : 0)), v = (4 + 2.2 * push) * (1.25 - d / (core * 1.4));
     this.hooks.hole({ el, b, pos: w, r: Math.min(1.6, Math.sqrt(area) * 0.4), n: quatRotate(mulQuat(b.quat, el.q), 0, 0, 1, [0, 0, 0]), dir, cluster: null, P, heavy: true });
-    const roomy = this.clusters.size < LIMITS.bodies * 0.85;
+    const roomy = this.clusters.size < LIMITS.bodies * 0.9, far = Math.max(el.hi[0] - el.lo[0], el.hi[1] - el.lo[1], el.hi[2] - el.lo[2]) > 2;
     let list = cells;
-    if (d > core * 0.45 && roomy) { // разорвать на несколько глыб
+    if ((d > core * 0.3 || far) && roomy) { // разорвать на глыбы
       const q = el.toLocal(p), res = b.fracture(el, cells, q[0], q[1], { hole: 0, reach: 9, fine: 0.8, coarse: 1.3 });
       if (res.fresh.length) { this.swapColliders(b, res.hit, res.fresh, null); list = [...el.cells].filter((c) => !c.cluster); }
     }
-    const dust = [];
-    for (const c of list) {
-      const at = b.toWorld(c.pos);
-      if (d > core * 0.45 && this.clusters.size < LIMITS.bodies && c.vol > 0.01 && this.rng() < 0.62) this.spawnCluster(b, [c], null, { dv: out(at, v * (0.6 + this.rng() * 0.8)), spin: 7, fly: true }); else dust.push(c);
+    // край пролома рваный: что дальше от центра взрыва, остаётся торчать или повисает на прутьях
+    const dust = [], gone = new Set(), near = (c) => Math.hypot(c.pos[0] - p[0], c.pos[1] - p[1], c.pos[2] - p[2]), edge = list.length > 3 ? core * (0.66 + this.rng() * 0.2) : 1e9;
+    for (const c of list) if (near(c) < edge * (0.86 + this.rng() * 0.28)) gone.add(c);
+    for (const c of gone) {
+      const at = b.toWorld(c.pos), q = near(c), grip = q > core * 0.5 && el.reinf ? this.catchAt(el, c, gone) : null;
+      if (grip) { this.hang(b, this.spawnCluster(b, [c], null, { dv: out(at, v * 0.15), spin: 2, fly: true }), grip, 20 + this.rng() * 90); continue; }
+      if (q > core * 0.24 && this.clusters.size < LIMITS.bodies && c.vol > 0.008 && this.rng() < 0.84) this.spawnCluster(b, [c], null, { dv: out(at, v * (0.6 + this.rng() * 0.8)), spin: 7, fly: true }); else dust.push(c);
     }
     if (dust.length) this.pulverize(b, dust, null, out(w, v));
     this.dirtyEls.add(el); b.dirty = true; b.nextSolve = Math.max(b.nextSolve, this.time + 0.15); this.fixDecor([el]);

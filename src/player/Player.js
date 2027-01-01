@@ -3,16 +3,16 @@
 import * as THREE from 'three';
 import { clamp, lerp, noise2 } from '../core/math.js';
 
-const EYE = 1.64, CROUCH = 1.05, R = 0.28;
+const EYE = 1.55, CROUCH = 1.0, R = 0.26, HALF = 0.53, MID = HALF + R + 0.02, STEP = 0.42; // рост капсулы 1,58 м: в подъезде и в проёмах остаётся запас
 
 export class Player {
   constructor({ physics, camera, spawn, yaw }) {
     this.physics = physics; this.camera = camera; this.spawn = spawn; this.spawnYaw = yaw;
     const { R: RP, world } = physics;
     this.body = world.createRigidBody(RP.RigidBodyDesc.kinematicPositionBased());
-    this.collider = world.createCollider(RP.ColliderDesc.capsule(0.55, R).setFriction(0.3), this.body);
+    this.collider = world.createCollider(RP.ColliderDesc.capsule(HALF, R).setFriction(0.3), this.body);
     const c = this.ctl = world.createCharacterController(0.02);
-    c.setUp({ x: 0, y: 1, z: 0 }); c.enableAutostep(0.42, 0.12, true); c.enableSnapToGround(0.35);
+    c.setUp({ x: 0, y: 1, z: 0 }); c.enableAutostep(STEP, 0.12, true); this.up = new RP.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 1, z: 0 }); this.step = STEP; c.enableSnapToGround(0.35);
     c.setMaxSlopeClimbAngle(0.96); c.setMinSlopeSlideAngle(1.1); c.setApplyImpulsesToDynamicBodies(true); c.setCharacterMass(75);
     this.keys = new Set(); this.move = { x: 0, y: 0 };
     this.vel = new THREE.Vector3(); this.vy = 0; this.pos = new THREE.Vector3();
@@ -22,7 +22,7 @@ export class Player {
   }
 
   reset() { this.pos.set(...this.spawn); this.yaw = this.spawnYaw; this.pitch = 0.06; this.vel.set(0, 0, 0); this.vy = 0; this.sync(); }
-  sync() { const t = { x: this.pos.x, y: this.pos.y + 0.83, z: this.pos.z }; this.body.setTranslation(t, true); this.body.setNextKinematicTranslation(t); }
+  sync() { const t = { x: this.pos.x, y: this.pos.y + MID, z: this.pos.z }; this.body.setTranslation(t, true); this.body.setNextKinematicTranslation(t); }
   get speed() { return Math.hypot(this.vel.x, this.vel.z); }
   /** cap не даёт мелким ударам сложиться в непрерывную тряску. */
   shake(a, cap = 1) { if (this.trauma < cap) this.trauma = Math.min(cap, this.trauma + a); }
@@ -52,8 +52,10 @@ export class Player {
       if (K.has('Space') && ground && this.vy < 0.5) { this.vy = 4.4; this.air = 1; }
       // шаг физики бывает не в каждом кадре — держим капсулу там, где игрок на самом деле
       const at = this.body.translation(), W = this.physics.world;
-      if (Math.abs(at.x - this.pos.x) + Math.abs(at.y - this.pos.y - 0.83) + Math.abs(at.z - this.pos.z) > 1e-4) { this.body.setTranslation({ x: this.pos.x, y: this.pos.y + 0.83, z: this.pos.z }, true); W.propagateModifiedBodyPositionsToColliders(); }
+      if (Math.abs(at.x - this.pos.x) + Math.abs(at.y - this.pos.y - MID) + Math.abs(at.z - this.pos.z) > 1e-4) { this.body.setTranslation({ x: this.pos.x, y: this.pos.y + MID, z: this.pos.z }, true); W.propagateModifiedBodyPositionsToColliders(); }
       const by = this.physics.D.byCollider;
+      // под лестничным маршем низко: шагаем настолько, насколько хватает места над головой, иначе на ступеньку не подняться
+      if (ground && l && (f || s)) { const o = this.up.origin; o.x = this.pos.x; o.y = this.pos.y + MID; o.z = this.pos.z; const h = W.castRay(this.up, HALF + R + STEP + 0.24, true, undefined, undefined, this.collider), q = h ? clamp(h.timeOfImpact - HALF - R - 0.22, 0.2, STEP) : STEP; if (Math.abs(q - this.step) > 0.02) this.ctl.enableAutostep(this.step = q, 0.12, true); }
       this.ctl.computeColliderMovement(this.collider, { x: this.vel.x * dt, y: this.vy * dt, z: this.vel.z * dt }, undefined, undefined, (c) => { const o = by.get(c.handle); return !(c === this.collider || (o && ((o.cluster && o.cluster.vol < 0.018) || (o.isProp && o.flat)))); });
       const m = this.ctl.computedMovement(), g = this.ctl.computedGrounded();
       this.pos.x += m.x; this.pos.y += m.y; this.pos.z += m.z;
@@ -61,7 +63,7 @@ export class Player {
       // упёрлись головой
       if (this.vy > 0 && m.y < this.vy * dt * 0.3) this.vy = 0;
       if (this.pos.y < 0) this.pos.y = Math.max(this.pos.y, this.floor(this.pos.x, this.pos.z) - 0.05);
-      this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y + 0.83, z: this.pos.z });
+      this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y + MID, z: this.pos.z });
       const v = Math.hypot(m.x, m.z) / Math.max(dt, 1e-4), was = this.bobPhase;
       this.bobAmp = lerp(this.bobAmp, g ? clamp(v / 3.4, 0, 1.6) : 0, 1 - Math.exp(-dt * 8));
       this.bobPhase += v * dt * 1.85;

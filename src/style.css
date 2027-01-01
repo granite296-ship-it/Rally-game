@@ -121,7 +121,7 @@ body.touch #perf { top: calc(122px + var(--st)); font-size: 11px; }
   .panel header, #panes, .panel dl, .panel footer { padding-left: 16px; padding-right: 16px; }
   .row.seg { grid-template-columns: 1fr; padding: 10px 0 12px; }
   .row.range { grid-template-columns: 1fr 62px; } .row.range .lab { grid-column: 1 / -1; }
-  #tabs { flex: 1; justify-content: space-between; } #tabs button { padding: 0 6px; font-size: 18px; } .back { margin-right: 0; min-width: 44px; } .back span { display: none; }
+  #tabs { flex: 1; justify-content: space-between; } #tabs button { padding: 0 3px; font-size: clamp(14px, 4.05vw, 18px); } .back { margin-right: 0; min-width: 36px; padding-right: 0; } .back span { display: none; }
   #tTop { left: 14px; right: 14px; top: calc(66px + var(--st)); justify-content: flex-end; }
   body.touch #rounds { top: calc(118px + var(--st)); } body.touch #perf { top: calc(174px + var(--st)); }
   #tFire { bottom: calc(60px + 30px * var(--k) + var(--sb)); } #tAim { bottom: calc(74px + 112px * var(--k) + var(--sb)); } #tJump { bottom: calc(60px + 48px * var(--k) + var(--sb)); } #tCrouch { bottom: calc(54px + var(--sb)); right: calc(28px + 158px * var(--k) + var(--sr)); } #tBoom { bottom: calc(62px + 54px * var(--k) + var(--sb)); right: calc(30px + 158px * var(--k) + var(--sr)); }
@@ -130,3 +130,6 @@ body.touch #perf { top: calc(122px + var(--st)); font-size: 11px; }
   dl div { grid-template-columns: 104px 1fr; }
 }
 @media (prefers-reduced-motion: reduce) { * { transition: none !important; } }
+
+@media (max-height: 480px) and (orientation: landscape) { #tabs { flex: 1; justify-content: space-between; } #tabs button { padding: 0 6px; font-size: 18px; } .back { margin-right: 0; min-width: 40px; } .back span { display: none; } }
+@media (max-height: 480px) and (min-width: 561px) { body.touch #hint { left: 376px; right: 100px; max-width: none; transform: none; text-align: center; font-size: 16px; } }

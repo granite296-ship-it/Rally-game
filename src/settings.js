@@ -58,6 +58,11 @@ export const SCHEMA = [
     { k: 'spread', label: 'Разброс', type: 'range', min: 0, max: 300, step: 10, fmt: pct },
     { k: 'drop', label: 'Граната падает по дуге', type: 'switch' },
   ] },
+  { id: 'world', title: 'Мир', items: [
+    { k: 'season', label: 'Сезон', type: 'seg', wide: true, opts: [{ v: 0, t: 'Осень' }, { v: 1, t: 'Лето' }, { v: 2, t: 'Зима' }] },
+    { k: 'time', label: 'Время суток', hint: 'Ночью светят окна, фонари и фонарик в руке', type: 'seg', wide: true, opts: [{ v: 0, t: 'День' }, { v: 1, t: 'Закат' }, { v: 2, t: 'Ночь' }] },
+    { k: 'fall', label: 'Снег, пух, листопад', type: 'switch' },
+  ] },
   { id: 'gfx', title: 'Графика', items: [
     { k: 'preset', label: 'Качество', type: 'seg', wide: true, opts: [{ v: 'low', t: 'Низкое' }, { v: 'mid', t: 'Среднее' }, { v: 'high', t: 'Высокое' }, { v: 'ultra', t: 'Ультра' }] },
     { k: 'res', label: 'Разрешение', type: 'range', min: 25, max: RES_MAX, step: 5, note: 'px' },
@@ -105,7 +110,7 @@ const COMMON = {
   autoRes: 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
   vol: 85, amb: 60, dust: 1,
-  kabSize: 500, fuse: 1, daze: true,
+  kabSize: 500, fuse: 1, daze: true, season: 0, time: 0, fall: true,
   round: 0, power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
 };
 

@@ -1,7 +1,7 @@
 // Прутья, на которых висят куски бетона: один конец в стене, другой в куске, посередине излом.
 import * as THREE from 'three';
 
-const PER = 3, MAX = 16;
+const PER = 3, MAX = 30;
 
 export class Strands {
   constructor(scene) {

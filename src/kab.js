@@ -92,10 +92,7 @@ export class Strike {
     // воронка: в землю уходит до трёх метров, грунт вылетает столбом
     const cr = (inside ? 2.1 : 3.3) * k, c = low && env.crater(p.x, p.z, cr);
     if (c) {
-      if (R1() < 0.65) g.wells.add(p.x, p.z, cr); // под двором проходит водопровод
-      const [a, s] = env.surface(p.x, p.z), hard = a > 90 || s > 90;
-      for (let i = 0; i < 150; i++) { const t = R1() * 6.28, r = R1() * cr * 0.7, o = rr(2, 13) * k, e = 0.05 + R1() ** 3 * 0.34, q = rr(0.6, 1.1); Q.emit('concrete', p.x + Math.cos(t) * r, 0.5, p.z + Math.sin(t) * r, Math.cos(t) * o, rr(7, 24) * k, Math.sin(t) * o, e, e * 0.8, e, [0.115 * q, 0.085 * q, 0.058 * q]); }
-      if (hard) for (let i = 0; i < 46; i++) { const t = R1() * 6.28, o = rr(3, 11) * k; Q.emit('piece', p.x + Math.cos(t) * cr * 0.7, 0.4, p.z + Math.sin(t) * cr * 0.7, Math.cos(t) * o, rr(4, 15) * k, Math.sin(t) * o, rr(0.15, 0.75), rr(0.05, 0.11), rr(0.15, 0.6), [0.5, 0.5, 0.5], L.ASPHALT, null, 9); }
+      if (R1() < 0.4) g.wells.add(p.x, p.z, cr * 0.8); g.soil(p.x, p.z, cr);
     }
     for (const [ch, r, q] of [[0, 6.5, 0.8], [1, 19, 0.5]]) env.mark(p.x, p.z, r * k, ch, q);
     if (this.comets.length < 60) for (let i = Math.round(20 * k); i > 0; i--) {

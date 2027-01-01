@@ -4,9 +4,10 @@ import { dusty } from '../render/gust.js';
 import * as THREE from 'three';
 import { clamp, lerp, rigidAt, quatRotate } from '../core/math.js';
 import { softSun } from '../render/BuildingView.js';
+import { CARS } from './plan.js';
 import { carGeometry, carPaint, dent, crush, PANELS, WHEELS } from './car.js';
 
-const LOT = [[-13.5, -4.1, 0.03, 0x8c2f22], [-1.0, -3.9, Math.PI - 0.04, 0xc9c3ad], [14.9, 3.5, Math.PI / 2 + 0.05, 0x2f5d6e], [14.0, 20, -Math.PI / 2 + 0.04, 0x6d7a4c], [-21.5, 8, Math.PI / 2 - 0.05, 0xb9b9b4]];
+const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), M4 = new THREE.Matrix4(), W4 = new THREE.Matrix4();
 const DY = 0.55; // модель стоит на земле, центр тела — на этой высоте
 const SOFT = ['paint', 'chrome', 'black', 'lamp', 'red', 'amber', 'plate'];
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
@@ -26,7 +27,12 @@ export class Vehicles {
     };
     for (const k of ['chrome', 'black', 'lamp', 'glass', 'cabin', 'wheel']) dusty(this.M[k]); // пыль после бомбы садится и на машины
     this.ghostMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }); // только ради тени
-    for (const c of LOT) this.list.push({ spec: c });
+    for (const c of CARS) this.list.push({ spec: c });
+    // нетронутые машины стоят одной пачкой; отдельной моделью машина становится, когда её задело
+    const white = dusty(carPaint(0xffffff, this.tex, 0.7, { gone: { value: 0 }, burn: { value: 0 } })), n = CARS.length; this.fleet = {};
+    const pack = (k, geo, mat, count) => { const im = this.fleet[k] = new THREE.InstancedMesh(geo, mat, count); im.receiveShadow = true; im.castShadow = k === 'paint' || k === 'glass' || k === 'wheel'; im.frustumCulled = false; scene.add(im); };
+    for (const k of Object.keys(this.G.body)) pack(k, this.G.body[k], k === 'paint' ? white : this.M[k], n); pack('wheel', this.G.wheel, this.M.wheel, n * 4);
+    CARS.forEach((c, i) => this.fleet.paint.setColorAt(i, new THREE.Color(c[3])));
     this.reset();
   }
 
@@ -55,18 +61,24 @@ export class Vehicles {
       world.createCollider(R.ColliderDesc.cuboid(0.75, 0.22, 0.58).setTranslation(-0.25, 0.6, 0).setMass(60), rb)];
     c.wcol = WHEELS.map(([wx, , wz]) => world.createCollider(R.ColliderDesc.cuboid(0.26, 0.15, 0.085).setTranslation(wx, -0.40, wz).setMass(45).setFriction(0.9), rb));
     c.handles = [...cols, ...c.wcol].map((q) => (this.byHandle.set(q.handle, c), q.handle));
-    this.scene.add(grp);
+    this.scene.add(grp); grp.scale.set(...(c.spec[4] || [1, 1, 1])); c.parked = false;
     Object.assign(c, { grp, rb, paint, state, color, glass: true, alarm: 0, lit: false, own: false, ash: false, fire: null, tank: rr(6, 17), hp: 1, flat: 0, cool: 0 });
   }
 
+  /** Поставить в пачку (on) или вынуть из неё. */
+  park(c, on) {
+    if (!on && !c.parked) return; c.parked = on; c.grp.visible = !on; const i = this.list.indexOf(c); if (on) c.grp.updateMatrix();
+    const B = M4.copy(c.grp.matrix).multiply(W4.makeTranslation(0, -DY, 0)); for (const k in this.fleet) { const im = this.fleet[k]; if (k !== 'wheel') im.setMatrixAt(i, on ? B : ZERO); else for (let j = 0; j < 4; j++) { c.wheels[j].updateMatrix(); im.setMatrixAt(i * 4 + j, on ? W4.copy(c.grp.matrix).multiply(c.wheels[j].matrix) : ZERO); } im.instanceMatrix.needsUpdate = true; }
+  }
+
   /** У мятой машины своя копия геометрии. */
-  soften(c) { if (c.own) return; c.own = true; for (const k of SOFT) c.mesh[k].geometry = c.mesh[k].geometry.clone(); }
+  soften(c) { this.park(c, false); if (c.own) return; c.own = true; for (const k of SOFT) c.mesh[k].geometry = c.mesh[k].geometry.clone(); }
 
   local(c, p) { const t = c.rb.translation(), q = c.rb.rotation(), o = quatRotate({ x: -q.x, y: -q.y, z: -q.z, w: q.w }, p[0] - t.x, p[1] - t.y, p[2] - t.z, [0, 0, 0]); o[1] += DY; return o; }
   at(c) { const f = rigidAt(c.rb.translation(), c.rb.rotation()); return (p, out = [0, 0, 0]) => f([p[0], p[1] - DY, p[2]], out); }
 
   breakGlass(c, vel = [0, 1, 0]) {
-    if (!c.glass) return; c.glass = false; c.mesh.glass.visible = false; c.mesh.cabin.visible = true;
+    if (!c.glass) return; this.park(c, false); c.glass = false; c.mesh.glass.visible = false; c.mesh.cabin.visible = true;
     const at = this.at(c); for (const p of [[0.6, 1.15, 0], [-1.15, 1.15, 0], [0.2, 1.1, 0.66], [0.2, 1.1, -0.66], [-0.6, 1.1, 0.66], [-0.6, 1.1, -0.66]]) this.hooks.glass(at(p), vel, 26);
   }
 
@@ -78,7 +90,7 @@ export class Vehicles {
   /** Оторвать панель i (двери 1–4, капот 5, багажник 6). */
   tear(c, i, from, v = 6) {
     const bit = 1 << i; if (c.state.gone.value & bit) return;
-    c.state.gone.value |= bit; c.mesh.cabin.visible = true;
+    this.park(c, false); c.state.gone.value |= bit; c.mesh.cabin.visible = true;
     const P = PANELS[i], at = this.at(c), w = at(P.c), q = c.rb.rotation(), o = quatRotate(q, ...P.out, [0, 0, 0]), lv = c.rb.linvel();
     const mat = carPaint(c.color, this.tex, c.spec[0] * 0.37 + c.spec[1], { gone: { value: 0 }, burn: { value: c.state.burn.value } }, i);
     const grp = new THREE.Group(), m = new THREE.Mesh(c.own ? c.mesh.paint.geometry.clone() : this.G.body.paint, mat); m.position.set(-P.c[0], -P.c[1], -P.c[2]); m.receiveShadow = true;
@@ -89,7 +101,7 @@ export class Vehicles {
   }
 
   loseWheel(c, i, v = 4) {
-    const w = c.wheels[i]; if (!w.visible) return; w.visible = false;
+    const w = c.wheels[i]; if (!w.visible) return; this.park(c, false); w.visible = false;
     const [x, y, z] = WHEELS[i], p = this.at(c)([x, y, z]), q = c.rb.rotation(), o = quatRotate(q, rr(-0.5, 0.5), 0.5, Math.sign(z), [0, 0, 0]), lv = c.rb.linvel(), { R, world } = this;
     this.byHandle.delete(c.wcol[i].handle); world.removeCollider(c.wcol[i], true); c.handles = c.handles.filter((h) => h !== c.wcol[i].handle);
     const grp = new THREE.Group(), m = new THREE.Mesh(this.G.wheel, c.ash ? this.M.charV : this.M.wheel); m.castShadow = m.receiveShadow = true; if (z < 0) m.rotation.y = Math.PI; grp.add(m);
@@ -139,6 +151,7 @@ export class Vehicles {
 
   /** Горит: краска облезает, стёкла лопаются, потом рвёт бак. */
   scorch(c, dt, n) {
+    this.park(c, false);
     c.state.burn.value = Math.min(1, c.state.burn.value + dt * 0.055 * n.heat); c.tank -= dt * n.heat;
     if (n.t > 3 && R1() < 0.1) this.breakGlass(c);
     if (c.tank <= 0 && !c.ash) { const t = c.rb.translation(); this.ashes(c); this.hooks.tank(c, [t.x, t.y, t.z]); }
@@ -151,6 +164,7 @@ export class Vehicles {
     const m = c.rb.mass(); c.rb.applyImpulse({ x: m * rr(-1, 1), y: m * 4.6, z: m * rr(-1, 1) }, true); c.rb.applyTorqueImpulse({ x: m * rr(-0.9, 0.9), y: 0, z: m * rr(-1.4, 1.4) }, true);
   }
   ashes(c) {
+    this.park(c, false);
     c.ash = true; c.state.burn.value = 1; c.paint.clearcoat = 0.001; // ровно 0 выбросил бы лак из шейдера
     for (const k of ['chrome', 'lamp', 'red', 'amber', 'plate']) c.mesh[k].material = this.M.char;
     c.mesh.cabin.material = this.M.charV; for (const w of c.wheels) w.material = this.M.charV;
@@ -166,7 +180,7 @@ export class Vehicles {
       }
       if (!(c.alarm > 0)) continue;
       c.alarm -= dt; if (c.ash || c.hp < -0.6) c.alarm = 0;
-      const on = c.alarm > 0 && c.alarm % 0.8 < 0.4; if (on === c.lit) continue; c.lit = on; c.mesh.amber.material = c.ash ? this.M.char : on ? this.M.amberOn : this.M.amber;
+      const on = c.alarm > 0 && c.alarm % 0.8 < 0.4; if (on === c.lit) continue; c.lit = on; this.park(c, false); c.mesh.amber.material = c.ash ? this.M.char : on ? this.M.amberOn : this.M.amber;
       if (on) { const t = c.rb.translation(); this.hooks.beep([t.x, t.y, t.z], c.voice); }
     }
   }
@@ -180,7 +194,7 @@ export class Vehicles {
     let moved = false;
     for (const c of [...this.list, ...this.parts]) {
       if (c.rb.isSleeping() && !force && c.set) continue; c.set = true;
-      const t = c.rb.translation(), q = c.rb.rotation(); c.grp.position.set(t.x, t.y, t.z); c.grp.quaternion.set(q.x, q.y, q.z, q.w); moved = true;
+      const t = c.rb.translation(), q = c.rb.rotation(); c.grp.position.set(t.x, t.y, t.z); c.grp.quaternion.set(q.x, q.y, q.z, q.w); moved = true; if (c.parked || (c.wheels && force && c !== this.list[0])) this.park(c, true);
     }
     return moved;
   }

@@ -2,7 +2,7 @@
 // с шести направлений света, поэтому дым объёмный и правильно освещён солнцем.
 
 import * as THREE from 'three';
-import { SUN_DIR, SUN_COLOR } from './sky.js';
+import { SUN_DIR, SUN_COLOR, MOOD } from './mood.js';
 import { clamp, lerp } from '../core/math.js';
 
 const GRID = 4;
@@ -167,7 +167,7 @@ export class Particles {
     for (const [L, c] of [[this.a, m], [this.as, ms]]) if (c) for (const at of L) { at.clearUpdateRanges(); at.addUpdateRange(0, c * 4); at.needsUpdate = true; }
     this.mesh.geometry.instanceCount = m; this.sparkMesh.geometry.instanceCount = ms;
     this.visible = m > 0; this.sparking = ms > 0;
-    this.uniforms.uSun.value.copy(SUN_DIR); this.uniforms.uCam.value.copy(cp); this.uniforms.uNF.value.set(cam.near, cam.far);
+    this.uniforms.uSun.value.copy(SUN_DIR); this.uniforms.uAmb.value.setRGB(0.47, 0.52, 0.58).multiplyScalar(MOOD.light); this.uniforms.uCam.value.copy(cp); this.uniforms.uNF.value.set(cam.near, cam.far);
     this.uniforms.uBoom.value.w *= Math.exp(-dt * 9);
   }
 
@@ -281,7 +281,7 @@ export class Particles {
     // столб: тёмное ядро, снизу подпитывается ещё пару секунд и тянется вверх
     for (let i = N(92); i > 0; i--) { const q = Math.random(), a = rr(0, 6.28), e = rr(0, 2.6) * k, w = rr(0.07, 0.17) * (0.8 + q * 0.9), up = rr(5, 21) * k * (1 - q * 0.45); this.add(x + Math.cos(a) * e, g + rr(0, 1.5), z + Math.sin(a) * e, Math.cos(a) * rr(0, 3.5), up, Math.sin(a) * rr(0, 3.5), { wait: q * q * 2.4, life: rr(8, 19), s0: rr(1, 2.2) * k, s1: rr(4.5, 9) * k, c: [w * 1.12, w, w * 0.86], a: rr(0.5, 0.78), t: q < 0.25 ? 0.75 : 0, cool: 1.6, keep: true, drag: 0.85, lift: 0.5, swirl: 2.4 }); }
     // вал пыли бежит по двору
-    const n = N(open ? 84 : 62); for (let i = 0; i < n; i++) { const a = (i / n) * 6.28 + r() * 0.2, s = rr(20, 62) * k, w = rr(0.30, 0.44); this.add(x + Math.cos(a) * 1.5, rr(0.3, 1.6), z + Math.sin(a) * 1.5, Math.cos(a) * s, rr(0.2, 3.5), Math.sin(a) * s, { life: rr(6, 15), s0: rr(0.9, 1.8), s1: rr(3.2, 7.2) * k, c: [w, w * 0.92, w * 0.80], a: rr(0.26, 0.5), keep: true, drag: 1.45, lift: 0.04, swirl: 1.6 }); }
+    const n = N(open ? 84 : 62); for (let i = 0; i < n; i++) { const a = (i / n) * 6.28 + r() * 0.2, s = rr(20, 62) * k, w = rr(0.30, 0.44) * (open && MOOD.season === 2 ? 1.75 : 1); this.add(x + Math.cos(a) * 1.5, rr(0.3, 1.6), z + Math.sin(a) * 1.5, Math.cos(a) * s, rr(0.2, 3.5), Math.sin(a) * s, { life: rr(6, 15), s0: rr(0.9, 1.8), s1: rr(3.2, 7.2) * k, c: [w, w * 0.92, w * 0.80], a: rr(0.26, 0.5), keep: true, drag: 1.45, lift: 0.04, swirl: 1.6 }); }
     // дымка, которая долго не оседает
     for (let i = N(16); i > 0; i--) { const a = rr(0, 6.28), d = rr(3, 20) * k, w = rr(0.36, 0.44); this.add(x + Math.cos(a) * d, rr(1, 7), z + Math.sin(a) * d, r() * 1.2, rr(0, 0.25), r() * 1.2, { wait: rr(1, 4), life: rr(20, 34), s0: 5, s1: rr(9, 14), c: [w, w * 0.93, w * 0.82], a: 0.10, drag: 0.5, lift: 0, swirl: 0.6, spin: 0.15 }); }
     this.sparks(x, y, z, N(150), { speed: 46 * k, size: 0.035, life: 2.2, cool: 0.8 });

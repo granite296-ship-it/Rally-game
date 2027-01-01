@@ -41,11 +41,11 @@ export class Terrain {
   /** Воронка радиуса r: чаша, вал по краю, разбросанный грунт вокруг. */
   dig(x, z, r, depth = 0.5) {
     const s = Math.random() * 6.28; this.touched = true;
-    this.around(x, z, r * 2.1, (o, px, pz, d) => {
+    this.around(x, z, r * 2.7, (o, px, pz, d) => {
       const a = Math.atan2(pz - z, px - x), u = d / (r * (1 + 0.09 * Math.sin(a * 3 + s) + 0.06 * Math.sin(a * 5 + s * 2.3) + 0.04 * Math.sin(a * 9 + s * 4.1)));
-      const was = this.h[o], rim = r * 0.13 * smoothstep(0.7, 1.08, u) * (1 - smoothstep(1.08, 1.75, u)) * (1 + 0.6 * noise2(px * 1.7, pz * 1.7, 3)), bowl = u < 1.02 ? r * depth * Math.max(0, 1 - (u / 1.02) ** 2) ** 0.85 * (1 + 0.12 * noise2(px * 1.3, pz * 1.3, 7)) : 0;
+      const was = this.h[o], ray = 0.5 + 0.5 * Math.sin(a * 9 + s * 3 + Math.sin(a * 4 + s) * 1.4), lump = noise2(px * 1.7, pz * 1.7, 3), rim = r * 0.17 * smoothstep(0.7, 1.05, u) * (1 - smoothstep(1.08, 1.9, u)) * (1 + 0.6 * lump) + r * 0.030 * smoothstep(1, 1.3, u) * (1 - smoothstep(1.5, 2.6, u)) * (0.35 + ray) * (1 + lump), bowl = u < 1.02 ? r * depth * Math.max(0, 1 - (u / 1.02) ** 2) ** 0.85 * (1 + 0.12 * noise2(px * 1.3, pz * 1.3, 7)) : 0;
       this.h[o] = clamp(was + rim * (was < -0.3 ? 0.3 : 1) - bowl * (was < 0 ? 1 / (1 - was * 0.45) : 1), DEEP, 1.1); // в готовой яме рыть труднее
-      this.dirt[o] = Math.max(this.dirt[o], u < 1 ? 1 : 1 - smoothstep(1, 2, u));
+      this.dirt[o] = Math.max(this.dirt[o], u < 1 ? 1 : Math.max(1 - smoothstep(1, 1.9, u), ray * ray * (1 - smoothstep(1.7, 2.7, u))));
     });
   }
 
