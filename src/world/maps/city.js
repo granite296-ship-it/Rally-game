@@ -79,11 +79,11 @@ function finish({ toRoad, solid }) {
   return { LAMPS };
 }
 
-/** Деревья по плану: put(x, z, расстояние до соседа, запас, порода, узкая крона). */
+/** Деревья по плану: put(x, z, расстояние до соседа, запас, порода из trees.js, во сколько раз крупнее). */
 function grove(put, R) {
-  for (let x = -168; x < 172; x += 9.5) { put(x + R.range(-1, 1), 92.9, 5, 0.5, 4, true); put(x + R.range(-1, 1), 104.8, 5, 0.5, R.int(4)); put(x, -106.5, 5, 0.5, 4, true); } // аллея вдоль проспекта
-  for (const [x, z, a] of COTTAGES) for (const [u, v] of [[-5.5, 7.5], [6, 8.5], [-7, 11]]) put(x + u, z + (a < 1 ? -v * 0.85 : v), 3.4, 0.4, 2 + R.int(2)); // яблони в садах
-  return [430, () => [R.range(-170, 172), R.range(-112, 112)]];
+  for (let x = -168; x < 172; x += 7.4) { put(x + R.range(-1, 1), 92.9, 4.4, 0.5, 4, R.range(0.8, 1)); put(x + R.range(-1, 1), 104.8, 4.4, 0.5, [0, 2, 3, 7][R.int(4)]); put(x, -106.5, 4.4, 0.5, 4); } // аллея вдоль проспекта
+  for (const [x, z, a] of COTTAGES) for (const [u, v] of [[-5.5, 7.5], [6, 8.5], [-7, 11]]) put(x + u, z + (a < 1 ? -v * 0.85 : v), 3, 0.4, 2 + R.int(2), R.range(0.42, 0.56)); // яблони в садах
+  return [680, () => [R.range(-170, 172), R.range(-112, 112)]];
 }
 
 export const CITY = {

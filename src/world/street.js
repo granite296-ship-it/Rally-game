@@ -1,9 +1,9 @@
-// Дворовая утварь: лавки, фонари, урны, турник и деревья. Всё это можно разнести, опрокинуть или завалить.
+// Дворовая утварь: лавки, фонари, урны, турник. Всё это можно разнести, опрокинуть или завалить.
 
 import * as THREE from 'three';
 import { pocked } from '../render/pocks.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { clamp, rigidAt, makeRng } from '../core/math.js';
+import { clamp, rigidAt } from '../core/math.js';
 import { LAYERS, L } from './layers.js';
 import { boxesMesh } from '../destruction/geometry.js';
 import { toBufferGeometry } from '../render/batch.js';
@@ -29,7 +29,7 @@ const TANK = ` { float u=atan(vO.z,vO.x)*3.3, d=mod(6.62-vO.y,1.7), n0=texture(u
 export class Street {
   constructor({ scene, world, RAPIER, tex }) {
     Object.assign(this, { scene, world, R: RAPIER, tex });
-    this.items = []; this.byHandle = new Map(); this.trees = [];
+    this.items = []; this.byHandle = new Map();
     this.hooks = { shatter() {}, sparks() {}, trash() {}, crack() {}, clang() {} };
     const geo = (b) => toBufferGeometry(boxesMesh(b.map((q) => (q.length > 6 ? q : [...q, 0, 0]))));
     const wood = this.clad('WOOD', 0x7f9478, 1.4), cast = this.clad('CONCRETE', 0xb9b6ad, 1.6);
@@ -73,7 +73,7 @@ export class Street {
 
   /** Одинаковые предметы рисуем пачками, пока их не сорвало с места. Вызывать, когда всё расставлено. */
   seal() {
-    const sets = new Map(); for (const o of this.items) if (o.kind !== 'tree') { const k = o.mesh[0][0].uuid + o.mesh[0][1].uuid; if (!sets.has(k)) sets.set(k, []); sets.get(k).push(o); }
+    const sets = new Map(); for (const o of this.items) { const k = o.mesh[0][0].uuid + o.mesh[0][1].uuid; if (!sets.has(k)) sets.set(k, []); sets.get(k).push(o); }
     for (const list of sets.values()) {
       const o = list[0], s = Math.max(...o.box), to = o.see || (o.big ? 300 : clamp(s * 45 + 30, 55, 200)), h = new Herd(this.scene, list.length, [{ to, parts: o.mesh }], { r: Math.hypot(o.box[0], o.box[2]) + 0.5 });
       list.forEach((q, i) => { q.pack = { h, i }; this.pack(q, true); });
@@ -83,17 +83,13 @@ export class Street {
   }
   pack(o, on) { if (o.hung) for (const q of o.hung) q.visible = on; if (!o.pack) return; if (on) o.pack.h.set(o.pack.i, M4.makeRotationY(o.a).setPosition(o.x, 0, o.z)); else o.pack.h.hide(o.pack.i); }
 
-  /** Дерево добавляет двор: инстанс прячется, когда дерево падает. */
-  tree(o) { Object.assign(o, { kind: 'tree', h: 9, a: 0, box: [0.15, 3, 0.15], cy: 3, m: 420, near: 0, far: 2.3, boxes: [] }); this.items.push(o); this.stand(o); }
-
   /** Поставить на место целым. */
   stand(o) {
-    if (o.stump) { this.scene.remove(o.stump); o.stump.geometry.dispose(); o.stump = null; }
     if (o.rb) { this.world.removeRigidBody(o.rb); o.rb = null; } if (o.col) this.byHandle.delete(o.col.handle); if (o.still) this.world.removeCollider(o.still, true);
     o.state = 0; o.set = false;
     o.col = o.still = this.world.createCollider(this.R.ColliderDesc.cuboid(...o.box).setTranslation(o.x, o.cy, o.z).setRotation(Q(o.a)));
     this.byHandle.set(o.col.handle, o);
-    this.unbody(o); o.age = 0; if (o.kind === 'tree') o.herd.set(o.i, o.m4); else this.pack(o, true);
+    this.unbody(o); o.age = 0; this.pack(o, true);
   }
   reset() { for (const o of this.items) this.stand(o); this.glow(this.lit || 0); }
 
@@ -119,42 +115,21 @@ export class Street {
 
   /** Сорвать с места: дальше предмет летает сам. */
   loosen(o, v, w, y0 = 0) {
-    if (o.state) return; o.state = 1; this.pack(o, false); this.unfix(o); if (o.kind !== 'tree') this.body(o);
+    if (o.state) return; o.state = 1; this.pack(o, false); this.unfix(o); this.body(o);
     const { R, world } = this, [hx, hy, hz] = o.box;
     const rb = o.rb = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(o.x, y0 + 0.02, o.z).setRotation(o.q0 || Q(o.a)).setLinvel(...v).setAngvel(w).setAngularDamping(0.25).setLinearDamping(0.05));
-    if (o.kind === 'tree') {
-      o.col = world.createCollider(R.ColliderDesc.cylinder(3.3, 0.13).setTranslation(0, 3.5, 0).setMass(o.m * 0.8).setFriction(0.9), rb);
-      for (const [y, r] of [[5.5, 0.9], [7.6, 1.2], [9.4, 0.6]]) world.createCollider(R.ColliderDesc.cuboid(r, 0.5, r * 0.75).setTranslation(0, y, 0).setMass(22).setFriction(1), rb);
-    } else {
-      o.col = world.createCollider(R.ColliderDesc.cuboid(hx, hy, hz).setTranslation(0, o.cy, 0).setMass(o.m).setFriction(0.7), rb);
-      if (o.head) world.createCollider(R.ColliderDesc.cuboid(0.6, 0.06, 0.1).setTranslation(o.head[0], o.head[1], 0).setMass(12), rb);
-    }
+    o.col = world.createCollider(R.ColliderDesc.cuboid(hx, hy, hz).setTranslation(0, o.cy, 0).setMass(o.m).setFriction(0.7), rb);
+    if (o.head) world.createCollider(R.ColliderDesc.cuboid(0.6, 0.06, 0.1).setTranslation(o.head[0], o.head[1], 0).setMass(12), rb);
     this.byHandle.set(o.col.handle, o);
   }
 
-  /** Повалить столб или дерево в сторону от взрыва. */
+  /** Повалить столб в сторону от взрыва. */
   topple(o, p, k) {
     if (o.state) return;
     const dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz) || 1, ax = dx / d, az = dz / d, w = clamp(1.1 * k, 0.5, 1.6);
-    if (o.kind === 'tree') {
-      const g = new THREE.Group(), m = new THREE.Mesh(...o.parts[0]); m.scale.copy(o.scale); m.castShadow = m.receiveShadow = true; g.add(m); { const c = new THREE.Mesh(o.parts[1][0], o.parts[1][1]); c.scale.copy(o.scale); c.castShadow = true; c.customDepthMaterial = o.parts[1][2]; g.add(c); } o.grp = g; this.scene.add(g);
-      o.herd.hide(o.i);
-      o.stump = this.stump(o); this.scene.add(o.stump);
-      this.loosen(o, [ax * 1.2 * k, 0.6, az * 1.2 * k], { x: az * w, y: rr(-0.2, 0.2), z: -ax * w }, 0.5);
-      this.hooks.shatter({ boxes: [[0, 0.5, 0, 0.3, 0.8, 0.26, L.WOOD, 0xb09a78], [0, 0.8, 0, 0.2, 0.9, 0.2, L.WOOD, 0x8a7a62]], at: (q, out) => { out[0] = o.x + q[0]; out[1] = q[1]; out[2] = o.z + q[2]; return out; }, q: null, from: [p.x, p.y, p.z], power: 0.8, cut: 0.25 });
-      this.hooks.crack([o.x, 1, o.z], 1);
-    } else {
-      this.loosen(o, [ax * 0.8 * k, 0.3, az * 0.8 * k], { x: az * w, y: rr(-0.3, 0.3), z: -ax * w }); this.onFall?.(o); if (o.head) this.glow(this.lit || 0);
-      this.hooks.sparks([o.x, 0.4, o.z], 24); this.hooks.crack([o.x, 1, o.z], 1);
-      if (o.head) { const c = Math.cos(o.a), s = Math.sin(o.a); this.hooks.sparks([o.x + c * o.head[0], o.head[1], o.z - s * o.head[0]], 30); }
-    }
-  }
-
-  stump(o) {
-    const rng = makeRng(o.i * 31 + 7), g = new THREE.CylinderGeometry(0.17, 0.23, 0.62, 12, 1).translate(0, 0.3, 0), p = g.attributes.position;
-    for (let i = 0; i < p.count; i++) if (p.getY(i) > 0.5) p.setY(i, 0.38 + rng() * 0.5); g.computeVertexNormals();
-    const spikes = [g]; for (let i = 0; i < 9; i++) { const a = rng() * 6.28, r = rng() * 0.13; spikes.push(new THREE.ConeGeometry(0.02 + rng() * 0.025, 0.25 + rng() * 0.4, 4).rotateX((rng() - 0.5) * 0.5).translate(Math.cos(a) * r, 0.62 + rng() * 0.15, Math.sin(a) * r)); }
-    const m = new THREE.Mesh(mergeGeometries(spikes), this.stumpMat ??= this.clad('WOOD', 0xa08c6c, 1)); m.position.set(o.x, 0, o.z); m.castShadow = m.receiveShadow = true; return m;
+    this.loosen(o, [ax * 0.8 * k, 0.3, az * 0.8 * k], { x: az * w, y: rr(-0.3, 0.3), z: -ax * w }); this.onFall?.(o); if (o.head) this.glow(this.lit || 0);
+    this.hooks.sparks([o.x, 0.4, o.z], 24); this.hooks.crack([o.x, 1, o.z], 1);
+    if (o.head) { const c = Math.cos(o.a), s = Math.sin(o.a); this.hooks.sparks([o.x + c * o.head[0], o.head[1], o.z - s * o.head[0]], 30); }
   }
 
   /** when(t, дело) — отложить до прихода волны. */
@@ -169,14 +144,14 @@ export class Street {
     if (o.state === 1) { if (d < o.near) this.smash(o, [p.x, p.y, p.z], 1.2); else if (d < 7) { const m = o.rb.mass(), v = Math.min(9, 420 * k / m * (1 - d / 7) + 1.5 * (1 - d / 7)), l = Math.max(0.5, Math.hypot(x - p.x, z - p.z)); o.rb.applyImpulse({ x: (x - p.x) / l * v * m, y: v * m * 0.6, z: (z - p.z) / l * v * m }, true); } return; }
     if (d < o.near) this.smash(o, [p.x, p.y, p.z], clamp(1.5 - d * 0.3, 0.6, 1.4));
     else if (d < o.far) {
-      if (o.kind === 'pole' || o.kind === 'tree') this.topple(o, p, clamp(1.6 - d * 0.35, 0.5, 1.5));
+      if (o.kind === 'pole') this.topple(o, p, clamp(1.6 - d * 0.35, 0.5, 1.5));
       else { const s = (1 - d / o.far) * 8 * k + 1.2, l = Math.max(0.5, Math.hypot(x - p.x, z - p.z)); this.loosen(o, [(x - p.x) / l * s, s * 0.7, (z - p.z) / l * s], { x: rr(-5, 5), y: rr(-4, 4), z: rr(-5, 5) }, 0.05); if (o.kind === 'bin') this.hooks.trash([x, 0.9, z]); }
     }
   }
 
   struck(handle, J, p) {
     const o = this.byHandle.get(handle); if (!o) return false;
-    if (J > 2200) { if (o.kind === 'pole' || o.kind === 'tree') { if (J > (o.m > 400 && o.kind === 'pole' ? 12000 : 6000)) this.topple(o, { x: p[0] + rr(-0.3, 0.3), y: p[1], z: p[2] + rr(-0.3, 0.3) }, 0.7); } else if (J > (o.tough || 0)) this.smash(o, [p[0], p[1] + 1, p[2]], 0.5); }
+    if (J > 2200) { if (o.kind === 'pole') { if (J > (o.m > 400 && o.kind === 'pole' ? 12000 : 6000)) this.topple(o, { x: p[0] + rr(-0.3, 0.3), y: p[1], z: p[2] + rr(-0.3, 0.3) }, 0.7); } else if (J > (o.tough || 0)) this.smash(o, [p[0], p[1] + 1, p[2]], 0.5); }
     return true;
   }
 

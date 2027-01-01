@@ -13,12 +13,12 @@ export function share(g, index = g.index) {
 export class Herd {
   /**
    * levels: [{ to, parts: [[геометрия, материал, материал тени]], cast }] — до какого расстояния годится модель.
-   * r — радиус предмета; extra — имя дополнительного числа у каждой копии; tint — у копий свой цвет, его берут части с четвёртым полем true.
+   * r — радиус предмета; extra — имя дополнительных чисел у каждой копии, wide — сколько их; room — запас мест под копии, которые появятся позже (add); tint — у копий свой цвет, его берут части с четвёртым полем true.
    */
-  constructor(scene, n, levels, { r = 1, extra = null, tint = false, order = 0 } = {}) {
-    Object.assign(this, { scene, n, r }); this.array = new Float32Array(n * 16); this.extra = extra ? new Float32Array(n) : null; this.tint = tint ? new Float32Array(n * 3) : null; this.dirty = true;
+  constructor(scene, n, levels, { r = 1, extra = null, wide = 1, room = 0, tint = false, order = 0 } = {}) {
+    Object.assign(this, { scene, n, r, wide }); this.base = n; n = this.cap = n + room; this.array = new Float32Array(n * 16); this.extra = extra ? new Float32Array(n * wide) : null; this.tint = tint ? new Float32Array(n * 3) : null; this.dirty = true;
     this.levels = levels.map(({ to, parts, cast = true }) => {
-      const at = new THREE.InstancedBufferAttribute(new Float32Array(n * 16), 16).setUsage(THREE.DynamicDrawUsage), ex = extra ? new THREE.InstancedBufferAttribute(new Float32Array(n), 1).setUsage(THREE.DynamicDrawUsage) : null, ct = tint ? new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage) : null;
+      const at = new THREE.InstancedBufferAttribute(new Float32Array(n * 16), 16).setUsage(THREE.DynamicDrawUsage), ex = extra ? new THREE.InstancedBufferAttribute(new Float32Array(n * wide), wide).setUsage(THREE.DynamicDrawUsage) : null, ct = tint ? new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage) : null;
       const ims = parts.map(([g, m, depth, col]) => { const geo = ex ? share(g) : g; if (ex) geo.setAttribute(extra, ex); const im = new THREE.InstancedMesh(geo, m, 0); im.instanceMatrix = at; im.count = 0; im.visible = false; im.castShadow = cast; im.receiveShadow = true; im.frustumCulled = false; im.matrixAutoUpdate = false; im.renderOrder = order; if (depth) im.customDepthMaterial = depth; if (col) im.instanceColor = ct; scene.add(im); return im; });
       return { to, at, ex, ct, ims, ids: new Uint16Array(n).fill(65535), k: 0, was: -1 };
     });
@@ -28,6 +28,8 @@ export class Herd {
   set(i, m) { m.toArray(this.array, i * 16); this.dirty = true; }
   hide(i) { this.array.fill(0, i * 16, i * 16 + 12); this.array[i * 16 + 13] = -50; this.dirty = true; }
   touch() { this.dirty = true; }
+  /** Занять ещё одно место. −1 — мест нет. */
+  add() { return this.n < this.cap ? this.n++ : -1; }
   set visible(v) { this.off = !v; this.dirty = true; }
 
   pick() {
@@ -41,9 +43,9 @@ export class Herd {
     }
     for (const l of L) {
       if (!this.dirty && !l.new && l.k === l.was) continue; const B = l.at.array, k = l.k;
-      for (let j = 0; j < k; j++) { const a = l.ids[j] * 16, b = j * 16; for (let q = 0; q < 16; q++) B[b + q] = A[a + q]; if (l.ex) l.ex.array[j] = this.extra[l.ids[j]]; if (l.ct) for (let q = 0; q < 3; q++) l.ct.array[j * 3 + q] = this.tint[l.ids[j] * 3 + q]; }
+      for (let j = 0; j < k; j++) { const a = l.ids[j] * 16, b = j * 16; for (let q = 0; q < 16; q++) B[b + q] = A[a + q]; if (l.ex) { const w = this.wide, o = l.ids[j] * w; for (let q = 0; q < w; q++) l.ex.array[j * w + q] = this.extra[o + q]; } if (l.ct) for (let q = 0; q < 3; q++) l.ct.array[j * 3 + q] = this.tint[l.ids[j] * 3 + q]; }
       l.was = k; l.new = false; for (const im of l.ims) { im.count = k; im.visible = k > 0; } if (!k) continue;
-      l.at.clearUpdateRanges(); l.at.addUpdateRange(0, k * 16); l.at.needsUpdate = true; if (l.ex) { l.ex.clearUpdateRanges(); l.ex.addUpdateRange(0, k); l.ex.needsUpdate = true; } if (l.ct) { l.ct.clearUpdateRanges(); l.ct.addUpdateRange(0, k * 3); l.ct.needsUpdate = true; }
+      l.at.clearUpdateRanges(); l.at.addUpdateRange(0, k * 16); l.at.needsUpdate = true; if (l.ex) { l.ex.clearUpdateRanges(); l.ex.addUpdateRange(0, k * this.wide); l.ex.needsUpdate = true; } if (l.ct) { l.ct.clearUpdateRanges(); l.ct.addUpdateRange(0, k * 3); l.ct.needsUpdate = true; }
     }
     this.dirty = false;
   }

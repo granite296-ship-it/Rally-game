@@ -30,6 +30,7 @@ export const DEBRIS = [{ live: 450, bodies: 240, awake: 90 }, { live: 800, bodie
 // сколько мусора остаётся лежать: bits — мелочь, lumps — куски бетона
 export const LITTER = [[3e3, 300, 500], [8e3, 700, 1200], [2e4, 1500, 2600], [4e4, 3000, 4500], [8e4, 6000, 7000], [Infinity, Infinity, Infinity]].map(([bits, lumps, glass]) => ({ bits, lumps, glass })); // glass — россыпей стекла, в каждой по семь десятков осколков
 export const DUST = [0.06, 0.3, 0.7, 1.3];
+export const LINGER = [10, 20, 30, 60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600]; // сколько секунд дымится место удара
 export const GRASS = [0, 12000, 28000, 80000];
 export const TEX = [256, 512, 1024];
 export const REFLECT = [0, 0.35, 0.65];
@@ -83,6 +84,7 @@ export const SCHEMA = [
     { k: 'relief', label: 'Рельеф вблизи', hint: 'Швы кирпича, щебень и асфальт рядом с тобой становятся по-настоящему глубокими', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Есть' }, { v: 2, t: 'Глубокий' }] },
     { k: 'smoke', label: 'Качество дыма', type: 'seg', opts: LVL },
     { k: 'dust', label: 'Пыль', hint: 'Сколько пыли поднимают обломки', type: 'seg', opts: [{ v: 0, t: 'Почти нет' }, { v: 1, t: 'Мало' }, { v: 2, t: 'Средне' }, { v: 3, t: 'Много' }] },
+    { k: 'linger', label: 'Дым после прилёта', hint: 'Сколько дымится место удара. Бомбы, ракеты и снаряды дымят всё это время, РПГ и гранаты меньше', type: 'range', min: 0, max: LINGER.length - 1, step: 1, fmt: (v) => { const s = LINGER[v]; return s < 60 ? `${s} с` : s < 3600 ? `${s / 60} мин` : '1 час'; } },
     { k: 'debris', label: 'Обломки в движении', hint: 'Сколько кусков честно падает и сталкивается', type: 'seg', opts: LVL },
     { k: 'litter', label: 'Мусор на земле', hint: 'Сколько осколков остаётся навсегда. Когда место кончается, редеют самые плотные кучи', type: 'range', min: 0, max: 5, step: 1, fmt: (v) => ['3 тыс.', '8 тыс.', '20 тыс.', '40 тыс.', '80 тыс.', 'без лимита'][v] },
     { k: 'grass', label: 'Трава', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редкая' }, { v: 2, t: 'Густая' }, { v: 3, t: 'Ультра' }] },
@@ -121,7 +123,7 @@ export const SCHEMA = [
 const COMMON = {
   autoRes: 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
-  vol: 85, amb: 60, siren: false, crackle: false, dust: 1,
+  vol: 85, amb: 60, siren: false, crackle: false, dust: 1, linger: 1,
   artS: 0, artN: 8, artR: 9, artT: 0.5,
   slots: KIT, slot: 0, fuse: 1, daze: true, season: 0, time: 0, fall: true,
   power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,

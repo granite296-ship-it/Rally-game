@@ -58,10 +58,10 @@ function finish({ toRoad, solid, free, inLot, distant, DOORS }) {
 
 /** Деревья: рядами вдоль улиц, гуще в парке, вразброс по дворам. */
 function grove(put, R) {
-  for (const r of ROADS) if (r.main) for (const [x, z, tx, tz] of along(r, 9.5)) for (const s of [1, -1]) { if (R() < 0.3) continue; const o = r.w / 2 + 3.4 + R.range(-0.4, 0.4); put(x - tz * s * o, z + tx * s * o, 5.5, 0.8, r.w > 9 ? 4 : R.int(5), r.w > 9); }
-  for (const [x, z, a] of COTTAGES) for (const [u, v] of [[-5.5, 7.5], [6, 8.5], [-7, -8]]) put(...at({ c: [x, z], yaw: a }, u, v), 3.4, 0.4, 2 + R.int(2));
-  for (let i = 0; i < 9000; i++) { const x = R.range(-418, 418), z = R.range(-418, 418); if (wood(x, z)) put(x, z, 6.4, 0.9, R() < 0.3 ? 5 : R() < 0.5 ? 4 : R.int(4), R() < 0.2); }
-  return [3000, () => [R.range(-410, 410), R.range(-380, 380)]];
+  for (const r of ROADS) if (r.main) for (const [x, z, tx, tz] of along(r, 7.6)) for (const s of [1, -1]) { if (R() < 0.2) continue; const o = r.w / 2 + 3.4 + R.range(-0.4, 0.4); put(x - tz * s * o, z + tx * s * o, 4.6, 0.8, r.w > 9 ? (R() < 0.6 ? 4 : 3) : [0, 2, 3, 3, 7][R.int(5)], R.range(0.8, 1)); }
+  for (const [x, z, a] of COTTAGES) for (const [u, v] of [[-5.5, 7.5], [6, 8.5], [-7, -8]]) put(...at({ c: [x, z], yaw: a }, u, v), 3, 0.4, 2 + R.int(2), R.range(0.42, 0.56));
+  for (let i = 0; i < 15000; i++) { const x = R.range(-418, 418), z = R.range(-418, 418); if (wood(x, z)) { const q = R(); put(x, z, 4.7, 0.9, q < 0.34 ? 6 : q < 0.46 ? 5 : q < 0.68 ? R.int(2) : q < 0.82 ? 3 : q < 0.93 ? 2 : 7, R.range(0.85, 1.1)); } }
+  return [4200, () => [R.range(-410, 410), R.range(-380, 380)]];
 }
 
 const M = (r, dir, s, v, c) => [r, dir, s, v, c], big = ROADS.map((r, i) => [i, r.pts.reduce((l, p, k) => l + (k ? Math.hypot(p[0] - r.pts[k - 1][0], p[1] - r.pts[k - 1][1]) : 0), 0)]).filter(([i, l]) => ROADS[i].main && l > 330).sort((a, b) => b[1] - a[1]).slice(0, 4);

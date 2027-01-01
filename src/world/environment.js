@@ -1,29 +1,25 @@
 // Двор: земля со сплат-картой, трава, деревья, фонари, лавки, машины, дальние дома.
 
 import * as THREE from 'three';
-import { pocked } from '../render/pocks.js';
 import { Terrain } from './terrain.js';
 import { Birds } from './birds.js';
 import { GUST, WAVE, DUSTY, gust } from '../render/gust.js';
 import { MOOD, SNOW, GREEN, LAMP } from '../render/mood.js';
 import { MAP, SPAWN, solid, free, HORIZON, ROADS, PATHS, TRAILS, PAVED, TILED, PLAYS, BEDS, SITES, SOLIDS, at, doors } from './plan.js';
-import { Herd, share } from '../render/herd.js';
+import { Herd } from '../render/herd.js';
 import { Quarter } from './quarter.js';
 import { Weather } from './weather.js';
 import { makeRng, lerp, hash, clamp } from '../core/math.js';
 import { DEEP, LAYERS, L } from './layers.js';
 import { DELVE, RELIEF } from '../render/relief.js';
 import { Street } from './street.js';
+import { Copse } from './copse.js';
+import { KINDS, bush, makeMaterials } from './trees.js';
 import { surge } from '../blast.js';
 import { Vehicles } from './vehicles.js';
 
 const TALL = Math.sqrt(MAP.band / 290); // полоса леса на горизонте тем выше, чем она дальше
 const SPAN = MAP.span, [HX, HZ] = MAP.half, ROOMY = (HX * HZ) / 21500, LAWN = 76, CUT = 0.5; // размер карты города и сторона коврика травы вокруг игрока, м
-// поваленное дерево: ветки ложатся на землю, а не протыкают её
-const LIE = `#include <project_vertex>
-  #ifndef USE_INSTANCING
-  { vec4 wp=modelMatrix*vec4(transformed,1.); float side=length(position.xz); if (wp.y<.12 && side>.16) { float dp=.12-wp.y; wp.y=.03+.09*exp(-dp*1.4)+fract(side*7.3)*.05; wp.xz+=normalize(vec2(position.x,position.z)+.001)*min(dp,.8)*.25; mvPosition=viewMatrix*wp; gl_Position=projectionMatrix*mvPosition; } }
-  #endif`;
 
 export class Environment {
   constructor({ scene, tex, RAPIER, world, mirror }) {
@@ -164,181 +160,39 @@ export class Environment {
     this.land = new Terrain({ scene: this.scene, world: this.world, R: this.R, material: mat, mask: this.dug, solids: SOLIDS });
   }
 
-  // ------------------------------------------------------------ деревья без листвы (поздняя осень)
+  // ------------------------------------------------------------ деревья
   trees() {
-    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 512;
-    const g = cv.getContext('2d'), R = this.rng;
-    g.fillStyle = '#d9d5cb'; g.fillRect(0, 0, 256, 512);
-    for (let i = 0; i < 260; i++) { g.fillStyle = `rgba(${40 + R.int(40)},${36 + R.int(36)},${34 + R.int(30)},${0.3 + R() * 0.6})`; const w = R.range(6, 60); g.fillRect(R() * 256, R() * 512, w, R.range(1, 5)); }
-    for (let i = 0; i < 12; i++) { g.fillStyle = '#26221f'; g.beginPath(); g.ellipse(R() * 256, R() * 512, R.range(8, 24), R.range(5, 14), 0, 0, 7); g.fill(); }
-    const [bark, barkN] = [['bark', '#9a8f7e', 1.7], ['bark_n', '#8080ff', 1]].map(([f, tint, k], i) => { // кора: сначала ровный цвет, фото подъедет позже
-      const c = document.createElement('canvas'); c.width = c.height = 512; const q = c.getContext('2d'), t = new THREE.CanvasTexture(c), im = new Image(); q.fillStyle = tint; q.fillRect(0, 0, 512, 512); if (!i) t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4;
-      im.onload = () => { q.filter = k > 1 ? `brightness(${k}) saturate(.8)` : 'none'; q.drawImage(im, 0, 0, 512, 512); t.needsUpdate = true; }; im.src = `./tex/${f}.webp`; return t; });
-    const birch = new THREE.CanvasTexture(cv); birch.colorSpace = THREE.SRGBColorSpace; birch.wrapS = birch.wrapT = THREE.RepeatWrapping;
-    const mats = [
-      new THREE.MeshStandardMaterial({ map: birch, vertexColors: true, roughness: 0.9, side: THREE.DoubleSide }),
-      new THREE.MeshStandardMaterial({ map: bark, normalMap: barkN, vertexColors: true, roughness: 0.95, side: THREE.DoubleSide }),
-    ];
-    for (const mat of mats) mat.onBeforeCompile = (sh) => { // деревья дышат на ветру, гнутся от взрыва и теряют листья
-      sh.uniforms.uT = this.time; sh.uniforms.uWave = WAVE; sh.uniforms.uSnow = SNOW; sh.uniforms.uGreen = GREEN;
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vTop; uniform float uSnow;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb,vec3(.82,.86,.92),uSnow*smoothstep(.25,.7,vTop));');
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nattribute float aBare; varying float vTop; uniform float uT, uSnow, uGreen; ${GUST}`).replace('#include <project_vertex>', LIE).replace('#include <begin_vertex>', `#include <begin_vertex>
-        vTop=normal.y; if (color.b<.104 && uSnow+uGreen>.5) transformed=vec3(0.);
-        #ifdef USE_INSTANCING
-        { vec3 ip=instanceMatrix[3].xyz; float h=position.y, b=h*h*.0016; vec2 g=gust(ip.xz)*b*1.7+vec2(sin(uT*1.1+ip.x),cos(uT*.9+ip.z))*b*.12+vec2(sin(uT*3.1+position.x*2.+h),cos(uT*2.7+position.z*2.))*length(position.xz)*.006;
-          vec3 gx=vec3(g.x,-.35*length(g),g.y); transformed.x+=dot(gx,instanceMatrix[0].xyz)/max(.01,length(instanceMatrix[0].xyz)); transformed.z+=dot(gx,instanceMatrix[2].xyz)/max(.01,length(instanceMatrix[2].xyz)); transformed.y+=gx.y;
-          if (color.b<.104 && (color.r-.55)/.3<aBare) transformed=vec3(0.,-3.,0.); }
-        #endif`);
-    };
-    for (const mat of mats) pocked(mat); // ствол у взрыва посечён
-    // породы: две берёзы, клён, липа, тополь, ель. Вблизи ветви подробные, дальше 20 м без тонких прутиков, издали — ствол, крупные сучья и редкие карточки
-    const KIND = [[1, true], [2, true], [3, false], [4, false], [6, false], [8, false, true]], spots = this.forest(R), m = new THREE.Matrix4();
-    this.leafMat = this.foliage(0); this.firMat = this.foliage(1); this.copses = [];
-    KIND.forEach(([seed, birch, fir], k) => {
-      const list = spots.filter((s) => s[2] === k), n = list.length; if (!n) return;
-      const geo = fir ? new THREE.CylinderGeometry(0.03, 0.17, 9, 7).translate(0, 4.5, 0) : this.treeGeo(seed, birch, 4); if (fir) geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(0.19), 3));
-      const wood = mats[birch ? 0 : 1], leaf = fir ? this.firMat : this.leafMat, D = leaf.userData.depth, T = geo.userData.tips, crown = fir ? this.firGeo() : this.crownGeo(T, k, 400), far = fir ? this.firGeo(1.05) : this.crownGeo(T, k + 20, 84, 1, 2.3);
-      const herd = new Herd(this.scene, n, [...(fir ? [] : [{ to: 20, parts: [[geo, wood], [crown, leaf, D]] }]), { to: 46, parts: [[fir ? geo : share(geo, geo.userData.mid), wood], [fir ? crown : share(crown), leaf, D]] }, { to: 190, parts: [[fir ? geo : share(geo, geo.userData.bare), wood], [far, leaf, D]] }, ...(ROOMY > 2 ? [{ to: 430, parts: [[fir ? this.firGeo(2.1) : this.crownGeo(T, k + 40, 30, 1, 3.7), leaf]], cast: false }] : [])], { r: 4.5, extra: 'aBare' }); this.copses.push(herd);
-      list.forEach(([x, z, , tall], i) => {
-        const s = R.range(0.82, 1.2), yaw = R() * 6.28, scale = new THREE.Vector3(s * (tall ? 0.62 : 1), s * (tall ? 1.35 : R.range(0.92, 1.1)), s * (tall ? 0.62 : 1)); herd.set(i, m.makeRotationY(yaw).scale(scale).setPosition(x, 0, z));
-        this.street.tree({ herd, i, parts: [[geo, wood], [crown, leaf, D]], x, z, scale, fir, m4: m.clone(), q0: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) } });
-      });
-    });
+    const R = this.rng, mats = this.treeMat = makeMaterials(this.time), spots = this.forest(R); this.copse = new Copse({ scene: this.scene, world: this.world, RAPIER: this.R, mats, height: (x, z) => this.height(x, z), far: ROOMY > 2 });
+    KINDS.forEach((_, k) => this.copse.plant(k, spots.filter((s) => s[2] === k).map(([x, z, , big]) => [x, z, big]), R)); this.copse.season(MOOD.season);
     this.bushes(R); const [bx, bz] = MAP.birds || [SPAWN[0], SPAWN[2]];
     this.birds = new Birds(this.scene, spots.filter((s) => s[2] < 2 && Math.hypot(s[0] - bx, s[1] - bz) < 45)); this.mirror.hide.push(this.birds.im);
   }
 
-  /** Где растут деревья: [x, z, порода, узкая крона]. Не на дорогах, не вплотную к домам и не слишком тесно. */
+  /** Где растут деревья: [x, z, порода (KINDS), во сколько раз крупнее]. Не на дорогах, не вплотную к домам и не слишком тесно. */
   forest(R) {
     const out = [], G = new Map(), Q = 8, tight = (x, z, gap) => { const i = Math.floor(x / Q), j = Math.floor(z / Q); for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) { const q = G.get(a * 4096 + b); if (q) for (const t of q) if (Math.hypot(t[0] - x, t[1] - z) < gap) return true; } return false; }, ok = (x, z, gap, m) => { if (!free(x, z, m) || tight(x, z, gap)) return false; for (const [a, b] of [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]]) if (this.surface(x + a, z + b)[1] > 60) return false; return true; };
-    const put = (x, z, gap, m, k, tall) => { if (!ok(x, z, gap, m)) return; const t = [x, z, k, tall], c = Math.floor(x / Q) * 4096 + Math.floor(z / Q); out.push(t); G.has(c) ? G.get(c).push(t) : G.set(c, [t]); }, kind = () => { const q = R(); return q < 0.52 ? R.int(4) : q < 0.8 ? 4 : 5; };
-    for (const s of SITES) for (const d of [17.4, -10.5]) for (const u of s.n > 1 ? [-13.5, -6, 2.4, 13] : [-5.6, 5.2]) { const [x, z] = at(s, u + R.range(-0.8, 0.8), d + R.range(-0.4, 0.4)); put(x, z, 4.4, 0.6, R.int(4)); } // ряды вдоль домов
-    const [most, any] = MAP.grove(put, R); for (let i = 0; i < Math.max(5200, most * 9) && out.length < most; i++) { const [x, z] = any(); put(x, z, 5.2, 1.1, kind(), R() < 0.3); }
+    const put = (x, z, gap, m, k, big = 1) => { if (!ok(x, z, gap, m)) return; const t = [x, z, k, big], c = Math.floor(x / Q) * 4096 + Math.floor(z / Q); out.push(t); G.has(c) ? G.get(c).push(t) : G.set(c, [t]); }, kind = () => { const q = R(); return q < 0.24 ? R.int(2) : q < 0.42 ? 2 : q < 0.6 ? 3 : q < 0.72 ? 7 : q < 0.82 ? 4 : q < 0.91 ? 5 : 6; };
+    for (const s of SITES) for (const d of [17.4, -10.5]) for (const u of s.n > 1 ? [-13.5, -6, 2.4, 13] : [-5.6, 5.2]) { const [x, z] = at(s, u + R.range(-0.8, 0.8), d + R.range(-0.4, 0.4)); put(x, z, 4.4, 0.6, [0, 1, 2, 3, 7][R.int(5)], R.range(0.7, 0.95)); } // ряды вдоль домов
+    const [most, any] = MAP.grove(put, R); for (let i = 0; i < Math.max(5200, most * 9) && out.length < most; i++) { const [x, z] = any(); put(x, z, 4.6, 1.1, kind(), R.range(0.75, 1.1)); }
     return out;
   }
 
   /** Кусты под окнами и вдоль дорожек. */
   bushes(R) {
-    const tips = Array.from({ length: 46 }, () => { const a = R() * 6.28, r = Math.sqrt(R()) * 0.62; return new THREE.Vector3(Math.cos(a) * r, 0.25 + R() * 0.85 * (1 - r * 0.5), Math.sin(a) * r); }), g = this.crownGeo(tips, 77, 46, 0.7), P = [];
+    const P = [], { leaf, leafD } = this.treeMat;
     for (const s of SITES) for (const d of [1, -1]) for (let u = -s.n * 7.75; u < s.n * 8; u += R.range(1, 2.6)) { if (d > 0 && doors(s).some((q) => Math.abs(u - q) < 1.9)) continue; const [x, z] = at(s, u, d * R.range(8.1, 9.1)); P.push([x, z]); }
     for (let i = 0; i < 3000 * ROOMY && P.length < 620 * ROOMY; i++) { const x = R.range(7 - HX, HX - 7), z = R.range(15 - HZ, HZ - 15); if (free(x, z, 0.8) && this.surface(x, z)[1] < 60) P.push([x, z]); }
-    const D = this.leafMat.userData.depth, q = this.bush = new Herd(this.scene, P.length, [{ to: 30, parts: [[g, this.leafMat, D]] }, { to: 85, parts: [[this.crownGeo(tips, 78, 14, 0.7, 1.8), this.leafMat, D]], cast: false }], { r: 1, extra: 'aBare' }), m = new THREE.Matrix4(), v = new THREE.Vector3();
+    const q = this.bush = new Herd(this.scene, P.length, [{ to: 26, parts: [[bush(26, 1, 1), leaf, leafD]] }, { to: 85, parts: [[bush(9, 1.5, 2), leaf, leafD]], cast: false }], { r: 1, extra: 'aCut', wide: 4 }), m = new THREE.Matrix4(), v = new THREE.Vector3(); for (let i = 0; i < P.length; i++) q.extra.set([-9, 99, 0, R.range(0, 0.35)], i * 4);
     P.forEach(([x, z], i) => { const k = R.range(0.7, 1.25); q.set(i, m.makeRotationY(R() * 6.28).scale(v.set(k * R.range(0.9, 1.3), k, k)).setPosition(x, 0, z)); }); this.bushAt = P; this.bushM = q.array.slice();
-  }
-
-  /** Ель: ярусы опущенных лап. */
-  firGeo(step = 0.42) {
-    const R = makeRng(31), tips = [], P = [], N = [], U = [], C = [], K = [], I = []; void tips;
-    for (let y = 0.9; y < 9.3; y += step) { const L0 = (9.6 - y) * 0.27 + 0.16, n = Math.max(4, Math.round((5 + L0 * 2.2) * (step > 1 ? 0.7 : 1))), off = R() * 6; for (let i = 0; i < n; i++) {
-      const a = off + (i / n) * 6.283 + R.range(-0.2, 0.2), l = L0 * R.range(0.8, 1.15), c = Math.cos(a), s = Math.sin(a), w = l * (step > 1 ? 0.85 : 0.52), d = l * R.range(0.28, 0.45), b = P.length / 3, k = R.range(0.75, 1.1), q = R();
-      for (const [u, v] of [[0, -1], [1, -1], [1, 1], [0, 1]]) { P.push(c * l * u - s * w * v, y - d * u + (v ? -0.10 * l : 0), s * l * u + c * w * v); N.push(c * 0.5, 0.85, s * 0.5); U.push(0.5 + 0.5 * v, u); C.push(k, k, k); K.push(0, y, 0, q); } I.push(b, b + 1, b + 2, b, b + 2, b + 3); } }
-    const g = new THREE.BufferGeometry(); for (const [a, b, z] of [['position', P, 3], ['normal', N, 3], ['uv', U, 2], ['color', C, 3], ['aCard', K, 4]]) g.setAttribute(a, new THREE.Float32BufferAttribute(b, z)); g.setIndex(I); return g;
-  }
-
-  /** Картинка ветки: fir — еловая лапа, иначе по сезону листва, голые прутья или прутья в инее. */
-  sprig(fir, season) {
-    this.sprigs ??= {}; const key = fir ? 'fir' : season; if (this.sprigs[key]) return this.sprigs[key];
-    const cv = document.createElement('canvas'); cv.width = cv.height = 256; const g = cv.getContext('2d'), R = makeRng(12); g.lineCap = 'round';
-    const line = (c, w, ...p) => { g.strokeStyle = c; g.lineWidth = w; g.beginPath(); g.moveTo(p[0], p[1]); g.quadraticCurveTo(p[2], p[3], p[4], p[5]); g.stroke(); };
-    if (fir) { // v=0 у ствола, v=1 на конце; у карточки верх картинки — конец ветки
-      for (let i = 0; i < 26; i++) { const y = 250 - i * 9.4, w = 118 * Math.sin(Math.min(1, (i + 3) / 12) * 1.57) * (1 - i / 30), c = 46 + R() * 30; for (const s of [-1, 1]) { line(`rgb(${c * 0.55},${c},${c * 0.62})`, 9, 128, y, 128 + s * w * 0.5, y - 12, 128 + s * w, y + 4 + R() * 16); for (let n = 0; n < 9; n++) { const t = (n + R()) / 9, k = 40 + R() * 46; line(`rgb(${k * 0.5},${k},${k * 0.6})`, 3, 128 + s * w * t, y - 8 * t, 128 + s * w * t, y, 128 + s * w * t + R.range(-5, 8) * s, y + R.range(8, 18)); } } } line('#4a3626', 5, 128, 256, 128, 120, 128, 8);
-    } else if (season === 1) for (let i = 0; i < 120; i++) {
-      const a = R() * 6.28, r = 112 * Math.sqrt(R()) * (0.75 + 0.25 * Math.sin(a * 3)), x = 128 + Math.cos(a) * r, y = 128 + Math.sin(a) * r, s = R.range(8, 15), k = R.range(0.5, 1); g.save(); g.translate(x, y); g.rotate(R() * 6.28); g.scale(s, s);
-      const q = g.createLinearGradient(-0.6, 0, 0.6, 0); q.addColorStop(0, `rgb(${62 * k},${108 * k},${32 * k})`); q.addColorStop(0.5, `rgb(${100 * k},${146 * k},${52 * k})`); q.addColorStop(1, `rgb(${74 * k},${122 * k},${38 * k})`); g.fillStyle = q; g.beginPath(); g.moveTo(0, -1); g.bezierCurveTo(0.75, -0.45, 0.62, 0.5, 0, 1); g.bezierCurveTo(-0.62, 0.5, -0.75, -0.45, 0, -1); g.fill(); g.restore();
-    } else {
-      const twig = (x, y, a, l, w) => { const nx = x + Math.cos(a) * l, ny = y + Math.sin(a) * l, k = season === 2 ? 168 + R() * 50 : 52 + R() * 26; line(season === 2 ? `rgb(${k * 0.96},${k * 0.99},${k * 1.05})` : `rgb(${k},${k * 0.84},${k * 0.7})`, w, x, y, (x + nx) / 2 + R.range(-5, 5), (y + ny) / 2 + R.range(-5, 5), nx, ny); if (l > 15) for (let n = 0; n < 2 + R.int(2); n++) twig(x + (nx - x) * R.range(0.35, 1), y + (ny - y) * R.range(0.35, 1), a + R.range(-0.8, 0.8), l * R.range(0.5, 0.75), Math.max(2.1, w * 0.7)); };
-      for (let i = 0; i < (season ? 5 : 3); i++) twig(128 + R.range(-20, 20), 250, -1.57 + R.range(-0.6, 0.6), R.range(66, 104), season ? 4.5 : 3.6);
-      if (!season) for (let i = 0; i < 62; i++) { const k = R.range(0.72, 1.08), c = [[206, 156, 44], [188, 122, 34], [220, 182, 66], [150, 140, 52], [172, 88, 30]][R.int(5)]; g.fillStyle = `rgb(${c.map((v) => v * k)})`; const a = R() * 6.28, r = 108 * Math.sqrt(R()); g.beginPath(); g.ellipse(128 + Math.cos(a) * r, 122 + Math.sin(a) * r, R.range(5, 8), R.range(8, 12), R() * 3, 0, 7); g.fill(); }
-    }
-    const d = g.getImageData(0, 0, 256, 256), p = d.data, base = fir ? [26, 44, 28] : season === 1 ? [70, 112, 38] : season ? [176, 182, 192] : [150, 106, 42]; for (let i = 0; i < p.length; i += 4) if (p[i + 3] < 8) { p[i] = base[0]; p[i + 1] = base[1]; p[i + 2] = base[2]; } g.putImageData(d, 0, 0); // без тёмной каймы вокруг листьев
-    const t = this.sprigs[key] = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return t;
-  }
-
-  /** Листва — ветки-карточки с вырезанными листьями. */
-  foliage(fir) {
-    const map = this.sprig(fir, MOOD.season);
-    const hook = (sh) => {
-      sh.uniforms.uT = this.time; sh.uniforms.uWave = WAVE; sh.uniforms.uSnow = SNOW; sh.uniforms.uGreen = GREEN;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nattribute float aBare; attribute vec4 aCard; varying float vSn; uniform float uT; ${GUST}`).replace('#include <begin_vertex>', '#include <begin_vertex>\nvSn=aCard.w;').replace('#include <project_vertex>', LIE).replace('#include <begin_vertex>', `#include <begin_vertex>
-        #ifdef USE_INSTANCING
-        { vec3 ip=instanceMatrix[3].xyz; float h=position.y, b=h*h*.0016; vec2 g=gust(ip.xz)*b*1.7+vec2(sin(uT*1.1+ip.x),cos(uT*.9+ip.z))*b*.12+vec2(sin(uT*2.3+aCard.w*40.),cos(uT*1.9+aCard.w*60.))*.035;
-          vec3 gx=vec3(g.x,-.35*length(g),g.y); transformed.x+=dot(gx,instanceMatrix[0].xyz)/max(.01,length(instanceMatrix[0].xyz)); transformed.z+=dot(gx,instanceMatrix[2].xyz)/max(.01,length(instanceMatrix[2].xyz)); transformed.y+=gx.y;
-          if (aCard.w<aBare) transformed=aCard.xyz; }
-        #endif`);
-    };
-    const m = new THREE.MeshStandardMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide, roughness: 0.75, vertexColors: true, envMapIntensity: 1.1 }), depth = new THREE.MeshDepthMaterial({ map, alphaTest: 0.42, side: THREE.DoubleSide }); m.onBeforeCompile = hook; depth.onBeforeCompile = hook;
-    const was = m.onBeforeCompile; m.onBeforeCompile = (sh) => { was(sh); sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vSn; uniform float uSnow, uGreen;').replace('#include <color_fragment>', `#include <color_fragment>${fir ? '\ndiffuseColor.rgb=mix(diffuseColor.rgb,vec3(.80,.84,.90),uSnow*step(.35,vSn)*smoothstep(.30,.62,fract(sin(dot(floor(vMapUv*34.),vec2(12.9,78.2)))*43758.5)*.5+vSn*.5));' : ''}`).replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal=normalize(vNormal);').replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse+=diffuseColor.rgb*vec3(.55,.62,.16)*reflectedLight.directDiffuse*1.6*uGreen;'); }; // лист просвечивает
-    m.customProgramCacheKey = () => `leaf${fir ? 1 : 0}`; depth.customProgramCacheKey = () => 'leafd';
-    m.userData.depth = depth; return m;
-  }
-
-  crownGeo(tips, seed, cap = 330, size = 1, fat = 1) {
-    const R = makeRng(seed + 400), P = [], N = [], U = [], C = [], K = [], I = [], n = Math.min(tips.length, cap), c = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), o = new THREE.Vector3(0, size < 1 ? 0 : 6.2, 0);
-    for (let i = 0; i < n; i++) {
-      const p = tips[Math.floor((i / n) * tips.length)], s = R.range(0.34, 0.62) * size * fat, base = P.length / 3, w = R(), k = R.range(0.72, 1.1); u.set(R() - 0.5, (R() - 0.5) * 0.7, R() - 0.5).normalize(); v.set(R() - 0.5, R() - 0.5, R() - 0.5).cross(u).normalize(); c.subVectors(p, o).normalize(); c.y += 0.35; c.normalize();
-      for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { P.push(p.x + (u.x * a + v.x * b) * s, p.y + (u.y * a + v.y * b) * s, p.z + (u.z * a + v.z * b) * s); N.push(c.x, c.y, c.z); U.push((a + 1) / 2, (b + 1) / 2); C.push(k * (0.9 + w * 0.25), k, k * 0.9); K.push(p.x, p.y, p.z, w); }
-      I.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    }
-    const g = new THREE.BufferGeometry(); for (const [a, b, z] of [['position', P, 3], ['normal', N, 3], ['uv', U, 2], ['color', C, 3], ['aCard', K, 4]]) g.setAttribute(a, new THREE.Float32BufferAttribute(b, z)); g.setIndex(I); return g;
   }
 
   /** Сменить сезон и время суток: листва, трава, даль, осадки. */
   setMood(fall) {
-    for (const m of [this.leafMat, this.leafMat.userData.depth]) m.map = this.sprig(0, MOOD.season); this.band.material.map = this.bandTex(MOOD.season); this.band.material.color.setScalar(Math.max(0.05, MOOD.light * (MOOD.time === 1 ? 0.75 : 1)));
+    this.treeMat.season(MOOD.season); this.copse.season(MOOD.season); this.band.material.map = this.bandTex(MOOD.season); this.band.material.color.setScalar(Math.max(0.05, MOOD.light * (MOOD.time === 1 ? 0.75 : 1)));
     this.weather.set(MOOD.season, MOOD, fall); this.quarter.lines.visible = MOOD.season !== 2; if (this.grassCount !== undefined) this.setGrass(this.grassCount); this.power(); this.street.glow(MOOD.lamp);
   }
   /** Свет в квартале: k — напряжение в сети от 0 до 1. */
   power(k = this.volt ?? 1) { this.volt = k; LAMP.value = MOOD.lamp * k; this.lights.emissiveIntensity = (0.6 + 1.6 * MOOD.lamp) * k; this.quarter.light(k, MOOD.lamp); this.street.glow(MOOD.lamp * k); }
-
-  treeGeo(seed, birch, top = 5) {
-    const tips = [], R = makeRng(seed * 991), pos = [], nor = [], uv = [], col = [], idx = [], bare = [], mid = [];
-    const up = new THREE.Vector3(0, 1, 0), d = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
-    const tube = (p0, p1, r0, r1, sides, lvl, v0) => {
-      d.subVectors(p1, p0).normalize(); a.crossVectors(d, Math.abs(d.y) > 0.9 ? c.set(1, 0, 0) : up).normalize(); b.crossVectors(d, a);
-      const base = pos.length / 3, L0 = p0.distanceTo(p1);
-      const tone = birch ? (lvl === 0 ? 0.95 : lvl === 1 ? 0.55 : 0.16) : 0.50 + R() * 0.14;
-      for (let e = 0; e < 2; e++) for (let i = 0; i <= sides; i++) {
-        const t = (i / sides) * Math.PI * 2, cs = Math.cos(t), sn = Math.sin(t), r = e ? r1 : r0, q = e ? p1 : p0;
-        const nx = a.x * cs + b.x * sn, ny = a.y * cs + b.y * sn, nz = a.z * cs + b.z * sn;
-        pos.push(q.x + nx * r, q.y + ny * r, q.z + nz * r); nor.push(nx, ny, nz);
-        uv.push(i / sides, v0 + (e * L0) / 2.2); col.push(tone, tone * (birch ? 0.97 : 0.86), tone * (birch ? 0.93 : 0.74));
-      }
-      for (let i = 0; i < sides; i++) { const s = base + i, t = s + sides + 1; idx.push(s, t, s + 1, s + 1, t, t + 1); if (lvl < 2 && (lvl < 1 || i % 2 === 0 || sides < 5)) bare.push(s, t, s + 1, s + 1, t, t + 1); if (lvl < 3) mid.push(s, t, s + 1, s + 1, t, t + 1); }
-    };
-    const leaf = (p) => {
-      const s = R.range(0.016, 0.032), n = new THREE.Vector3(R() - 0.5, R() - 0.2, R() - 0.5).normalize(), base = pos.length / 3;
-      a.crossVectors(n, up).normalize().multiplyScalar(s); b.crossVectors(n, a).normalize().multiplyScalar(s * 1.4);
-      const k = R(), cr = lerp(0.55, 0.85, k), cg = lerp(0.30, 0.55, k);
-      for (const [i, j] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { pos.push(p.x + a.x * i + b.x * j, p.y + a.y * i + b.y * j, p.z + a.z * i + b.z * j); nor.push(n.x, n.y, n.z); uv.push(0.02, 0.02); col.push(cr, cg, 0.10); }
-      idx.push(base, base + 1, base + 2, base, base + 2, base + 3);
-    };
-    const grow = (p, dir, len, r, lvl) => {
-      const seg = lvl === 0 ? 7 : lvl === 1 ? 4 : 3, q = p.clone(), v = dir.clone(), max = top;
-      for (let i = 0; i < seg; i++) {
-        const n = q.clone().addScaledVector(v, len / seg), r1 = r * (1 - (lvl === 0 ? 0.11 : 0.24));
-        tube(q, n, r, r1, top < 4 ? [6, 4, 3][lvl] : lvl === 0 ? 9 : lvl === 1 ? 6 : lvl === 2 ? 4 : 3, lvl, i * 0.4);
-        if (lvl < max - 1 && (lvl > 0 || i >= 2)) {
-          const k = lvl === 0 ? 2 + R.int(2) : lvl < 3 ? 1 + R.int(2) : 1;
-          for (let j = 0; j < k; j++) {
-            const t = R() * 6.283, tilt = lvl === 0 ? R.range(0.55, 1.0) : R.range(0.4, 0.95);
-            a.crossVectors(v, Math.abs(v.y) > 0.9 ? c.set(1, 0, 0) : up).normalize(); b.crossVectors(v, a);
-            const nd = v.clone().multiplyScalar(Math.cos(tilt)).addScaledVector(a, Math.sin(tilt) * Math.cos(t)).addScaledVector(b, Math.sin(tilt) * Math.sin(t));
-            nd.y += birch && lvl > 1 ? -0.25 : 0.22; nd.normalize();
-            grow(n.clone().lerp(q, R() * 0.5), nd, len * (lvl === 0 ? R.range(0.28, 0.42) * (1.25 - (i / seg) * 0.6) : R.range(0.45, 0.66)), r1 * (lvl === 0 ? 0.42 : 0.55), lvl + 1);
-          }
-        }
-        if (lvl >= 2 && (i || lvl > 2) || top < 4 && lvl === 1 && i > 1) tips.push(n.clone());
-        if (lvl >= 3 && R() < (birch ? 0.35 : 0.12)) leaf(n);
-        q.copy(n); r = r1;
-        v.x += (R() - 0.5) * (lvl ? 0.35 : 0.1); v.z += (R() - 0.5) * (lvl ? 0.35 : 0.1); v.y += lvl && !birch ? 0.08 : lvl > 2 ? -0.12 : 0; v.normalize();
-      }
-    };
-    grow(new THREE.Vector3(0, -0.1, 0), new THREE.Vector3(0.03, 1, 0.02).normalize(), birch ? 11 : 9.5, birch ? 0.15 : 0.19, 0);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.userData.bare = new THREE.Uint32BufferAttribute(bare, 1); g.userData.mid = new THREE.Uint32BufferAttribute(mid, 1); for (let i = tips.length - 1; i > 0; i--) { const j = R.int(i + 1);[tips[i], tips[j]] = [tips[j], tips[i]]; } g.userData.tips = tips;
-    return g;
-  }
 
   setGrass(count) {
     this.lawnMap(); const H = this.mirror.hide;
@@ -442,19 +296,16 @@ export class Environment {
   blast(p, k, skip) {
     const when = (t, run) => (t < 0.01 ? run() : this.surf.push({ t, run })); p = { x: p.x, y: p.y, z: p.z };
     this.cars.blast(p, k, skip, when); this.street.blast(p, k, when); gust(p, k > 2 ? Math.min(8, 1.7 * k) : 1.3 * k); this.birds.scare(p, 30 + 40 * k);
-    const r = 5 + 6 * k; for (const o of this.street.items) { // листья сдувает
-      if (o.kind !== 'tree' || o.state) continue; const d = Math.hypot(o.x - p.x, o.z - p.z); if (d > r) continue;
-      when(surge(d) + 0.05, () => { if (o.state) return; const A = o.herd.extra, was = A[o.i], now = Math.min(1, was + clamp(1.25 - d / r, 0.15, 1)); if (now - was > 0.05) { A[o.i] = now; o.herd.touch(); this.onLeaves?.(o, p, Math.round((now - was) * 70)); } });
-    }
+    this.copse.blast(p, k, when);
   }
   /** Тяжёлая бомба: в квартале моргает и гаснет свет, на всё вокруг садится пыль. */
   cut() { if (this.grid === undefined) this.grid = 0; }
   havoc(k, p) { this.cut(); this.silt = Math.min(0.85, (this.silt || 0) + 0.34 * k); }
   /** На что-то во дворе упал обломок. */
-  struck(handle, J, p) { return this.cars.struck(handle, J, p) || this.street.struck(handle, J, p); }
-  reset() { this.surf.length = 0; this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); for (const h of this.copses) { h.extra.fill(0); h.touch(); }
+  struck(handle, J, p) { return this.cars.struck(handle, J, p) || this.street.struck(handle, J, p) || this.copse.struck(handle, J, p); }
+  reset() { this.surf.length = 0; this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); this.copse.reset();
     this.land.clear(); if (this.mown) { this.mown = false; this.cuts.fill(0); this.cutTex.clearUpdateRanges(); this.cutTex.needsUpdate = true; } this.marks.fill(0); this.markDirty = true; this.cars.reset(); this.street.reset(); }
-  sync() { const a = this.cars.sync(), b = this.street.sync(); return a || b; }
+  sync(dt) { const a = this.cars.sync(), b = this.street.sync(), c = this.copse.sync(dt); return a || b || c; }
 
   update(dt) {
     for (let i = this.surf.length - 1; i >= 0; i--) { const q = this.surf[i]; if ((q.t -= dt) <= 0) { this.surf.splice(i, 1); q.run(); } } // до кого дошла волна
