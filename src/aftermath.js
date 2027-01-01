@@ -24,7 +24,7 @@ export class Aftermath {
   blast(p, k) {
     const { g } = this; this.hot = Math.max(this.hot, 8 + 12 * k); this.sigh(p, k); const c = this.g.camera.position;
     if (k > 2.2) { // тяжёлая бомба: дом ещё долго доламывается сам, в квартале гаснет свет, где-то едут пожарные
-      g.env.havoc(Math.min(1.5, k / 4), p); const P = [p.x, p.y, p.z]; for (let i = 0; i < 9; i++) this.later(rr(4, 11) + i * rr(3, 9), () => { const w = g.D.weaken(P, 11); if (w) { g.audio.creak(w, 1); g.fx.dust(...w, 0, -0.6, 0, 0.6); } });
+      g.env.havoc(Math.min(1.5, k / 4), p); const P = [p.x, p.y, p.z]; for (let i = 0; i < 9; i++) this.later(rr(4, 11) + i * rr(3, 9), () => { const w = g.D.weaken(P, 11); if (w) { g.fx.dust(...w, 0, -0.6, 0, 0.6); } });
       if (!this.called) { this.called = true; this.later(rr(8, 14), () => { g.audio.siren(); this.later(rr(70, 120), () => (this.called = false)); }); } // воет раз в пару минут
     }
     if (k > 1.5) { this.haze = Math.min(1, this.haze + 0.12 * k * clamp(1.35 - c.distanceTo(p) / 95, 0.2, 1)); /* вдали воздух остаётся чистым: виден сам столб */ this.ash = Math.max(this.ash, 16); this.stun(clamp(1.15 - c.distanceTo(p) / (11 * k), 0, 1)); }
@@ -44,12 +44,12 @@ export class Aftermath {
   }
 
   update(dt) {
-    const { g } = this, { camera: cam, rubble: Q, fx, audio, D } = g, c = cam.position;
+    const { g } = this, { camera: cam, rubble: Q, fx, D } = g, c = cam.position;
     for (let i = this.jobs.length - 1; i >= 0; i--) { const j = this.jobs[i]; if ((j.t -= dt) <= 0) { this.jobs.splice(i, 1); j.fn(); } }
-    // стены, которые стоят на честном слове, скрипят и сыплют крошкой
+    // стены, которые стоят на честном слове, молча сыплют крошкой; целые дома не трогаем
     if ((this.hot -= dt) > 0 && (this.creakT -= dt) <= 0) {
-      this.creakT = rr(0.7, 2.8); const weak = D.buildings.filter((q) => q.peak > 0.55 && q.gap([c.x, c.y, c.z]) < 90), b = weak[Math.floor(R1() * weak.length)]; if (!b) return this.rest(dt); const el = b.elements[Math.floor(R1() * b.elements.length)], cell = el.cells.values().next().value;
-      if (cell && !cell.cluster && b.peak > 0.5) { const w = b.toWorld(el.pos); audio.creak(w, b.peak); Q.burst({ pos: w, vel: [0, -0.5, 0], spread: 0.5, count: 4, kind: 'concrete', size: 0.05, fan: 0.4 }); fx.dust(...w, 0, -0.5, 0, 0.25); }
+      this.creakT = rr(0.7, 2.8); const weak = D.buildings.filter((q) => q.scarred && q.peak > 0.55 && q.gap([c.x, c.y, c.z]) < 90), b = weak[Math.floor(R1() * weak.length)]; if (!b) return this.rest(dt); const el = b.elements[Math.floor(R1() * b.elements.length)], cell = el.cells.values().next().value;
+      if (cell && !cell.cluster && b.peak > 0.5) { const w = b.toWorld(el.pos); Q.burst({ pos: w, vel: [0, -0.5, 0], spread: 0.5, count: 4, kind: 'concrete', size: 0.05, fan: 0.4 }); fx.dust(...w, 0, -0.5, 0, 0.25); }
     }
     this.rest(dt);
   }

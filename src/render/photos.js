@@ -15,11 +15,15 @@ const P = {
   DIRT: ['dirt', [0.326, 0.289, 0.232], 1, 1, [0.355, 0.304, 0.240]], SHEET: ['metal', [0.247, 0.301, 0.204], 0, 0.7], BRICKCORE: ['rubble', [0.626, 0.569, 0.527], 0, 0.9],
   LEAVES: ['leaves', [0.557, 0.441, 0.230], 1, 1, [0.520, 0.400, 0.200]],
 };
-export const PHOTO = Object.entries(P).map(([k, [file, mean, own, k2, goal]]) => ({ layer: L[k], file, mean, own, k: k2, goal: goal || mean })).sort((a, b) => a.file.localeCompare(b.file));
+// Шероховатость: размах записи в файле _r (там она растянута вокруг середины, чтобы пережить сжатие) и итоговое среднее слоя.
+// Без итогового среднего фото лишь добавляет пятна к шероховатости рисунка. Третье число усиливает разброс.
+const SPAN = { concrete: 0.25, core: 0.25, silicate: 1.22, redbrick: 0.25, plaster: 0.25, peel: 0.25, parquet: 0.25, roof: 0.25, metal: 0.25, wood: 0.25, asphalt: 0.602, grass: 0.25, dirt: 0.671, cloth: 0.446, rubble: 0.25, leaves: 0.376 };
+const ROUGH = { SILICATE: [0.84, 0.8], REDBRICK: [0.92, 1], WHITEWASH: [0.90, 1], PARQUET: [0.40, 2.5], ROOF: [0.92, 1], METAL: [0.44, 2], WOOD: [0.66, 2], ASPHALT: [0.87, 1], GRASS: [0.88, 1], FABRIC: [0.90, 1], DIRT: [0.82, 1], LEAVES: [0.84, 1] };
+export const PHOTO = Object.entries(P).map(([k, [file, mean, own, k2, goal]]) => { const [rough, more] = ROUGH[k] || [0, 1]; return { layer: L[k], file, mean, own, k: k2, goal: goal || mean, rough, span: SPAN[file] * more }; }).sort((a, b) => a.file.localeCompare(b.file));
 
 const pic = async (name) => {
   const r = await fetch(`./tex/${name}.webp`); if (!r.ok) throw new Error(`${name}: ${r.status}`);
   return createImageBitmap(await r.blob(), { imageOrientation: 'flipY', premultiplyAlpha: 'none', colorSpaceConversion: 'none' });
 };
-/** Пара картинок: цвет и рельеф. Держать их в памяти незачем, повторно отдаст кэш браузера. */
-export const shot = (file) => Promise.all([pic(file), pic(`${file}_n`)]);
+/** Три картинки: цвет; нормали и затенение щелей; шероховатость и высота. Держать их в памяти незачем, повторно отдаст кэш браузера. */
+export const shot = (file) => Promise.all([pic(file), pic(`${file}_n`), pic(`${file}_r`)]);

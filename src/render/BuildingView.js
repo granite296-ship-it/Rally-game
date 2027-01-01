@@ -7,6 +7,7 @@ import { Batch } from './batch.js';
 import { hash, clamp } from '../core/math.js';
 import { L } from '../world/layers.js';
 import { SNOW, LAMP, BOUNCE } from './mood.js';
+import { DELVE, RELIEF, deepOf } from './relief.js';
 
 const PARS = /* glsl */`
 flat varying vec3 vTint; flat varying float vLayer; flat varying float vKind; flat varying float vChar;
@@ -14,6 +15,7 @@ varying float vEdge; varying vec2 vTuv; varying vec3 vRest; varying vec3 vVisP; 
 `;
 const FPARS = /* glsl */`
 uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform vec2 uScale[20];
+${DELVE}
 vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
 uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick, uSnow, uLamp; uniform vec3 uBounce;
 vec3 gNrm; float gVis; float gPit; vec3 gGlow;
@@ -35,7 +37,7 @@ float chips(vec2 u, float a){
 /** Общий материал здания: слой текстуры, трещины, сколы, копоть и затенение берутся из атрибутов и объёмов. */
 export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uSnow: SNOW, uLamp: LAMP, uBounce: BOUNCE, ...volume.uniforms() };
+  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uSnow: SNOW, uLamp: LAMP, uBounce: BOUNCE, uRelief: RELIEF, ...volume.uniforms() };
   mat.userData.uniforms = uni;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uni);
@@ -98,14 +100,25 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
           if (bare > .5) { lay = 0.; li = 0; raw = 1.; tint = vec3(1.06,.99,.88); lip = mix(.45, 1., smoothstep(0., .05, q)); }
           else singe = smoothstep(-.34, -.01, q);
         }
-        vec2 tuv = vTuv * uScale[li];
-        vec4 ta = texture(uAlbedo, vec3(tuv, lay)); ta.rgb *= ta.rgb;
-        vec4 tn = texture(uNormal, vec3(tuv, lay));
+        // швы, щебень и камни вблизи — настоящей глубины
+        vec3 e0 = dFdx(-vViewPosition), e1 = dFdy(-vViewPosition); vec2 u0 = dFdx(vTuv), u1 = dFdy(vTuv), tp = vTuv; float away = length(vViewPosition), dm = uRelief > .5 && away < 9. ? ${deepOf(['CORE', 'SILICATE', 'REDBRICK', 'BRICKCORE'])} : 0.; bool near = dm > 0.;
+        if (near) {
+          vec3 Ng = normalize(vNormal)*(gl_FrontFacing ? 1. : -1.), Ve = vViewPosition/away, c1 = cross(e1, Ng), c0 = cross(Ng, e0); float dd = dot(e0, c1); dm *= (1. - smoothstep(4.5, 9., away))*smoothstep(.04, .2, dot(Ng, Ve));
+          if (abs(dd) > 1e-12 && dm > .0003) { vec3 gu = (c1*u0.x + c0*u1.x)/dd, gv = (c1*u0.y + c0*u1.y)/dd; vec2 k = uScale[li]; float top, l = max(0., log2(max(length(u0*k), length(u1*k))*float(textureSize(uNormal, 0).x)) - .5);
+            tp = delve(vTuv, slant(-vec2(dot(Ve, gu), dot(Ve, gv))/max(dot(Ng, Ve), .22)), k, lay, dm, l, top);
+            #if NUM_DIR_LIGHTS > 0
+              vec3 Ls = directionalLights[0].direction; float nl = dot(Ng, Ls); if (nl > .02) gSelf = mix(1., shade1(tp, slant(vec2(dot(Ls, gu), dot(Ls, gv))/max(nl, .2)), k, lay, dm, l, top), 1. - smoothstep(4.5, 9., away));
+            #endif
+          } }
+        vec2 tuv = tp * uScale[li];
+        vec4 ta, tn; if (near) { ta = textureGrad(uAlbedo, vec3(tuv, lay), u0*uScale[li], u1*uScale[li]); tn = textureGrad(uNormal, vec3(tuv, lay), u0*uScale[li], u1*uScale[li]); } else { ta = texture(uAlbedo, vec3(tuv, lay)); tn = texture(uNormal, vec3(tuv, lay)); }
+        ta.rgb *= ta.rgb; float met = 0.;
+        if (li == ${L.SHEET}) { float hue = max(tint.r, max(tint.g, tint.b)) - min(tint.r, min(tint.g, tint.b)), rust = smoothstep(.03, .12, ta.r - ta.b); met = .38*(1. - smoothstep(.05, .18, hue))*(1. - rust); ta.rgb *= 1. + .5*met; } // некрашеный профлист — старый, потускневший цинк
         if (li == 0 || li == ${L.MOSAIC} || li == ${L.SILICATE} || li == ${L.REDBRICK} || li == ${L.ROOF}) ta.rgb = even(ta.rgb, vec3(tuv, lay), .85);
         if (li == ${L.METAL}) ta.rgb = mix(vec3(.72,.71,.70), ta.rgb, .40 + .60*smoothstep(.66, .84, n2(vRest.xy*.9 + vRest.z*.7)*.8 + fine*.3)); // ржавчина пятнами кое-где, а не на каждом холодильнике
         vec3 col = ta.rgb; if (li != 1) col *= tint;
         if (li == 1) { // в бетоне на изломе виден щебень: камешки 1–3 см разного цвета, часть выпала и оставила лунки
-          vec2 gp = vTuv*38.; float gf = 1. - smoothstep(.25, .8, max(fwidth(gp.x), fwidth(gp.y)));
+          vec2 gp = tp*38.; float gf = 1. - smoothstep(.25, .8, max(length(u0), length(u1))*38.);
           if (gf > 0.) { vec2 gi = floor(gp), gq = fract(gp); float d1 = 9., id = 0.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 o = vec2(x, y), c = gi + o; float h = h2(c); vec2 r = o + vec2(h, h2(c + 7.3))*.8 + .1 - gq; float d = dot(r, r)/(.10 + .30*h2(c + 3.1)); if (d < d1) { d1 = d; id = h; } }
             float st = (1. - smoothstep(.45, .8, d1))*step(.30, id)*gf, hole = (1. - smoothstep(.4, .7, d1))*(1. - step(.16, id))*gf;
             vec3 gc = id < .5 ? vec3(.30,.285,.27) : id < .68 ? vec3(.42,.34,.285) : id < .86 ? vec3(.24,.25,.27) : vec3(.50,.48,.45);
@@ -115,7 +128,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
           float gone = step(.9975 - .03*smoothstep(.62, .9, patchy), h2(floor(tq) + 3.)) * step(max(tf.x, tf.y), .47) * (1. - smoothstep(.5, 1.1, max(fwidth(tq.x), fwidth(tq.y))));
           col = mix(col, vec3(.21,.20,.185)*mix(.8,1.2,fine), gone); }
         col *= lip;
-        float rgh = mix(ta.a, .95, raw);
+        float rgh = mix(ta.a*(1. - .8*met), .95, raw*.7);
         col *= mix(.90, 1.10, smoothstep(.45, .61, mac));
         if (outer) { // потёки и грязь
           float s = texture(uAlbedo, vec3(vRest.x*.55 + vRest.z*.55, vRest.y*.035, 0.)).g;
@@ -143,13 +156,14 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         gVis = texture(uVis, (vVisP - uVolMin)*uVisInv).r;
         gVis *= mix(.72, 1., tn.b);
         if (uSnow > .5 && vUp > .5 && vKind < 2.5) { // снег лежит на крыше, козырьках и отливах, но не на изломах
-          float sn = smoothstep(.55, .85, vUp)*smoothstep(.55, .9, gVis)*(1. - soot)*(1. - raw)*smoothstep(.25, .45, fine + gVis*.2); col = mix(col, vec3(.80,.84,.90), sn); rgh = mix(rgh, .8, sn); }
+          met *= .2; float sn = smoothstep(.55, .85, vUp)*smoothstep(.55, .9, gVis)*(1. - soot)*(1. - raw)*smoothstep(.25, .45, fine + gVis*.2); col = mix(col, vec3(.80,.84,.90), sn); rgh = mix(rgh, .8, sn); }
         if (uLamp > 0. && inner || uLamp > 0. && (li == 9 || li >= 12 && li != 18)) { // вечером в комнатах горит свет; профлист бывает только снаружи
           float s = mod(vRest.x, 15.4), rm = s < 3.2 ? 0. : s < 6.4 ? 1. : s < 9. ? 2. : s < 12.2 ? 3. : 4., fl = floor((vRest.y - 1.05 + .1)/2.7);
           float on = li == 8 ? .8 : step(.42, h2(vec2(rm + floor(vRest.x/15.4)*5. + uBrick*50. + step(0., vRest.z)*17., fl*7. + 3.)));
           float hc = fract((vRest.y - 1.05)/2.7); gGlow += col*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*(1. - soot)*(.35 + .65*hc)*1.15; }
         diffuseColor.rgb = col;`)
-      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rgh;')
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rgh;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = met*(1. - soot);')
+      .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= gSelf; reflectedLight.directSpecular *= gSelf;')
       .replace('#include <normal_fragment_maps>', /* glsl */`
         { vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 s0 = dFdx(vTuv), s1 = dFdy(vTuv);
           vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);

@@ -2,7 +2,7 @@
 
 import { clamp, lerp } from './core/math.js';
 
-const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, spark: 2, reload: 2, click: 5, rifle: 3, mg: 3, sniper: 2, shotgun: 2, thump: 0, motor: 0 }; // сколько вариантов, 0 — один файл
+const SND = { boom: 3, crack: 3, far: 2, fall: 0, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, reload: 2, click: 5, rifle: 3, mg: 3, sniper: 2, shotgun: 2, thump: 0, motor: 0 }; // сколько вариантов, 0 — один файл
 
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.85; this.amb = 0.6; this.voices = 0; this.pos = { x: 0, y: 0, z: 0 }; this.right = { x: 1, z: 0 }; this.last = {}; }
@@ -43,8 +43,8 @@ export class Audio {
     this.voices++; s.onended = () => this.voices--; return true;
   }
 
-  setVolume(vol, amb, far) {
-    this.vol = vol; this.amb = amb; this.far = far; if (!this.ctx) return;
+  setVolume(vol, amb, far, burn) {
+    this.vol = vol; this.amb = amb; this.far = far; this.burn = burn; if (!this.ctx) return;
     const t = this.ctx.currentTime; this.master.gain.setTargetAtTime(vol, t, 0.03);
   }
   sleep() { this.ctx?.suspend(); }
@@ -90,9 +90,6 @@ export class Audio {
   glass(p) { if (!this.ctx || !this.gate('gl', 0.03)) return; const { t, pan, att } = this.at(p); this.play('glass', t, { g: 0.75 * att, pan, rate: 0.85 + Math.random() * 0.35 }); }
   /** Удар по железу. */
   clang(p, k) { if (!this.ctx || !this.gate('clang', 0.06)) return; const { t, pan, att } = this.at(p); this.play('metal', t, { g: 0.95 * k * att, pan, rate: 0.8 + Math.random() * 0.3, wet: 0.35 }); }
-  caw(p) { if (!this.ctx) return; const { t, pan, att } = this.at(p); for (let i = 0; i < 1 + Math.random() * 2; i++) this.play('crow', t + i * 0.55, { g: 0.92 * this.amb * att, pan, rate: 0.9 + Math.random() * 0.25, wet: 0.5 }); }
-  /** Стена, которая вот-вот сдастся. */
-  creak(p, k) { if (!this.ctx || this.voices > 40) return; const { t, pan, att } = this.at(p); this.play('creak', t, { g: 0.75 * att * k, pan, rate: 0.55 + Math.random() * 0.25, from: Math.random(), d: 1 + Math.random() * 1.1, fade: 0.25, wet: 0.5 }); }
   /** Удар обломка: вес слышен по высоте и по тому, глухо ли бухнуло. */
   impact(p, J, kind) {
     if (!this.ctx || this.voices > 40 || !this.gate('imp', 0.045)) return; const { t, pan, att } = this.at(p), k = clamp(Math.log10(J / 60) / 3.4, 0, 1); if (k <= 0.05) return;
@@ -113,7 +110,6 @@ export class Audio {
     s.playbackRate.setValueAtTime(r0, t); s.playbackRate.linearRampToValueAtTime(r1, t + lead); e.gain.setValueAtTime(0.004, t); e.gain.exponentialRampToValueAtTime(g, t + lead); e.gain.linearRampToValueAtTime(0, t + lead + 0.05);
     s.connect(e); e.connect(w); w.connect(this.master); w.connect(this.verb); s.start(t, 0.3); s.stop(t + lead + 0.08);
   }
-  zap(p) { if (!this.ctx || !this.gate('zap', 0.07)) return; const { t, pan, att } = this.at(p); this.play('spark', t, { g: 0.35 * att, pan, rate: 0.9 + Math.random() * 0.4, wet: 0.1 }); }
   reload() { if (this.ctx) this.play('reload', this.ctx.currentTime, { g: 0.4, wet: 0.1 }); }
   /** Мелкая механика в руках: отметка цели, бросок заряда, подрывная кнопка, заряд прилип. */
   lock() { this.tick(1.25); } click() { this.tick(1); } toss() { this.tick(0.8); }
@@ -124,6 +120,6 @@ export class Audio {
   update(cam, energy, blaze = 0) {
     if (!this.ctx) return;
     const e = cam.matrixWorld.elements; this.pos = { x: e[12], y: e[13], z: e[14] }; this.right = { x: e[0], z: e[2] };
-    this.blaze = lerp(this.blaze, Math.min(1, blaze * 0.12), 0.05); this.hearth?.gain.setTargetAtTime(Math.min(1.2, this.blaze * 1.6), this.ctx.currentTime, 0.15); this.wind?.gain.setTargetAtTime(this.amb * 0.55, this.ctx.currentTime, 0.6);
+    this.blaze = lerp(this.blaze, Math.min(1, blaze * 0.12), 0.05); this.hearth?.gain.setTargetAtTime(this.burn ? Math.min(1.2, this.blaze * 1.6) : 0, this.ctx.currentTime, 0.15); this.wind?.gain.setTargetAtTime(this.amb * 0.55, this.ctx.currentTime, 0.6);
   }
 }

@@ -8,6 +8,7 @@ import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { bakeTextures, developPhotos } from './render/textures.js';
 import { createSky, bakeSky, fitSun } from './render/sky.js';
 import { MOOD, setMood, SUN_COLOR, LAMP } from './render/mood.js';
+import { RELIEF } from './render/relief.js';
 import { FELL, MAP, SPAWN, SPAWN_YAW, loaded, loading } from './world/plan.js';
 import { City } from './world/city.js';
 import { LightVolume } from './render/LightVolume.js';
@@ -252,7 +253,6 @@ class Game {
         for (let i = 0; i < 11; i++) this.fire.spot(p.x + rr(-6, 6), 0.6, p.z + rr(-6, 6), rr(0.5, 1), rr(16, 34), 0.7);
       });
     };
-    this.env.onBirds = () => { const q = this.env.birds.list; for (let i = 0; i < 7; i++) this.after.later(rr(0.3, 5), () => { const b = q[Math.floor(R1() * q.length)].p; audio.caw([b.x, b.y, b.z]); }); };
     this.env.onLeaves = (o, p, n) => { const d = Math.hypot(o.x - p.x, o.z - p.z) || 1, vx = (o.x - p.x) / d, vz = (o.z - p.z) / d; for (let i = rubble.ration(n); i > 0; i--) { const s = rr(2, 9), k = R1(), a = R1() * 6.28, r = R1() * 2.2; rubble.emit('paper', o.x + Math.cos(a) * r, rr(4, 9), o.z + Math.sin(a) * r, vx * s, rr(0, 3), vz * s, rr(0.03, 0.055), 1, rr(0.04, 0.07), [0.30 + 0.35 * k, 0.12 + 0.2 * k, 0.012], L.WHITEWASH, null, 9); } };
     Object.assign(street.hooks, {
       shatter: (o) => rubble.shatter(o), sparks: (pos, n) => fx.sparks(...pos, n, { speed: 5 }), crack: (pos, k) => audio.crack(pos, k),
@@ -306,7 +306,7 @@ class Game {
     for (let i = K.length - 1; i >= 0; i--) {
       const q = K[i]; q.t -= dt; q.next -= dt; if (q.t <= 0) { K.splice(i, 1); continue; }
       if (q.next > 0) continue;
-      q.next = rr(0.08, 1.1); fx.sparks(...q.w, Math.round(rr(4, 16)), { speed: rr(1.5, 4), dir: [0, -0.3, 0], size: 0.009, life: 0.7 }); this.audio.zap(q.w);
+      q.next = rr(0.08, 1.1); fx.sparks(...q.w, Math.round(rr(4, 16)), { speed: rr(1.5, 4), dir: [0, -0.3, 0], size: 0.009, life: 0.7 });
     }
   }
 
@@ -545,6 +545,7 @@ class Game {
       const key = `${v.season}${v.time}`; if (key !== this.moodKey) { this.moodKey = key; setMood(v.season, v.time); bakeSky(r, this.scene, v.tex ? 1024 : 512); this.sun.color.copy(SUN_COLOR); this.sun.userData.fit = false; this.shadowDirty = true; }
       this.after.sun0 = this.sun.intensity = MOOD.k; this.env.setMood(v.fall);
     }
+    RELIEF.value = v.relief;
     if (has('grass') && this.grassLvl !== v.grass) {
       this.grassLvl = v.grass; this.env.setGrass(GRASS[v.grass]);
     }
@@ -561,7 +562,7 @@ class Game {
     this.post.grade.uniforms.uFilm.value = v.film ? 1 : 0;
     this.player.shakeK = v.shake / 100; this.player.invert = v.invert;
     this.hud.perf = v.perf;
-    this.audio.setVolume(v.vol / 100, v.amb / 100, v.siren);
+    this.audio.setVolume(v.vol / 100, v.amb / 100, v.siren, v.crackle);
     this.touch?.applySettings(v);
   }
 

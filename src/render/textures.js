@@ -1,8 +1,8 @@
 // Процедурные PBR-текстуры. Каждый материал — функция высоты и цвета в GLSL; на старте они
-// запекаются на GPU в два массива текстур: albedo+roughness и normal+ao.
+// запекаются на GPU в два массива текстур: albedo+roughness и normal+ao+высота.
 
 import * as THREE from 'three';
-import { LAYERS } from '../world/layers.js';
+import { DEEP, LAYERS } from '../world/layers.js';
 import { PHOTO, shot } from './photos.js';
 
 const NOISE = /* glsl */`
@@ -126,23 +126,25 @@ const FRAG = /* glsl */`
 precision highp float; precision highp int;
 uniform int uLayer; uniform int uPass; uniform vec2 uTile; uniform float uTexel;
 in vec2 vUv; out vec4 o;
-uniform sampler2D uPh, uPhN; uniform vec4 uPhK; uniform vec3 uMean, uGoal; // x: 1 фото есть, y: вместо рисунка, z: сила
+uniform sampler2D uPh, uPhN, uPhR; uniform vec2 uRough, uDeep; // итоговая шероховатость и размах; глубина рельефа в метрах и её середина
+uniform vec4 uPhK; uniform vec3 uMean, uGoal; // x: 1 фото есть, y: вместо рисунка, z: сила
 ${NOISE}${MATS}
 void main(){
   M m=eval(uLayer,vUv);
-  vec3 ph=vec3(1.), pn=vec3(.5,.5,1.); if(uPhK.x>.5){ ph=texture(uPh,vUv).rgb/uMean; pn=texture(uPhN,vUv).rgb; float lu=dot(ph,vec3(.3,.6,.1)); m.c=uPhK.y>.5?uGoal*mix(vec3(1.),ph,uPhK.z):m.c*mix(1.,lu,uPhK.z); m.r=clamp(m.r+(lu-1.)*.10*uPhK.z,.04,1.); }
+  vec3 ph=vec3(1.), pn=vec3(.5,.5,1.); vec2 pr=vec2(.5); if(uPhK.x>.5){ pr=texture(uPhR,vUv).rg; ph=texture(uPh,vUv).rgb/uMean; pn=texture(uPhN,vUv).rgb; float lu=dot(ph,vec3(.3,.6,.1)); m.c=uPhK.y>.5?uGoal*mix(vec3(1.),ph,uPhK.z):m.c*mix(1.,lu,uPhK.z); m.r=(uRough.x>.01?uRough.x:m.r)+(pr.r-.5)*uRough.y; if(uLayer==11||uLayer==18) m.r=mix(m.r,.9,smoothstep(.05,.6,ph.r-ph.g)); } // ржавчина матовая
   if(uPass==0){ o=vec4(pow(clamp(m.c,0.,1.),vec3(2.2)),clamp(m.r,0.04,1.)); o.rgb=sqrt(o.rgb); return; }
   float e=uTexel; M a=eval(uLayer,vUv+vec2(e,0)), b=eval(uLayer,vUv+vec2(0,e)), a2=eval(uLayer,vUv-vec2(e,0)), b2=eval(uLayer,vUv-vec2(0,e));
   vec2 g=vec2(a.h-a2.h,b.h-b2.h)/(2.*e*uTile); vec3 n=normalize(vec3(-g,1.));
   float cv=(a.h+a2.h+b.h+b2.h)*.25-m.h; float ao=clamp(1.-cv/(e*uTile.x)*1.6,.45,1.);
   if(uPhK.x>.5){ vec2 q=(pn.xy*2.-1.)*uPhK.z; n.xy=uPhK.y>.5?q:clamp(n.xy+q,-.95,.95); ao=uPhK.y>.5?pn.z:ao*mix(1.,pn.z,uPhK.z); }
-  o=vec4(n.xy*.5+.5,ao,1.);
+  float hi=.5; if(uDeep.x>0.) hi=uPhK.x<.5?clamp(.5+(m.h-uDeep.y)/uDeep.x,0.,1.):uPhK.y>.5?pr.g:clamp(.5+(m.h-uDeep.y)/uDeep.x*.7+(pr.g-.5)*.5*uPhK.z,0.,1.); // высота: 1 — верх, 0 — дно шва
+  o=vec4(n.xy*.5+.5,ao,hi);
 }`;
 
 const press = (size) => {
   const mat = new THREE.RawShaderMaterial({
     glslVersion: THREE.GLSL3, depthTest: false, depthWrite: false,
-    uniforms: { uLayer: { value: 0 }, uPass: { value: 0 }, uTile: { value: new THREE.Vector2() }, uTexel: { value: 1 / size }, uPh: { value: null }, uPhN: { value: null }, uPhK: { value: new THREE.Vector4() }, uMean: { value: new THREE.Vector3(1, 1, 1) }, uGoal: { value: new THREE.Vector3(1, 1, 1) } },
+    uniforms: { uLayer: { value: 0 }, uPass: { value: 0 }, uTile: { value: new THREE.Vector2() }, uTexel: { value: 1 / size }, uPh: { value: null }, uPhN: { value: null }, uPhR: { value: null }, uRough: { value: new THREE.Vector2() }, uDeep: { value: new THREE.Vector2() }, uPhK: { value: new THREE.Vector4() }, uMean: { value: new THREE.Vector3(1, 1, 1) }, uGoal: { value: new THREE.Vector3(1, 1, 1) } },
     vertexShader: 'in vec3 position; in vec2 uv; out vec2 vUv; void main(){ vUv=uv; gl_Position=vec4(position.xy,0.,1.); }',
     fragmentShader: FRAG,
   });
@@ -160,7 +162,7 @@ export async function developPhotos(renderer, tex, size) {
   for (const p of PHOTO) {
     if (pair?.file !== p.file) { drop(); const b = await got.get(p.file); got.delete(p.file); pull(); if (tex.turn !== turn) { b?.forEach((x) => x.close?.()); break; } if (!b) { pair = { file: p.file, t: [] }; continue; } pair = { file: p.file, t: b.map(load) }; }
     if (!pair.t.length) continue;
-    U.uLayer.value = p.layer; U.uPh.value = pair.t[0]; U.uPhN.value = pair.t[1]; U.uPhK.value.set(1, p.own, p.k, 0); U.uMean.value.fromArray(p.mean); U.uGoal.value.fromArray(p.goal); U.uTile.value.set(LAYERS[p.layer][1], LAYERS[p.layer][2]);
+    U.uLayer.value = p.layer; U.uPh.value = pair.t[0]; U.uPhN.value = pair.t[1]; U.uPhR.value = pair.t[2]; U.uRough.value.set(p.rough, p.span); U.uDeep.value.fromArray(DEEP[LAYERS[p.layer][0]] || [0, 0]); U.uPhK.value.set(1, p.own, p.k, 0); U.uMean.value.fromArray(p.mean); U.uGoal.value.fromArray(p.goal); U.uTile.value.set(LAYERS[p.layer][1], LAYERS[p.layer][2]);
     const old = renderer.getRenderTarget();
     tex.rt.forEach((rt, pass) => { U.uPass.value = pass; rt.texture.generateMipmaps = false; renderer.setRenderTarget(rt, p.layer); renderer.render(scene, cam); });
     renderer.setRenderTarget(old); done++;
@@ -188,7 +190,7 @@ export function bakeTextures(renderer, size, into) {
   const old = renderer.getRenderTarget();
   for (const [pass, rt] of [[0, albedo], [1, normal]]) for (let i = 0; i < n; i++) {
     mat.uniforms.uLayer.value = i; mat.uniforms.uPass.value = pass;
-    mat.uniforms.uTile.value.set(LAYERS[i][1], LAYERS[i][2]);
+    mat.uniforms.uTile.value.set(LAYERS[i][1], LAYERS[i][2]); mat.uniforms.uDeep.value.fromArray(DEEP[LAYERS[i][0]] || [0, 0]);
     rt.texture.generateMipmaps = i === n - 1;   // мипы один раз, после последнего слоя
     renderer.setRenderTarget(rt, i);
     renderer.render(scene, cam);

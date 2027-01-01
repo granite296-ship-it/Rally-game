@@ -10,7 +10,8 @@ import { Herd, share } from '../render/herd.js';
 import { Quarter } from './quarter.js';
 import { Weather } from './weather.js';
 import { makeRng, lerp, hash, clamp } from '../core/math.js';
-import { LAYERS, L } from './layers.js';
+import { DEEP, LAYERS, L } from './layers.js';
+import { DELVE, RELIEF } from '../render/relief.js';
 import { Street } from './street.js';
 import { Vehicles } from './vehicles.js';
 
@@ -88,31 +89,47 @@ export class Environment {
   ground() {
     const mat = new THREE.MeshStandardMaterial({ roughness: 1 }); this.dug = new THREE.DataTexture(new Uint8Array(Terrain.AREA[4] * Terrain.AREA[5]), Terrain.AREA[4], Terrain.AREA[5], THREE.RedFormat); this.dug.unpackAlignment = 1; this.dug.needsUpdate = true;
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uAlbedo: { value: this.tex.albedo }, uNormal: { value: this.tex.normal }, uSplat: { value: this.splatTex }, uMarks: { value: this.markTex }, uT: this.time, uDug: { value: this.dug }, uDusty: DUSTY, uSnow: SNOW, uGreen: GREEN, ...this.mirror.uniforms });
+      Object.assign(sh.uniforms, { uAlbedo: { value: this.tex.albedo }, uNormal: { value: this.tex.normal }, uSplat: { value: this.splatTex }, uMarks: { value: this.markTex }, uT: this.time, uDug: { value: this.dug }, uDusty: DUSTY, uSnow: SNOW, uGreen: GREEN, uRelief: RELIEF, ...this.mirror.uniforms });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDirt; varying vec2 vW; varying vec4 vG; varying float vY;').replace('#include <project_vertex>', '#include <project_vertex>\nvW=position.xz; vY=position.y; vG=vec4(normal,aDirt);');
-      const sc = (n) => { const l = LAYERS[L[n]]; return `vec3(vW*${(1 / l[1]).toFixed(4)}, ${L[n]}.)`; };
+      const sc = (n) => `${(1 / LAYERS[L[n]][1]).toFixed(4)}, ${L[n]}.`, deep = (n) => `gK=${(1 / LAYERS[L[n]][1]).toFixed(4)}; gId=${L[n]}.; D=${DEEP[n][0].toFixed(4)}`;
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
           varying vec2 vW; varying vec4 vG; varying float vY; uniform sampler2D uDug; uniform float uDusty, uSnow, uGreen; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform sampler2D uSplat; uniform sampler2D uMarks; uniform sampler2D uMirror; uniform mat4 uMirrorM; uniform float uMirrorOn, uMirrorLod, uT;
-          vec4 gA, gN; float gWet; const vec2 wetT = vec2(.475,.445);
+          ${DELVE}
+          vec4 gA, gN; float gWet; vec2 gP, gDx, gDy; bool gNear = false; int gSide = 0; const vec2 wetT = vec2(.475,.445);
           vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
-          void lay(inout vec4 a, inout vec4 n, vec3 p, float w){ if (w<.003) return; vec4 q=texture(uAlbedo,p); q.rgb=even(q.rgb*q.rgb,p,.8); a=mix(a,q,w); n=mix(n,texture(uNormal,p),w); }`)
+          void pick(out vec4 a, out vec4 n, float k, float id, float e){ vec3 p=vec3(gP*k,id); if (gNear) { a=textureGrad(uAlbedo,p,gDx*k,gDy*k); n=textureGrad(uNormal,p,gDx*k,gDy*k); } else { a=texture(uAlbedo,p); n=texture(uNormal,p); } a.rgb=even(a.rgb*a.rgb,p,e); }
+          // стык двух покрытий идёт по рельефу: что выше, то и видно
+          void lay(inout vec4 a, inout vec4 n, float k, float id, float w){ if (w<.003) return; vec4 q, m; pick(q,m,k,id,.8); w=clamp(w+(m.a-n.a)*2.4*w*(1.-w),0.,1.); a=mix(a,q,w); n=mix(n,m,w); }`)
         .replace('#include <map_fragment>', `
           if (vG.w < .0005) { vec2 du=(vW-vec2(${Terrain.AREA[0]}.,${Terrain.AREA[1]}.))/vec2(${Terrain.AREA[2]}.,${Terrain.AREA[3]}.); if (all(greaterThan(du,vec2(0.)))&&all(lessThan(du,vec2(1.)))&&texelFetch(uDug,ivec2(du*vec2(${Terrain.AREA[4]}.,${Terrain.AREA[5]}.)),0).r>.5) discard; } // этот квадрат перерыт, у него своя сетка
           vec2 su = vW/${SPAN}.+.5; float nz = texture(uAlbedo, vec3(vW*.31,1.)).g, mz = texture(uAlbedo, vec3(vW*.021,0.)).g, m2 = texture(uAlbedo, vec3(vW*.11+.3,0.)).g;
           vec3 sp = texture(uSplat, su + (vec2(nz, texture(uAlbedo, vec3(vW.yx*.31,1.)).g)-.6)*.006).rgb;
           if (abs(su.x-.5)>.497 || abs(su.y-.5)>.497) sp = vec3(0.);
-          gA = texture(uAlbedo, ${sc('GRASS')}); gA.rgb=even(gA.rgb*gA.rgb, ${sc('GRASS')}, .85); gN = texture(uNormal, ${sc('GRASS')}); { float lu=dot(gA.rgb,vec3(.3,.6,.1)); gA.rgb=mix(gA.rgb,vec3(.38,.86,.16)*lu*1.05,uGreen*.88); }
-          lay(gA, gN, ${sc('LEAVES')}, smoothstep(.50,.66,m2 + (nz-.6)*.5)*.85*(1.-uGreen)*(1.-uSnow)); // осенью листва лежит пятнами
-          float eject = smoothstep(.30,.62,vG.w + (nz-.6)*.9 + (mz-.53)*.8); sp = mix(sp, vec3(0.,0.,1.), eject);
-          lay(gA, gN, ${sc('DIRT')}, smoothstep(.3,.7,sp.b + (nz-.55)*.9)); gA.rgb *= mix(vec3(1.), vec3(.50,.43,.36), eject);
+          float leaf = smoothstep(.50,.66,m2 + (nz-.6)*.5)*.85*(1.-uGreen)*(1.-uSnow), eject = smoothstep(.30,.62,vG.w + (nz-.6)*.9 + (mz-.53)*.8); sp = mix(sp, vec3(0.,0.,1.), eject);
+          float soil = smoothstep(.3,.7,sp.b + (nz-.55)*.9), as = smoothstep(.42,.58,sp.r + (nz-.6)*.25), pv = smoothstep(.42,.58,sp.g + (nz-.6)*.2);
+          // рельеф под ногами: зерно асфальта, комья земли, трава и листва
+          gP = vW; gDx = dFdx(vW); gDy = dFdy(vW); float yx = dFdx(vY), yy = dFdy(vY), away = length(vViewPosition); vec3 Nw = normalize(vG.xyz);
+          if (vG.w > .01 && Nw.y < .72 + (nz-.6)*.6) { gNear = true; if (abs(Nw.x) > abs(Nw.z)) { gSide = 1; gP = vec2(vW.y,vY); gDx = vec2(gDx.y,yx); gDy = vec2(gDy.y,yy); } else { gSide = 2; gP = vec2(vW.x,vY); gDx = vec2(gDx.x,yx); gDy = vec2(gDy.x,yy); } } // крутая стенка ямы: рисунок ложится по ней, а не тянется сверху вниз
+          if (uRelief > .5 && away < 11. && gSide == 0) { float gK, gId, D; if (pv > .5) { ${deep('ASPHALT')}; D = 0.; } else if (as > .5) { ${deep('ASPHALT')}*smoothstep(.5,.8,as); } else if (soil > .5) { ${deep('DIRT')}*smoothstep(.5,.8,soil); } else if (leaf > .5) { ${deep('LEAVES')}; } else { ${deep('GRASS')}; }
+            if (as <= .5 && soil <= .5) D *= 1. - smoothstep(.2,.5,max(max(as,soil),pv));
+            D *= (1. - smoothstep(6.,11.,away))*(1. - .85*uSnow)*smoothstep(.6,.9,Nw.y); vec3 Vw = normalize(cameraPosition - vec3(vW.x,vY,vW.y)); float top;
+            if (D > .0004 && Vw.y > .02) { gNear = true; float l = max(0., log2(max(length(gDx),length(gDy))*gK*float(textureSize(uNormal,0).x)) - .5); gP = delve(vW, -Vw.xz/max(Vw.y,.2), vec2(gK), gId, D, l, top);
+              #if NUM_DIR_LIGHTS > 0
+                vec3 Lw = (vec4(directionalLights[0].direction,0.)*viewMatrix).xyz; if (Lw.y > .02) gSelf = mix(1., shade1(gP, Lw.xz/max(Lw.y,.2), vec2(gK), gId, D, l, top), 1. - smoothstep(6.,11.,away));
+              #endif
+            } }
+          pick(gA, gN, ${sc('GRASS')}, .85); { float lu=dot(gA.rgb,vec3(.3,.6,.1)); gA.rgb=mix(gA.rgb,vec3(.38,.86,.16)*lu*1.05,uGreen*.88); }
+          lay(gA, gN, ${sc('LEAVES')}, leaf); // осенью листва лежит пятнами
+          lay(gA, gN, ${sc('DIRT')}, soil); gA.rgb *= mix(vec3(1.), vec3(.50,.43,.36), eject);
           gA.rgb *= mix(.80, 1.35, smoothstep(.44,.62,mz)); 
-          float as = smoothstep(.42,.58,sp.r + (nz-.6)*.25); lay(gA, gN, ${sc('ASPHALT')}, as);
-          float pv = smoothstep(.42,.58,sp.g + (nz-.6)*.2); lay(gA, gN, vec3(vW/2.4,0.), pv);
+          lay(gA, gN, ${sc('ASPHALT')}, as);
+          lay(gA, gN, ${sc('CONCRETE')}, pv);
           vec2 tl = abs(fract(vW/1.0)-.5); float jt = smoothstep(.488,.497,max(tl.x,tl.y))*pv; gA.rgb *= 1.-.55*jt;
           float hard = max(as,pv); gA.rgb *= mix(1., mix(.72,1.12,smoothstep(.45,.61,m2)), hard);
           float pu = texture(uAlbedo, vec3(vW*.047+.13,0.)).g; // редкие лужи в просадках асфальта
-          gWet = smoothstep(wetT.x, wetT.y, pu + (m2-.54)*.35)*as;
+          float pool = pu + (m2-.54)*.35 + (.5-gN.a)*.030; gWet = smoothstep(wetT.x, wetT.y, pool)*as; // вода стоит в низинах зерна, край лужи рваный
+          float damp = smoothstep(wetT.x-.026, wetT.x, pool)*as*(1.-.9*uGreen)*(1.-uSnow); gA.rgb *= 1.-.24*damp; gA.a *= 1.-(.50-.30*gN.a)*damp; // вокруг лужи асфальт сырой и темнее
           gWet *= 1.-.75*uGreen; // летом сухо
           if (uSnow>.5) { // снег: на газоне целый, на дороге укатан и протаял, в свежих ямах его нет
             float cv=.80+(mz-.53)*1.5+(nz-.6)*.45+(m2-.54)*.8-as*.42-pv*.36-sp.b*.2, sn=smoothstep(.30,.52,cv)*(1.-smoothstep(.05,.35,eject));
@@ -123,8 +140,10 @@ export class Environment {
           gA.rgb *= mix(1.,.42,smoothstep(.0,.5,gWet));
           diffuseColor.rgb = gA.rgb;`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(gA.a, .06, smoothstep(.45,.9,gWet)); roughnessFactor = mix(roughnessFactor,.97,max(so,du));')
-        .replace('#include <normal_fragment_maps>', `{ vec2 q=(gN.xy*2.-1.)*(1.-smoothstep(.3,.8,gWet))*1.2; vec3 w=normalize(normalize(vG.xyz)+vec3(q.x,0.,q.y)*(1.+vG.w)); normal=normalize((viewMatrix*vec4(w,0.)).xyz); }`)
+        .replace('#include <normal_fragment_maps>', `{ vec2 q=(gN.xy*2.-1.)*(1.-smoothstep(.3,.8,gWet))*1.2; vec3 w=normalize(normalize(vG.xyz)+(gSide==0?vec3(q.x,0.,q.y):gSide==1?vec3(0.,q.y,q.x):vec3(q.x,q.y,0.))*(1.+vG.w)); normal=normalize((viewMatrix*vec4(w,0.)).xyz); }`)
+        .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= gSelf; reflectedLight.directSpecular *= gSelf;')
         .replace('#include <lights_fragment_maps>', `#include <lights_fragment_maps>
+          iblIrradiance *= mix(.85, 1., gN.b); radiance *= mix(.5, 1., gN.b); // щели темнее
           if (uMirrorOn > .5 && material.roughness < .85 && vY > -.1) { // отражение двора: в луже чёткое, на сыром асфальте размытое
             vec4 mq = uMirrorM*vec4(vW.x, 0., vW.y, 1.); vec2 mu = mq.xy/mq.w;
             vec2 rp = texture(uNormal, vec3(vW*.23 + vec2(uT*.021, uT*.013), 0.)).xy + texture(uNormal, vec3(vW.yx*.31 - vec2(uT*.017, uT*.008), 0.)).xy - 1.;
@@ -409,7 +428,7 @@ export class Environment {
 
   /** Ударная волна по двору. k — масштаб боеприпаса. */
   blast(p, k, skip) {
-    this.cars.blast(p, k, skip); this.street.blast(p, k); gust(p, k > 2 ? Math.min(8, 1.7 * k) : 1.3 * k); if (this.birds.scare(p, 30 + 40 * k)) this.onBirds?.();
+    this.cars.blast(p, k, skip); this.street.blast(p, k); gust(p, k > 2 ? Math.min(8, 1.7 * k) : 1.3 * k); this.birds.scare(p, 30 + 40 * k);
     const r = 5 + 6 * k; for (const o of this.street.items) { // листья сдувает
       if (o.kind !== 'tree' || o.state) continue; const d = Math.hypot(o.x - p.x, o.z - p.z); if (d > r) continue;
       const A = o.herd.extra, was = A[o.i], now = Math.min(1, was + clamp(1.25 - d / r, 0.15, 1)); if (now - was > 0.05) { A[o.i] = now; o.herd.touch(); this.onLeaves?.(o, p, Math.round((now - was) * 70)); }
