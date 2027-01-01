@@ -10,7 +10,7 @@ export class Menu {
   constructor({ settings, onPlay, onRebuild, resText }) {
     this.S = settings; this.resText = resText; this.rows = new Map();
     this.root = $('menu');
-    $('play').onclick = onPlay;
+    $('play').onclick = () => (this.root.classList.contains('paused') ? onPlay() : this.view('modes')); $('go').onclick = onPlay;
     $('mRebuild').onclick = () => { onRebuild(); onPlay(); };
     $('mSettings').onclick = () => this.view('settings');
     $('mControls').onclick = () => this.view('controls');
@@ -23,6 +23,7 @@ export class Menu {
     document.addEventListener('fullscreenchange', () => { fs.textContent = document.fullscreenElement ? 'Выйти из полного экрана' : 'На весь экран'; });
     $('helpTouch').hidden = !isTouch; $('helpKeys').hidden = isTouch;
     this.build(); this.notes();
+    for (const it of SCHEMA.flatMap((g) => g.items)) if (it.k === 'season' || it.k === 'time') $('modeOpts').append(this.row(it)); // те же настройки мира, но под рукой
     settings.onChange(() => this.sync());
     this.view('main');
   }
@@ -39,7 +40,7 @@ export class Menu {
   view(name) {
     this.root.dataset.view = name;
     for (const s of this.root.querySelectorAll('[data-page]')) s.hidden = s.dataset.page !== name;
-    if (name === 'settings') this.sync();
+    if (name === 'settings' || name === 'modes') this.sync();
   }
 
   /** История версий: новые сверху. */
@@ -70,7 +71,7 @@ export class Menu {
   }
 
   row(it) {
-    const r = el('div', `row ${it.type}${it.wide ? ' wide' : ''}`), id = `s-${it.k}`, S = this.S;
+    const r = el('div', `row ${it.type}${it.wide ? ' wide' : ''}`), id = `s-${it.k}${this.rows.has(it.k) ? '-m' : ''}`, S = this.S;
     const lab = el(it.type === 'seg' ? 'span' : 'label', 'lab', it.label); lab.id = `${id}-l`; if (it.type !== 'seg') lab.htmlFor = id;
     if (it.hint) lab.append(el('small', '', it.hint));
     r.append(lab);
@@ -91,7 +92,7 @@ export class Menu {
       const i = el('input', 'sw'); i.type = 'checkbox'; i.id = id; i.role = 'switch'; i.onchange = () => S.set(it.k, i.checked);
       r.append(i); sync = (v) => (i.checked = v);
     }
-    this.rows.set(it.k, sync);
+    const was = this.rows.get(it.k); this.rows.set(it.k, was ? (v) => { was(v); sync(v); } : sync);
     return r;
   }
 

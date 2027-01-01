@@ -2,7 +2,7 @@
 
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from './core/math.js';
-import { bomb } from './player/tools.js';
+import { MODELS } from './munitions.js';
 import { L } from './world/layers.js';
 
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
@@ -12,7 +12,7 @@ const V = 215, ETA = 4.6; // скорость на подлёте, м/с; вре
 export class Strike {
   constructor(game) {
     this.g = game; this.list = []; this.comets = []; this.ray = new game.physics.R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
-    this.proto = bomb(); this.v = new THREE.Vector3(); this.spot = this.dot();
+    this.proto = MODELS.fab(); this.v = new THREE.Vector3(); this.spot = this.dot();
   }
 
   /** Красная точка лазера на цели. */

@@ -33,10 +33,10 @@
   <div id="pad"></div>
   <div id="stick"><i></i></div>
   <div id="tTop">
-    <button id="tSlow" type="button">Замедление</button>
-    <button id="tFly" type="button">Полёт</button>
-    <button id="tReset" type="button">Отстроить</button>
-    <button id="tMenu" type="button" aria-label="Меню"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg></button>
+    <button id="tSlow" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18"/></svg><span>Время</span></button>
+    <button id="tFly" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M6 11l6-6 6 6M5 20h14"/></svg><span>Полёт</span></button>
+    <button id="tReset" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 1 0 2.500-5.800M4 4v5h5"/></svg><span>Заново</span></button>
+    <button id="tMenu" type="button" aria-label="Меню"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14"/></svg><span>Меню</span></button>
   </div>
   <button id="tFire2" class="act-btn" type="button" aria-label="Огонь" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l5-5M7 13l4 4L20 8l1-5-5 1zM4.500 14.500L9 15l.5 4.500"/></svg></button>
   <button id="tFire" class="act-btn" type="button" aria-label="Огонь"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l5-5M7 13l4 4L20 8l1-5-5 1zM4.500 14.500L9 15l.5 4.500"/></svg></button>
@@ -61,6 +61,16 @@
     <p id="status" role="status"></p>
   </section>
 
+  <section class="sheet panel" data-page="modes" aria-label="Режим и карта" hidden>
+    <header><button class="back" type="button">Назад</button><h2>Режим и карта</h2></header>
+    <div id="modes">
+      <div class="pick" role="group" aria-label="Режим"><h3>Режим</h3><button type="button" aria-pressed="true"><b>Песочница</b><span>Ломай что хочешь: без целей, времени и счёта</span></button></div>
+      <div class="pick" role="group" aria-label="Карта"><h3>Карта</h3><button type="button" aria-pressed="true" class="map"><img src="./map/kvartal.webp" alt="" width="640" height="300"><b>Квартал</b><span>Двор с панельными и кирпичными пятиэтажками, гаражи, площадка, парковки</span></button></div>
+      <div id="modeOpts"></div>
+    </div>
+    <footer><button id="go" type="button">Начать</button></footer>
+  </section>
+
   <section class="sheet panel" data-page="settings" aria-label="Настройки" hidden>
     <header><button class="back" type="button" aria-label="Назад"><span>Назад</span></button><div id="tabs" role="tablist" aria-label="Разделы настроек"></div></header>
     <div id="panes"></div>
@@ -73,10 +83,11 @@
       <div><dt>Левая половина</dt><dd>стик появляется под пальцем; вытяни его вверх до упора, чтобы бежать</dd></div>
       <div><dt>Правая половина</dt><dd>обзор</dd></div>
       <div><dt>Огонь</dt><dd>выстрел; не отпуская, можно вести прицел</dd></div>
-      <div><dt>Чем бить</dt><dd>пять кнопок слева вверху: фугас ломает стены, кумулятив прошивает насквозь и жжёт машины, термобар взрывается внутри комнаты</dd></div>
+      <div><dt>Чем бить</dt><dd>ряд кнопок слева вверху, черта под кнопкой показывает перезарядку: фугас ломает стены, кумулятив прошивает насквозь и жжёт машины, термобар взрывается внутри комнаты</dd></div>
       <div><dt>КАБ</dt><dd>наведи красную точку и нажми огонь; бомба прилетит через пять секунд, отойди подальше</dd></div>
       <div><dt>Заряд</dt><dd>огонь бросает, он прилипает к стене; кнопка «Подрыв» рвёт все по очереди</dd></div>
       <div><dt>Прицел</dt><dd>оптика ПГО-7, нажать ещё раз, чтобы убрать</dd></div>
+      <div><dt>Справа вверху</dt><dd>«Время» замедляет всё вокруг, «Полёт» поднимает в воздух, «Заново» отстраивает дома</dd></div>
       <div><dt>Стрелки</dt><dd>прыжок и присед, в полёте вверх и вниз</dd></div>
       <div><dt>Наклон</dt><dd>точная наводка телефоном, включается в настройках управления</dd></div>
     </dl>

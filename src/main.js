@@ -90,9 +90,9 @@ class Game {
     this.fx = new Particles(r, SMOKE.at(-1).limit, SMOKE[S.smoke].puff);
     this.fx.probe = (x, y, z) => this.skyAt(x, y, z);
     this.rubble = new Rubble(this.scene, this.world, RAPIER, this.tex); this.rubble.cam = this.camera.position;
-    this.rubble.floor = (x, z) => this.env.height(x, z); this.peels = new Peels({ scene: this.scene, world: this.world, R: RAPIER, tex: this.tex, rubble: this.rubble, time: this.env.time }); this.storm = 0; this.hold = 0; this.chores = [];
+    this.rubble.floor = (x, z) => this.env.height(x, z); this.peels = new Peels({ scene: this.scene, world: this.world, R: RAPIER, tex: this.tex, rubble: this.rubble, time: this.env.time }); this.storm = 0; for (const o of [this.peels, this.rubble]) { o.soot = (x, y, z) => { let m = 0; if (this.views) for (const v of this.views.values()) m = Math.max(m, v.volume.sootAt(x, y, z)); return m; }; o.sky = (x, y, z) => (this.views ? this.skyAt(x, y, z) : 1); } this.hold = 0; this.chores = [];
     this.flash = new THREE.PointLight(0xffa25a, 0, 70, 1.7); this.flashK = 16; this.scene.add(this.flash);
-    this.fire = new Fire({ scene: this.scene, fx: this.fx, world: this.world, R: RAPIER }); this.leaks = []; this.edges = []; this.power = 1;
+    this.fire = new Fire({ scene: this.scene, fx: this.fx, world: this.world, R: RAPIER }); this.fire.rubble = this.rubble; this.fire.onPeel = (p) => this.peel(p, 1.3, 1); this.leaks = []; this.edges = []; this.power = 1;
     this.audio = new Audio();
     this.hud = new Hud();
     await this.build();
@@ -350,9 +350,10 @@ class Game {
   detonate(p, dir, n, id, { skip = null, hit = true, size = 1 } = {}) {
     const B = BLAST[id], k = size * (id === 'tank' || id === 'gas' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
     if (B.fx && id !== 'tbg' && id !== 'tank') this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8);
+    for (const [b, v] of this.views) { const q = b.toRest(P); v.volume.burn(q, B.soot * k, 0.95); v.volume.burn(q, B.scar * k, 0.72, 1); }
+    this.chores.push(() => Q.scorch(...P, B.soot * k * 1.1, 0.25 + B.fire * 0.7));
     if (B.bomb) D.bomb(P, [dir.x, dir.y, dir.z], Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'push' ? v * k * k : v * k])));
     else D.explode(P, [dir.x, dir.y, dir.z], { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, props: B.props * k, panels: (B.panels || 0) * k });
-    for (const [b, v] of this.views) { const q = b.toRest(P); v.volume.burn(q, B.soot * k, 0.95); v.volume.burn(q, B.scar * k, 0.72, 1); }
     const rays = Math.round(B.rays * Math.min(2, k)), at = p.clone(), N = { x: n.x, y: n.y, z: n.z }; for (let left = rays; left > 0; left -= 24) this.chores.push(() => this.shrapnel(at, N, Math.min(24, left), 9 * k));
     const far = this.env.quarter.scar(p, (B.bomb ? 4.2 : B.R) * k); // соседний дом стоит, но стену выщербило
     if (far) for (let i = Math.round(clamp(26 * B.R * k, 14, 90)); i > 0; i--) { const s = rr(0.03, 0.16), v = rr(2, 8), q = rr(0.35, 0.6); Q.emit('concrete', far.p[0] + far.n[0] * 0.2, far.p[1] + rr(-0.5, 0.5), far.p[2] + far.n[2] * 0.2, far.n[0] * v + rr(-2.5, 2.5), rr(-1, 4), far.n[2] * v + rr(-2.5, 2.5), s, s * rr(0.5, 1), s, [q, q * 0.96, q * 0.9]); }
@@ -374,8 +375,7 @@ class Game {
   }
 
   /** Волна срывает обои: целые полосы отстают от потолка и свешиваются. */
-  peel(P, r) {
-    let left = 14;
+  peel(P, r, left = 14) {
     for (const [b, v] of this.views) {
       const q = b.toRest(P); if (q[0] < -r || q[0] > b.size.len + r || Math.abs(q[2]) > b.size.depth + r) continue;
       for (const el of b.elements) {

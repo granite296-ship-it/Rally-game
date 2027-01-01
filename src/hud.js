@@ -41,7 +41,7 @@ export class Hud {
   update({ tool, range, charges, ready, aim, slow, fly, perf }) {
     const e = this.el, full = ready >= 1;
     if (this._r !== ready) {
-      this._r = ready; e.bar.style.transform = `scaleX(${ready})`; e.ico.style.opacity = full ? 1 : 0.35;
+      this._r = ready; e.bar.style.transform = `scaleX(${ready})`; $('rounds').style.setProperty('--r', ready); e.ico.style.opacity = full ? 1 : 0.35;
     }
     if (this._t !== tool) { this._t = tool; e.scope.dataset.tool = tool || ''; }
     const k = tool === 'charge' && charges ? `поставлено ${charges}` : this.kind; if (this._k !== k) { this._k = k; e.kind.textContent = k; }

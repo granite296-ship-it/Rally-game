@@ -165,6 +165,7 @@ export class Fire {
     if (n.host.kind === 'car') this.cars.scorch(o, dt, n);
     if (n.view) {
       const q = n.view.b.toRest([n.x, n.y + n.ey + 0.35, n.z]); n.view.volume.burn(q, 0.8 + n.heat * 0.9 + n.ex * 0.4, 0.030 * n.heat * (dt / 0.3));
+      this.rubble?.scorch(n.x, n.y, n.z, 1 + n.ex, 0.10 * n.heat); if (n.heat > 0.5 && R1() < 0.05) this.onPeel?.([n.x, n.y + 1, n.z]); // жар отслаивает обои
       if (n.top < 50) { q[1] = Math.min(q[1] + 1.2, n.top - 0.05 - n.view.b.pos[1]); n.view.volume.burn(q, 1.3, 0.022 * n.heat * (dt / 0.3)); }
       if (R1() < 0.10 * n.heat) { const p = n.view.b.toRest([n.x, n.y, n.z]); for (const el of n.view.b.elements) for (const g of el.glass) if (!g.broken && Math.hypot(g.c[0] - p[0], g.c[1] - p[1], g.c[2] - p[2]) < 1.5 && R1() < 0.5) D.breakGlass(n.view.b, g, g.decor.host); }
     }

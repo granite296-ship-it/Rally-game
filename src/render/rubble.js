@@ -4,13 +4,14 @@
 import * as THREE from 'three';
 import { makeRng, clamp } from '../core/math.js';
 import { L, LAYERS } from '../world/layers.js';
+import { RAG, shade } from './rag.js';
 
 const rgb = (hex) => [((hex >> 16) / 255) ** 2, (((hex >> 8) & 255) / 255) ** 2, ((hex & 255) / 255) ** 2];
 // отбрасывает ли тень, сопротивление воздуха; flutter — порхает, grip — сколько скорости остаётся при ударе, life — сколько может лететь
 const KINDS = {
   concrete: { shadow: true, drag: 0 }, brick: { shadow: true, drag: 0 }, glass: { shadow: false, drag: 0.25 },
   piece: { shadow: true, drag: 0.15 }, flake: { shadow: false, drag: 0.5 }, paper: { shadow: false, drag: 2.6, flutter: 2.2, life: 26 },
-  soft: { shadow: true, drag: 1.5, flutter: 0.5, grip: 0.3, life: 18 }, curl: { shadow: true, drag: 2.1, flutter: 1.6, grip: 0.4, life: 20 }, rod: { shadow: true, drag: 0.05 },
+  soft: { shadow: true, drag: 1.5, flutter: 0.5, grip: 0.3, life: 18 }, curl: { shadow: false, drag: 2.1, flutter: 1.6, grip: 0.4, life: 20 }, rod: { shadow: true, drag: 0.05 },
 };
 const ROCK = { concrete: [0.46, 0.445, 0.41], brick: [0.62, 0.53, 0.45] };
 // Мелочь хранится страницами по 1024 куска. Страницы добавляются по мере надобности, поэтому старые кучи никуда не деваются,
@@ -53,11 +54,26 @@ export class Rubble {
     const skin = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide });
     skin.onBeforeCompile = (sh) => {
       sh.uniforms.uAlbedo = { value: tex.albedo }; sh.uniforms.uScale = { value: tex.scale };
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLayer; varying vec3 vO, vON; flat varying float vLay;').replace('#include <begin_vertex>', `#include <begin_vertex>
-        vO=position*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz))+float(gl_InstanceID%97)*.137; vON=normal; vLay=aLayer;`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vO, vON; flat varying float vLay; uniform highp sampler2DArray uAlbedo; uniform vec2 uScale[${LAYERS.length}]; vec4 gT;`)
-        .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 an=abs(vON); vec2 cu=an.y>an.x&&an.y>an.z?vO.zx:an.x>an.z?vO.zy:vO.yx; float la=mod(vLay,100.); gT=texture(uAlbedo,vec3(cu*uScale[int(la+.5)],la)); if(vLay>99.&&gl_FrontFacing){ float w=gT.g; diffuseColor.rgb=vec3(.50,.45,.35)*(.75+.35*w); } else diffuseColor.rgb*=gT.rgb*gT.rgb;') // у обоев изнанка — голая бумага с клеем
-        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gT.a;');
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLayer; varying vec3 vO, vON; flat varying float vLay, vSky;').replace('#include <begin_vertex>', `#include <begin_vertex>
+        vO=position*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz))+float(gl_InstanceID%97)*.137; vON=normal; vLay=aLayer.x; vSky=aLayer.y;`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vO, vON; flat varying float vLay, vSky; uniform highp sampler2DArray uAlbedo; ${RAG} uniform vec2 uScale[${LAYERS.length}]; vec4 gT;`)
+        .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 an=abs(vON); vec2 cu=an.y>an.x&&an.y>an.z?vO.zx:an.x>an.z?vO.zy:vO.yx; float la=floor(vLay), bu=fract(vLay)/.9; gT=texture(uAlbedo,vec3(cu*uScale[int(la+.5)],la)); diffuseColor.rgb*=gT.rgb*gT.rgb; if(bu>.02) diffuseColor.rgb=charred(diffuseColor.rgb,eaten(cu,2.,bu,-.1),bu);')
+        .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gT.a;'); sh.fragmentShader = shade(sh.fragmentShader, 'vSky');
+    };
+    // клок обоев: сетка, которую шейдер гнёт, мнёт и обрывает по-своему для каждого куска
+    const rag = new THREE.MeshStandardMaterial({ roughness: 0.92, side: THREE.DoubleSide });
+    rag.onBeforeCompile = (sh) => {
+      sh.uniforms.uAlbedo = { value: tex.albedo }; sh.uniforms.uScale = { value: tex.scale };
+      const B = `float id=fract(instanceColor.r*91.7+float(gl_InstanceID)*.6180), th=id*6.283, cv=.3+4.2*fract(id*7.3)*fract(id*7.3); vec2 bd=vec2(cos(th),sin(th)), pr=position.xz; float ba=dot(pr,bd), bc=sin(pr.x*8.+id*40.)*sin(pr.y*7.+id*23.);`;
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aLayer; varying vec2 vQ; flat varying vec4 vS; flat varying float vSky, vLay;')
+        .replace('#include <beginnormal_vertex>', `${B} vec3 objectNormal=normalize(vec3(-sin(ba*cv)*bd.x+.3*bc,cos(ba*cv),-sin(ba*cv)*bd.y-.3*bc));`)
+        .replace('#include <begin_vertex>', `vec2 bq=pr-bd*ba+bd*sin(ba*cv)/cv; vec3 transformed=vec3(bq.x,(1.-cos(ba*cv))/cv+.05*bc,bq.y); vQ=pr; vS=vec4(length(instanceMatrix[0].xyz),length(instanceMatrix[2].xyz),id,fract(aLayer.x)/.9); vLay=floor(aLayer.x); vSky=aLayer.y;`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vQ; flat varying vec4 vS; flat varying float vSky, vLay; uniform highp sampler2DArray uAlbedo; uniform vec2 uScale[${LAYERS.length}]; ${RAG}`)
+        .replace('#include <color_fragment>', `#include <color_fragment>
+          vec2 m=vQ*vS.xy; float sd=vS.z*53.; vec2 aq=abs(vQ)*vec2(1.+1.3*fract(vS.z*3.3),1.); float d=.49-mix(max(aq.x,aq.y),length(vQ),.35+.4*fract(vS.z*9.1))-.26*rn(vQ*4.2+sd)-.09*rn(vQ*17.+sd); if(d<0.) discard;
+          vec3 gT=texture(uAlbedo,vec3((m+sd*.1)*uScale[int(vLay+.5)],vLay)).rgb; diffuseColor.rgb=gl_FrontFacing?mix(vec3(.50,.47,.40),diffuseColor.rgb*gT*gT,smoothstep(.006,.03,d)):backing(m,vS.z);
+          if(vS.w>.01){ float q=eaten(m,vS.z,vS.w,.12-d*.7); if(q>0.) discard; diffuseColor.rgb=charred(diffuseColor.rgb,q,vS.w); }`);
+      sh.fragmentShader = shade(sh.fragmentShader, 'vSky');
     };
     const glass = new THREE.MeshStandardMaterial({ roughness: 0.04, metalness: 0.1, envMapIntensity: 2.4, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
     // клок минваты: рыхлый ком с торчащими прядями; он же, белый, — крошка пенопласта
@@ -66,26 +82,20 @@ export class Rubble {
       for (let i = 0; i < 22; i++) { const t = rng() * 6.28, y = (rng() - 0.5) * 0.5, r0 = 0.25 + rng() * 0.15, r1 = 0.55 + rng() * 0.3, d = 0.1 + rng() * 0.16; a.push(Math.cos(t) * r0, y, Math.sin(t) * r0, Math.cos(t + d) * r0, y + 0.06, Math.sin(t + d) * r0, Math.cos(t + 0.3) * r1, y + (rng() - 0.5) * 0.4, Math.sin(t + 0.3) * r1); }
       const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); o.computeVertexNormals(); return o;
     };
-    // обрывок обоев, свернувшийся трубкой: ширина вдоль X, край рваный
-    const scroll = () => {
-      const pos = [], N = 9, at = (i) => { const t = i / N, a = t * 4.1, q = 0.2 + 0.16 * (1 - t); return [-Math.cos(a) * q + 0.2, Math.sin(a) * q]; }, edge = Array.from({ length: N + 1 }, () => [-0.5 + rng() * 0.16, 0.5 - rng() * 0.16]);
-      for (let i = 0; i < N; i++) { const [y0, z0] = at(i), [y1, z1] = at(i + 1), [a, b] = edge[i], [c, d] = edge[i + 1]; pos.push(a, y0, z0, b, y0, z0, c, y1, z1, b, y0, z0, d, y1, z1, c, y1, z1); }
-      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
-    };
     const bar = () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-0.5, 0, 0], [-0.2, 0.03, 0.02], [0.1, 0.0, -0.03], [0.34, 0.09, 0.02], [0.45, 0.24, 0.05]].map((v) => new THREE.Vector3(...v))), 9, 0.011, 5).toNonIndexed();
-    const defs = { concrete: [rock(0.75), stone], brick: [rock(0.7), stone], glass: [plate(4, 0.75, true), glass], piece: [new THREE.BoxGeometry(1, 1, 1), skin], flake: [plate(6, 0.55), skin], paper: [new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), skin], soft: [tuft(), skin], curl: [scroll(), skin], rod: [bar(), skin] };
+    const defs = { concrete: [rock(0.75), stone], brick: [rock(0.7), stone], glass: [plate(4, 0.75, true), glass], piece: [new THREE.BoxGeometry(1, 1, 1), skin], flake: [plate(6, 0.55), skin], paper: [new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), skin], soft: [tuft(), skin], curl: [new THREE.PlaneGeometry(1, 1, 5, 7).rotateX(-Math.PI / 2), rag], rod: [bar(), skin] };
     for (const k in KINDS) {
       const d = KINDS[k], [geo, mat] = defs[k];
-      const P = this.pools[k] = { k, geo, mat, shadow: d.shadow, lays: mat === skin, drag: d.drag, pages: [], head: 0, items: [], flat: k === 'glass' || k === 'flake' || k === 'paper', flutter: d.flutter || 0, grip: d.grip ?? 0.62, life: d.life || 11 };
+      const P = this.pools[k] = { k, geo, mat, shadow: d.shadow, lays: mat === skin || mat === rag, drag: d.drag, pages: [], head: 0, items: [], flat: k === 'glass' || k === 'flake' || k === 'paper' || k === 'curl', flutter: d.flutter || 0, grip: d.grip ?? 0.62, life: d.life || 11 };
       this.page(P); // первая страница сразу, чтобы шейдер собрался до игры
     }
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.dq = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.s = new THREE.Vector3(); this.c = new THREE.Color(); this.e = new THREE.Euler();
-    this.live = []; this.zones = []; this.touched = new Set(); this.floor = null; // floor(x, z) — высота земли: в воронке она ниже нуля
+    this.soot = () => 0; this.sky = () => 1; this.live = []; this.zones = []; this.touched = new Set(); this.floor = null; // floor(x, z) — высота земли: в воронке она ниже нуля
     this.scan = { k: 0, i: 0 }; this.skip = undefined; // skip — тело игрока: об него крошка не останавливается
   }
 
   page(P) {
-    let g = P.geo; if (P.lays) { g = new THREE.BufferGeometry(); for (const n in P.geo.attributes) g.setAttribute(n, P.geo.attributes[n]); if (P.geo.index) g.setIndex(P.geo.index); g.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(PAGE), 1)); }
+    let g = P.geo; if (P.lays) { g = new THREE.BufferGeometry(); for (const n in P.geo.attributes) g.setAttribute(n, P.geo.attributes[n]); if (P.geo.index) g.setIndex(P.geo.index); g.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(PAGE * 2), 2)); }
     const im = new THREE.InstancedMesh(g, P.mat, PAGE); im.castShadow = P.shadow; im.receiveShadow = true; im.count = 0; if (P.k === 'glass') im.renderOrder = 1;
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.setColorAt(0, new THREE.Color(1, 1, 1)); im.frustumCulled = false; im.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
     this.scene.add(im); const G = { im, P, n: 0, moved: 1, lay: g.attributes.aLayer }; im.userData.page = G; P.pages.push(G); return G;
@@ -108,7 +118,7 @@ export class Rubble {
     const G = it.P.pages[it.i >> S] || this.page(it.P), i = it.i & MASK; if (i >= G.n) { G.n = i + 1; G.im.count = G.n; }
     G.im.setMatrixAt(i, this.m.compose(this.v.set(it.p[0], it.p[1], it.p[2]), it.q, this.s.set(it.sx, it.sy, it.sz))); this.touched.add(G); G.moved = 1;
   }
-  paint(it) { const G = it.P.pages[it.i >> S], i = it.i & MASK; G.im.setColorAt(i, this.c.setRGB(it.c[0], it.c[1], it.c[2])); G.im.instanceColor.needsUpdate = true; if (G.lay) { G.lay.array[i] = it.la; G.lay.needsUpdate = true; } }
+  paint(it) { const G = it.P.pages[it.i >> S], i = it.i & MASK; G.im.setColorAt(i, this.c.setRGB(it.c[0], it.c[1], it.c[2])); G.im.instanceColor.needsUpdate = true; if (G.lay) { G.lay.array[i * 2] = it.la + clamp(it.bu, 0, 1) * 0.9; G.lay.array[i * 2 + 1] = it.sky; G.lay.needsUpdate = true; } }
 
   // улёгшееся лежит в ячейках 2×2 м: при взрыве перебираем соседей, а не весь двор
   file(it) { const k = Math.floor(it.p[0] / CELL) * 4096 + Math.floor(it.p[2] / CELL); let c = this.cells.get(k); if (!c) this.cells.set(k, c = []); it.cell = c; it.ci = c.length; c.push(it); }
@@ -123,14 +133,14 @@ export class Rubble {
   }
 
   /** Низкоуровневый выпуск: размеры sx,sy,sz, цвет [r,g,b] линейный, слой текстуры. */
-  emit(kind, x, y, z, vx, vy, vz, sx, sy, sz, col, layer = 0, q = null, spin = 24) {
+  emit(kind, x, y, z, vx, vy, vz, sx, sy, sz, col, layer = 0, q = null, spin = 24, burn = 0) {
     const P = this.pools[kind], room = this.total < this.max || P.items.length < 64, i = room ? P.items.length : this.spare(P);
     let it = P.items[i];
     if (!it) { it = P.items[i] = { P, i, p: [0, 0, 0], v: [0, 0, 0], c: [0, 0, 0], la: 0, q: new THREE.Quaternion(), w: new THREE.Vector3(), sx, sy, sz, rest: true, cell: null, ci: 0 }; this.total++; }
-    it.p[0] = x; it.p[1] = y; it.p[2] = z; it.v[0] = vx; it.v[1] = vy; it.v[2] = vz; it.c[0] = col[0]; it.c[1] = col[1]; it.c[2] = col[2]; it.la = layer;
+    it.p[0] = x; it.p[1] = y; it.p[2] = z; it.v[0] = vx; it.v[1] = vy; it.v[2] = vz; it.c[0] = col[0]; it.c[1] = col[1]; it.c[2] = col[2]; it.la = layer; it.bu = burn; it.sky = P.lays ? this.sky(x, y, z) : 1;
     if (q) it.q.set(q.x, q.y, q.z, q.w); else it.q.set(R1() - 0.5, R1() - 0.5, R1() - 0.5, R1() - 0.5).normalize();
     it.w.set(R1() - 0.5, R1() - 0.5, R1() - 0.5).multiplyScalar(spin);
-    it.sx = sx; it.sy = sy; it.sz = sz; it.r = Math.min(sx, sy, sz) * 0.5 + 0.004;
+    it.sx = sx; it.sy = sy; it.sz = sz; it.r = kind === 'curl' ? 0.012 : Math.min(sx, sy, sz) * 0.5 + 0.004;
     if (it.rest) this.rouse(it); else { it.age = it.lag = it.next = 0; it.hit = it.stuck = false; }
     this.store(it); this.paint(it);
     return it;
@@ -158,10 +168,10 @@ export class Rubble {
 
   /** Плоские ошмётки отделки: штукатурка, обои, кафель. */
   flakes({ pos, vel = [0, 0, 0], spread = 0.4, count = 10, layer = L.WHITEWASH, tint = 0xffffff, size = 0.07, fan = 2, thick = 0.16 }) {
-    const c = rgb(tint); count = this.ration(count); size *= this.fat;
+    const c = rgb(tint), hot = this.soot(...pos); count = this.ration(count); size *= this.fat;
     for (let i = 0; i < count; i++) {
       const a = (R1() - 0.5) * 2, b = (R1() - 0.5) * 2, d = (R1() - 0.5) * 2, k = 0.4 + R1(), s = size * (0.3 + R1() ** 2 * 1.9), t = 0.75 + R1() * 0.4;
-      this.emit('flake', pos[0] + a * spread, pos[1] + b * spread, pos[2] + d * spread, vel[0] * k + a * fan, vel[1] * k + b * fan, vel[2] * k + d * fan, s * rr(0.7, 1.5), clamp(s * thick, 0.003, 0.02), s * rr(0.7, 1.4), [c[0] * t, c[1] * t, c[2] * t], layer);
+      this.emit('flake', pos[0] + a * spread, pos[1] + b * spread, pos[2] + d * spread, vel[0] * k + a * fan, vel[1] * k + b * fan, vel[2] * k + d * fan, s * rr(0.7, 1.5), clamp(s * thick, 0.003, 0.02), s * rr(0.7, 1.4), [c[0] * t, c[1] * t, c[2] * t], layer, null, 24, hot * rr(0.5, 1.2));
     }
   }
 
@@ -175,8 +185,15 @@ export class Rubble {
   }
   /** Свернувшиеся клочья обоев; с layer ROOF — рубероид. */
   curls(pos, count, vel, layer, tint, size = 0.26, spread = 0.5, fan = 2.2) {
-    const c = rgb(tint); count = this.ration(count);
-    for (let i = 0; i < count; i++) { const s = size * rr(0.45, 1.5), k = rr(0.4, 1.3), t = rr(0.8, 1.05), l = s * rr(0.7, 1.5); this.emit('curl', pos[0] + rr(-1, 1) * spread, pos[1] + rr(-1, 1) * spread, pos[2] + rr(-1, 1) * spread, vel[0] * k + rr(-1, 1) * fan, vel[1] * k + rr(-0.4, 1) * fan, vel[2] * k + rr(-1, 1) * fan, s, l, l, [c[0] * t, c[1] * t, c[2] * t], layer + 100, null, 9); }
+    const c = rgb(tint), hot = this.soot(...pos); count = this.ration(count);
+    for (let i = 0; i < count; i++) { const s = size * rr(0.5, 2.1), k = rr(0.4, 1.3), t = rr(0.8, 1.05), l = s * rr(0.7, 1.5); this.emit('curl', pos[0] + rr(-1, 1) * spread, pos[1] + rr(-1, 1) * spread, pos[2] + rr(-1, 1) * spread, vel[0] * k + rr(-1, 1) * fan, vel[1] * k + rr(-0.4, 1) * fan, vel[2] * k + rr(-1, 1) * fan, s, l, l, [c[0] * t, c[1] * t, c[2] * t], layer, null, 9, hot * rr(0.55, 1.15)); }
+  }
+  /** Огонь или вспышка рядом: бумага и ткань на полу обугливаются. */
+  scorch(x, y, z, r, k) {
+    this.near(x, z, r, (it) => {
+      if (!it.P.lays || it.la === L.METAL) return; const d = Math.hypot(it.p[0] - x, it.p[1] - y, it.p[2] - z); if (d > r) return;
+      const b = Math.min(0.97, it.bu + k * (1 - d / r) * rr(0.6, 1.4)); if (b - it.bu > 0.02) { it.bu = b; this.paint(it); }
+    });
   }
   /** Гнутые прутки арматуры. */
   rods(pos, count, vel, spread = 0.4) {
@@ -257,7 +274,7 @@ export class Rubble {
       } else { p[0] += v[0] * h; p[1] += v[1] * h; p[2] += v[2] * h; }
       if (p[1] < it.r) { const g = this.floor ? this.floor(p[0], p[2]) : 0; if (p[1] < g + it.r) { p[1] = g + it.r; stop = true; } }
       if (it.age > P.life || it.stuck) stop = true;
-      if (stop) this.lay(it);
+      if (stop) { this.lay(it); if (P.lays) { it.sky = this.sky(p[0], p[1] + 0.25, p[2]); this.paint(it); } }
       else { const wl = it.w.length(); if (wl > 0.01) it.q.premultiply(this.dq.setFromAxisAngle(this.v.copy(it.w).divideScalar(wl), wl * h)); }
       this.store(it);
       if (stop) { it.rest = true; this.file(it); all[n] = all[all.length - 1]; all.pop(); }

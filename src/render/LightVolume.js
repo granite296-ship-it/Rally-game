@@ -119,6 +119,13 @@ export class LightVolume {
     return i < 0 || j < 0 || k < 0 || i >= n[0] || j >= n[1] || k >= n[2] ? 1 : this.out[(k * n[1] + j) * n[0] + i] / 255;
   }
 
+  /** Копоть в точке мира, 0..1. */
+  sootAt(x, y, z) {
+    const b = this.b, c = this.cs ??= Math.cos(b.yaw), s = this.sn2 ??= Math.sin(b.yaw), dx = x - b.pos[0], dz = z - b.pos[2];
+    const i = Math.floor((dx * c - dz * s - this.min[0]) / SH), j = Math.floor((y - b.pos[1] - this.min[1]) / SH), k = Math.floor((dx * s + dz * c - this.min[2]) / SH), n = this.sn;
+    return i < 0 || j < 0 || k < 0 || i >= n[0] || j >= n[1] || k >= n[2] ? 0 : this.soot[((k * n[1] + j) * n[0] + i) * 2] / 255;
+  }
+
   /** Освещённость небом в точке (координаты здания). */
   sample(p) {
     const q = p.map((c, k) => Math.floor((c - this.min[k]) / H));

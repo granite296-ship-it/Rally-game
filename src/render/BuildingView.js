@@ -83,6 +83,13 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
             }
           } else lip = 1. + .28*(1. - smoothstep(0., .03, -q))*float(inner); // рваный светлый край обоев
         }
+        float soot = smoothstep(.10, .85, dmg.r*1.15 + (fine - .5)*.55*step(.02, dmg.r)), singe = 0., ash = 1., bare = 0.;
+        if (soot > .0 && (li == 6 || li == 7)) { // обои сгорают: голая закопчённая штукатурка, на ней обугленные клочья, вокруг бурый ожог
+          float f = n2(vTuv*vec2(3.1, 1.2) + 9.)*.52 + n2(vTuv*vec2(11., 4.3) + 3.)*.30 + n2(vTuv*37.)*.18, q = min(soot*1.25, .88) - .20 - f, fq = fwidth(q) + 1e-5;
+          bare = smoothstep(-fq, fq, q); gPit = -bare*.009*smoothstep(0., .025, q);
+          if (bare > .5) { lay = 0.; li = 0; raw = 1.; tint = vec3(1.06,.99,.88); lip = mix(.45, 1., smoothstep(0., .05, q)); }
+          else singe = smoothstep(-.34, -.01, q);
+        }
         vec2 tuv = vTuv * uScale[li];
         vec4 ta = texture(uAlbedo, vec3(tuv, lay)); ta.rgb *= ta.rgb;
         vec4 tn = texture(uNormal, vec3(tuv, lay));
@@ -117,9 +124,11 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
           col *= 1. - .88*k;
         }
         float ch = vChar*1.25 - (1. - vChar)*.35*fine*step(.01, vChar);
-        float soot = dmg.r;
-        soot = max(smoothstep(.10, .85, soot*1.15 + (fine - .5)*.55*step(.02, soot)), clamp(ch, 0., 1.));
-        col = mix(col, vec3(.018,.016,.015), soot*.93); rgh = mix(rgh, .97, soot);
+        if (inner) ash = .93 - .34*smoothstep(.42, .72, n2(vTuv*1.15 + 5.)*.65 + n2(vTuv*4.9)*.35); // копоть лежит пятнами, кое-где выгорела до светлого
+        else ash = .93;
+        col = mix(col, col*vec3(.58,.40,.24), smoothstep(0., .45, singe)); col = mix(col, vec3(.020,.016,.013), smoothstep(.55, .95, singe)); // ожог и чёрная кайма
+        soot = max(soot*ash, clamp(ch, 0., 1.)*.93);
+        col = mix(col, vec3(.018,.016,.015), soot); rgh = mix(rgh, .97, soot);
         // тлеющие угли, пока вещь ещё горит
         if (vChar > .2 && vChar < .99) { float e = smoothstep(.60, .72, n2(vTuv*21.)*.6 + n2(vTuv*55.)*.4 + (vChar-.6)*.35); gGlow = vec3(1.,.20,.03)*e*3.2; }
         gVis = texture(uVis, (vVisP - uVolMin)*uVisInv).r;
