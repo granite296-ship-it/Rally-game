@@ -4555,7 +4555,7 @@ void main(){
           float z=texture2D(uDepth, gl_FragCoord.xy/uRes).x; float sz=uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x));
           float soft=clamp((sz-vZ)/(vSoft*.55+.02),0.,1.)*smoothstep(.15,.9+min(vSoft*.5,2.),vZ); if(soft<=0.) discard;
           vec2 fq=vec2(.5)+vQ*.22+vec2(.12*sin(vAge*4.+vCell.x*2.),.12*cos(vAge*3.3+vCell.y*3.+vCell.x)); vec2 fl=texture2D(uA,(vec2(1.,0.)+fq)/${tD}.).xy-.38;
-          vec2 tc=(vCell+clamp(vT+fl*(.05+.30*vAge)*(1.-dot(vQ,vQ)*.5),.012,.988))/${tD}.; vec4 a=texture2D(uA,tc); vec2 np=vQ*2.6+vCell*17.3; float nz=vn(np)*.6+vn(np*2.7+4.)*.4, hd=step(1.5,vCell.y), er=max(.015,vAge*vAge*.72+(nz-.5)*(.34+.25*vAge)), al=smoothstep(er,er+mix(.30+.42*(1.-vAge),.34+.62*min(1.,vAge*1.6),hd),a.a)*vC.a*soft; if(al<.003) discard; // клуб не гаснет разом, а рвётся на клочья
+          vec2 tc=(vCell+clamp(vT+fl*(.05+.30*vAge)*max(0.,1.-dot(vQ,vQ)),.012,.988))/${tD}.; vec4 a=texture2D(uA,tc); vec2 np=vQ*2.6+vCell*17.3; float nz=vn(np)*.6+vn(np*2.7+4.)*.4, hd=step(1.5,vCell.y), er=max(.015,vAge*vAge*.72+(nz-.5)*(.34+.25*vAge)), al=smoothstep(er,er+mix(.30+.42*(1.-vAge),.34+.62*min(1.,vAge*1.6),hd),a.a)*vC.a*soft; if(al<.003) discard; // клуб не гаснет разом, а рвётся на клочья
           vec4 b=texture2D(uB,tc); vec3 L=vL; vec3 w=L*L; float lit=(L.x>0.?a.x:b.x)*w.x+(L.y>0.?a.y:b.y)*w.y+(L.z>0.?a.z:b.z)*w.z;
           float amb=.35+.45*a.y+.2*a.z; vec3 c=vC.rgb*(uSunC*lit*vSh.x+uAmb*amb*vSh.y);
           c+=vC.rgb*uSunC*vSh.x*(1.-a.a)*.55*pow(max(-L.z,0.),3.); // против солнца края просвечивают
