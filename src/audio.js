@@ -2,7 +2,7 @@
 
 import { clamp, lerp } from './core/math.js';
 
-const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, horn: 0, spark: 2, reload: 2, click: 5 }; // сколько вариантов, 0 — один файл
+const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, spark: 2, reload: 2, click: 5 }; // сколько вариантов, 0 — один файл
 
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.85; this.amb = 0.6; this.voices = 0; this.pos = { x: 0, y: 0, z: 0 }; this.right = { x: 1, z: 0 }; this.last = {}; }
@@ -81,8 +81,6 @@ export class Audio {
     const g = (0.05 + 0.8 * k * k) * att * 1.3, own = { wood: 'wood', metal: 'metal', glass: 'glass' }[kind] || 'rock'; this.play(own, t, { g, rate: lerp(1.15, 0.75, k), pan }); if (k > 0.45) this.play('thud', t, { g: g * 1.1, rate: lerp(1, 0.7, k), pan });
   }
   crack(p, area) { if (!this.ctx || this.voices > 36 || !this.gate('cr', 0.08)) return; const { t, pan, att } = this.at(p), k = clamp(area / 0.8, 0.1, 1); this.play('rock', t, { g: 0.6 * att * k, rate: lerp(1.15, 0.75, k), pan, wet: 0.4 }); }
-  /** Сигнализация: настоящий гудок в такт фарам, у каждой машины свой тон. */
-  beep(p, voice = 0) { if (!this.ctx || this.voices > 40) return; const { t, pan, att } = this.at(p); this.play('horn', t, { g: 0.32 * att, pan, rate: 0.88 + 0.05 * (voice % 5), wet: 0.4, cut: lerp(1600, 9000, att) }); }
   /** Сирена за кварталом: только если включена в настройках. */
   siren() { if (this.ctx && this.far) this.play('siren', this.ctx.currentTime, { g: 0.34, pan: -0.5, wet: 0.9 }); }
   /** Самолёт в вышине, потом бомба: гул рвущегося воздуха нарастает к удару, свист едва слышен. lead — сколько секунд до удара. */

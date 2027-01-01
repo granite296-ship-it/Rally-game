@@ -223,7 +223,7 @@ class Game {
       glass: (pos, vel, count) => { rubble.burst({ pos, vel, spread: 0.35, count, kind: 'glass', size: 0.035, fan: 2.2 }); audio.glass(pos); },
       sparks: (pos, n) => fx.sparks(...pos, n, { speed: 6 }),
       clang: (pos, J) => { audio.clang(pos, clamp(J / 9000, 0.2, 1)); fx.sparks(...pos, 8, { speed: 4 }); },
-      beep: (pos, voice) => audio.beep(pos, voice),
+      
       tank: (c, pos) => {
         const p = new THREE.Vector3(pos[0], pos[1] + 0.3, pos[2]);
         fx.fireball(p.x, p.y, p.z, 0.72); cars.rupture(c); this.detonate(p, new THREE.Vector3(0, -1, 0), { x: 0, y: 1, z: 0 }, 'tank', { skip: c });

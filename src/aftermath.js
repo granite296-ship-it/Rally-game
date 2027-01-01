@@ -1,4 +1,4 @@
-// Что происходит после удара: вой сигнализаций, скрип недобитых стен,
+// Что происходит после удара: скрип недобитых стен,
 // пепел и бумага с неба, пелена пыли над двором, контузия.
 
 import * as THREE from 'three';
@@ -11,7 +11,7 @@ const WHITE = new THREE.Color(1, 1, 1), CLEAR = 0.0042, VEIL = new THREE.Color(0
 
 export class Aftermath {
   constructor(game) { this.g = game; this.jobs = []; this.haze = 0; this.ash = 0; this.daze = 0; this.creakT = 2; this.hot = 0; this.sun0 = game.sun.intensity; }
-  clear() { this.called = false; this.jobs.length = 0; this.haze = this.ash = this.daze = this.hot = 0; this.g.env.cars.hush(); }
+  clear() { this.called = false; this.jobs.length = 0; this.haze = this.ash = this.daze = this.hot = 0; }
 
   /** Выполнить fn через sec секунд игрового времени. */
   later(sec, fn) { this.jobs.push({ t: sec, fn }); }
@@ -20,10 +20,9 @@ export class Aftermath {
   /** Чем ближе и мощнее взрыв, тем сильнее контузия: звон, двоение, картинка плывёт. */
   stun(k) { if (this.g.settings.v.daze) this.daze = Math.min(1, Math.max(this.daze, k)); }
 
-  /** Взрыв силой k: сигнализации, долгое эхо разрушений. */
+  /** Взрыв силой k: долгое эхо разрушений. */
   blast(p, k) {
-    const { g } = this; this.hot = Math.max(this.hot, 8 + 12 * k); this.sigh(p, k); const c = this.g.camera.position, r = 24 * k;
-    this.g.env.cars.alarms(p, r);
+    const { g } = this; this.hot = Math.max(this.hot, 8 + 12 * k); this.sigh(p, k); const c = this.g.camera.position;
     if (k > 2.2) { // тяжёлая бомба: дом ещё долго доламывается сам, в квартале гаснет свет, где-то едут пожарные
       g.env.havoc(Math.min(1.5, k / 4)); const P = [p.x, p.y, p.z]; for (let i = 0; i < 9; i++) this.later(rr(4, 11) + i * rr(3, 9), () => { const w = g.D.weaken(P, 11); if (w) { g.audio.creak(w, 1); g.fx.dust(...w, 0, -0.6, 0, 0.6); } });
       if (!this.called) { this.called = true; this.later(rr(8, 14), () => { g.audio.siren(); this.later(rr(70, 120), () => (this.called = false)); }); } // воет раз в пару минут
