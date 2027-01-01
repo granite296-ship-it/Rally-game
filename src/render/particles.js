@@ -254,9 +254,6 @@ export class Particles {
   }
 
   /** Вода из перебитой батареи. */
-  water(x, y, z, d, k) {
-    for (let i = 0; i < 2; i++) this.add(x, y, z, d[0] * 2.4 * k + (Math.random() - 0.5) * 0.9, 1.1 * k + Math.random() * 0.8, d[1] * 2.4 * k + (Math.random() - 0.5) * 0.9, { life: 0.75 + Math.random() * 0.4, s0: 0.03, s1: 0.13, c: [0.42, 0.47, 0.50], a: 0.34, drag: 0.5, lift: -8.5 });
-  }
 
   /** Термобарический боеприпас: сначала облако аэрозоля, потом объёмная вспышка. */
   cloud(x, y, z, S) {

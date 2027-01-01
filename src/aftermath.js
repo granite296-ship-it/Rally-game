@@ -1,4 +1,4 @@
-// Что происходит после удара: газ из сорванных плит, вой сигнализаций, скрип недобитых стен,
+// Что происходит после удара: вой сигнализаций, скрип недобитых стен,
 // пепел и бумага с неба, пелена пыли над двором, контузия.
 
 import * as THREE from 'three';
@@ -10,14 +10,12 @@ const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
 const WHITE = new THREE.Color(1, 1, 1), CLEAR = 0.0042, VEIL = new THREE.Color(0.50, 0.455, 0.385);
 
 export class Aftermath {
-  constructor(game) { this.g = game; this.gas = []; this.jobs = []; this.haze = 0; this.ash = 0; this.daze = 0; this.creakT = 2; this.hot = 0; this.sun0 = game.sun.intensity; }
-  clear() { this.called = false; this.gas.length = this.jobs.length = 0; this.haze = this.ash = this.daze = this.hot = 0; this.g.env.cars.hush(); }
+  constructor(game) { this.g = game; this.jobs = []; this.haze = 0; this.ash = 0; this.daze = 0; this.creakT = 2; this.hot = 0; this.sun0 = game.sun.intensity; }
+  clear() { this.called = false; this.jobs.length = 0; this.haze = this.ash = this.daze = this.hot = 0; this.g.env.cars.hush(); }
 
   /** Выполнить fn через sec секунд игрового времени. */
   later(sec, fn) { this.jobs.push({ t: sec, fn }); }
 
-  /** Плиту сорвало с трубы: газ копится, пока рядом нет огня. */
-  leak(pos) { if (this.gas.length < 5) { this.gas.push({ p: [...pos], v: 0.1, t: 0, wait: rr(5, 16) }); this.g.audio.hiss(pos, 6); } }
 
   /** Чем ближе и мощнее взрыв, тем сильнее контузия: звон, двоение, картинка плывёт. */
   stun(k) { if (this.g.settings.v.daze) this.daze = Math.min(1, Math.max(this.daze, k)); }
@@ -26,7 +24,6 @@ export class Aftermath {
   blast(p, k) {
     const { g } = this; this.hot = Math.max(this.hot, 8 + 12 * k); this.sigh(p, k); const c = this.g.camera.position, r = 24 * k;
     this.g.env.cars.alarms(p, r);
-    for (const q of this.gas) if (Math.hypot(q.p[0] - p.x, q.p[1] - p.y, q.p[2] - p.z) < 5 * k) q.wait = Math.min(q.wait, rr(0.2, 0.7));
     if (k > 2.2) { // тяжёлая бомба: дом ещё долго доламывается сам, в квартале гаснет свет, где-то едут пожарные
       g.env.havoc(Math.min(1.5, k / 4)); const P = [p.x, p.y, p.z]; for (let i = 0; i < 9; i++) this.later(rr(4, 11) + i * rr(3, 9), () => { const w = g.D.weaken(P, 11); if (w) { g.audio.creak(w, 1); g.fx.dust(...w, 0, -0.6, 0, 0.6); } });
       if (!this.called) { this.called = true; this.later(rr(8, 14), () => { g.audio.siren(); this.later(rr(70, 120), () => (this.called = false)); }); } // воет раз в пару минут
@@ -49,17 +46,6 @@ export class Aftermath {
   update(dt) {
     const { g } = this, { camera: cam, rubble: Q, fx, audio, D } = g, c = cam.position;
     for (let i = this.jobs.length - 1; i >= 0; i--) { const j = this.jobs[i]; if ((j.t -= dt) <= 0) { this.jobs.splice(i, 1); j.fn(); } }
-    for (let i = this.gas.length - 1; i >= 0 && dt > 0; i--) {
-      const q = this.gas[i]; q.t += dt; q.v = Math.min(1, q.v + dt * 0.07);
-      const lit = g.fire.nodes.some((n) => n.heat > 0.3 && Math.hypot(n.x - q.p[0], n.y - q.p[1], n.z - q.p[2]) < 1.5 + 4.5 * q.v), spark = g.leaks.some((w) => w.wire && Math.hypot(w.w[0] - q.p[0], w.w[1] - q.p[1], w.w[2] - q.p[2]) < 4.5);
-      if (lit || spark) q.wait -= dt * 3; else q.wait -= dt * 0.55;
-      if (R1() < dt * 2.2) fx.add(q.p[0] + rr(-0.2, 0.2), q.p[1], q.p[2] + rr(-0.2, 0.2), rr(-0.3, 0.3), 1.1, rr(-0.3, 0.3), { life: 1.6, s0: 0.06, s1: 0.7, c: [0.6, 0.6, 0.6], a: 0.05 });
-      if (q.t % 5 > 4.99 - dt) audio.hiss(q.p, 5);
-      if (q.wait > 0) continue;
-      this.gas.splice(i, 1); if (!g.fire.level) continue;
-      const p = new THREE.Vector3(...q.p), k = 0.55 + 0.6 * q.v; p.y += 0.5;
-      fx.fireball(p.x, p.y, p.z, 0.75 * k); g.detonate(p, new THREE.Vector3(0, 0.2, 0), { x: 0, y: 1, z: 0 }, 'gas', { size: k });
-    }
     // стены, которые стоят на честном слове, скрипят и сыплют крошкой
     if ((this.hot -= dt) > 0 && (this.creakT -= dt) <= 0) {
       this.creakT = rr(0.7, 2.8); const b = D.buildings.filter((q) => q.peak > 0.55)[0] || D.buildings[0], el = b.elements[Math.floor(R1() * b.elements.length)], cell = el.cells.values().next().value;

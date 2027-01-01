@@ -2,7 +2,7 @@
 
 import { clamp, lerp } from './core/math.js';
 
-const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, horn: 0, gas: 0, spark: 2, reload: 2, click: 5 }; // сколько вариантов, 0 — один файл
+const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, horn: 0, spark: 2, reload: 2, click: 5 }; // сколько вариантов, 0 — один файл
 
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.85; this.amb = 0.6; this.voices = 0; this.pos = { x: 0, y: 0, z: 0 }; this.right = { x: 1, z: 0 }; this.last = {}; }
@@ -98,7 +98,6 @@ export class Audio {
     s.connect(e); e.connect(w); w.connect(this.master); w.connect(this.verb); s.start(t, 0.3); s.stop(t + lead + 0.08);
   }
   zap(p) { if (!this.ctx || !this.gate('zap', 0.07)) return; const { t, pan, att } = this.at(p); this.play('spark', t, { g: 0.35 * att, pan, rate: 0.9 + Math.random() * 0.4, wet: 0.1 }); }
-  hiss(p, sec) { if (!this.ctx) return; const { t, pan, att } = this.at(p); this.play('gas', t, { g: 0.22 * att, pan, d: sec, fade: 0.4, wet: 0.1 }); }
   reload() { if (this.ctx) this.play('reload', this.ctx.currentTime, { g: 0.4, wet: 0.1 }); }
   /** Мелкая механика в руках: отметка цели, бросок заряда, подрывная кнопка, заряд прилип. */
   lock() { this.tick(1.25); } click() { this.tick(1); } toss() { this.tick(0.8); }

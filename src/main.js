@@ -47,7 +47,6 @@ const BLAST = {
   tbg: { R: 2.2, jet: 0, glass: 24, decor: 1.75, props: 4.2, push: 2.4, bias: 0.25, panels: 4.4, rays: 26, scar: 4.8, soot: 4.4, fire: 1, fireR: 7, yard: 1.7, fx: 1, pit: 0.9 },
   tank: { R: 0.8, jet: 0, glass: 9, decor: 0.9, props: 1.6, push: 0.9, rays: 20, scar: 2.4, soot: 2.2, fire: 0.9, fireR: 3.4, yard: 0.8, fx: 0.75, pit: 0.6 },
   charge: { R: 1.45, jet: 0.15, glass: 11, decor: 1, props: 2, push: 0.9, rays: 44, scar: 2.9, soot: 1.9, fire: 0.15, fireR: 2.4, yard: 0.9, fx: 0.85, pit: 1.2 },
-  gas: { R: 0.9, jet: 0, glass: 17, decor: 1.5, props: 3, push: 1.6, bias: 0.2, panels: 3.6, rays: 14, scar: 3.2, soot: 3, fire: 0.9, fireR: 5, yard: 1.1, fx: 0 },
   kab: { bomb: { core: 3.3, R: 5, panels: 8.5, glass: 62, decor: 3, props: 7.5, push: 5 }, rays: 120, scar: 9, soot: 6.5, fire: 0.5, fireR: 9, yard: 4.2, fx: 0 },
 };
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
@@ -245,12 +244,9 @@ class Game {
     if (name === 'shelf') { if (!o.burnt) Q.papers(pos, 16, [0, 1.5, 0]); } else if (name === 'sofa' || name === 'bed') bits(L.FABRIC, o.burnt ? 0x2a2623 : 0xece4d0, 34, 0.085, { thick: 0.5, fan: 3 }), o.burnt || (Q.wool(pos, 7, [0, 1.4, 0], { kind: 2, size: 0.13 }), name === 'bed' && Q.feathers(pos, 34, [0, 2.5, 0]));
     else if (name === 'tv') { Q.burst({ pos, spread: 0.2, count: 22, kind: 'glass', size: 0.04 }); fx.sparks(x, y, z, 26, { speed: 5 }); } else if (name === 'table' || name === 'cupboard' || name === 'cabinet') bits(L.WHITEWASH, 0xf4f1ea, 18, 0.05, { thick: 0.1 });
     else if (name === 'lamp') { Q.burst({ pos, spread: 0.15, count: 16, kind: 'glass', size: 0.03 }); fx.sparks(x, y, z, 30, { speed: 4 }); this.wire(pos); } else if (name === 'ac' || name === 'fridge' || name === 'socket') { fx.sparks(x, y, z, 20, { speed: 5 }); if (name === 'socket') this.wire(pos); }
-    else if (name === 'radiator') this.leak(pos);
-    else if (name === 'stove' && this.fire.level) { if (R1() < 0.5) this.fire.spot(x, y - 0.25, z, 0.16, rr(22, 40), 0.7, 1); else this.after.leak(pos); } // либо факел, либо газ копится молча
   }
   /** Перебитая проводка ещё несколько секунд искрит. */
-  wire(w) { if (this.leaks.length < 30) this.leaks.push({ wire: true, w, t: rr(2.5, 7), next: rr(0.1, 0.6) }); }
-  leak(w) { const a = R1() * 6.28; if (this.leaks.length < 30) this.leaks.push({ w, d: [Math.cos(a), Math.sin(a)], t: 9, next: 0 }); }
+  wire(w) { if (this.leaks.length < 30) this.leaks.push({ w, t: rr(2.5, 7), next: rr(0.1, 0.6) }); }
 
   /** Пробоина: отделка летит с обеих сторон, края ещё какое-то время осыпаются. */
   hole({ el, pos, r, n, dir, cluster, heavy }) {
@@ -288,7 +284,7 @@ class Game {
     for (let i = K.length - 1; i >= 0; i--) {
       const q = K[i]; q.t -= dt; q.next -= dt; if (q.t <= 0) { K.splice(i, 1); continue; }
       if (q.next > 0) continue;
-      if (q.wire) { q.next = rr(0.08, 1.1); fx.sparks(...q.w, Math.round(rr(4, 16)), { speed: rr(1.5, 4), dir: [0, -0.3, 0], size: 0.009, life: 0.7 }); this.audio.zap(q.w); } else { q.next = 0.025; fx.water(...q.w, q.d, Math.min(1, q.t / 4)); }
+      q.next = rr(0.08, 1.1); fx.sparks(...q.w, Math.round(rr(4, 16)), { speed: rr(1.5, 4), dir: [0, -0.3, 0], size: 0.009, life: 0.7 }); this.audio.zap(q.w);
     }
   }
 
@@ -348,7 +344,7 @@ class Game {
 
   /** Взрыв с полным набором последствий. */
   detonate(p, dir, n, id, { skip = null, hit = true, size = 1 } = {}) {
-    const B = BLAST[id], k = size * (id === 'tank' || id === 'gas' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
+    const B = BLAST[id], k = size * (id === 'tank' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
     if (B.fx && id !== 'tbg' && id !== 'tank') this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8);
     for (const [b, v] of this.views) { const q = b.toRest(P); v.volume.burn(q, B.soot * k, 0.95); v.volume.burn(q, B.scar * k, 0.72, 1); }
     this.chores.push(() => Q.scorch(...P, B.soot * k * 1.1, 0.25 + B.fire * 0.7));

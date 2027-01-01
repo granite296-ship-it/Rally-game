@@ -43,7 +43,7 @@ export class Fire {
           float i=clamp(f*1.25,0.,1.); if(i<.02) discard; i*=soft;
           float heat=clamp(i*1.15-q.y*.38,0.,1.);
           vec3 c=mix(vec3(.85,.10,.010),vec3(1.,.33,.045),smoothstep(.05,.40,heat)); c=mix(c,vec3(1.,.66,.20),smoothstep(.38,.78,heat)); c=mix(c,vec3(1.,.86,.50),smoothstep(.86,1.05,heat));
-          c*=(.50+2.1*heat*heat)*h.y*smoothstep(0.,.25,i); c=mix(c,vec3(.16,.34,1.)*1.9*i,h.z*smoothstep(.34,.0,q.y)); // газ снизу синий
+          c*=(.50+2.1*heat*heat)*h.y*smoothstep(0.,.25,i);
           gl_FragColor=vec4(c*i, i*.55*h.y);
         }`,
     });
@@ -66,7 +66,7 @@ export class Fire {
   // ------------------------------------------------------------ поджиг
   add(host, o) {
     if (!this.level || host.ref.fire || this.nodes.length >= LIMIT[this.level]) return null;
-    const n = { host, heat: 0.12, grow: 0.22, fuel: 15, x: 0, y: 0, z: 0, ex: 0.3, ey: 0.3, ez: 0.3, seed: R1(), smoke: R1(), t: 0, top: 1e9, out: null, gas: 0, next: R1(), ...o };
+    const n = { host, heat: 0.12, grow: 0.22, fuel: 15, x: 0, y: 0, z: 0, ex: 0.3, ey: 0.3, ez: 0.3, seed: R1(), smoke: R1(), t: 0, top: 1e9, out: null, next: R1(), ...o };
     n.max = n.fuel *= this.level === 3 ? 1.5 : 1;
     host.ref.fire = n;
     if (!this.track(n)) { host.ref.fire = null; return null; }
@@ -77,9 +77,9 @@ export class Fire {
   frame(q, heat = 0.12) { return q.d.gone ? null : this.add({ kind: 'decor', ref: q.d, q }, { fuel: DECOR[q.d.kind] * rr(0.8, 1.3), heat, grow: q.d.kind === 'cloth' ? 1.2 : 0.22 }); }
   car(c, heat = 0.3) { return c.ash ? null : this.add({ kind: 'car', ref: c }, { fuel: rr(34, 50), heat, grow: 0.3 }); }
   /** Очаг на полу: лужа горючего, паркет, хлам. */
-  spot(x, y, z, r = 0.5, fuel = 14, heat = 0.3, gas = 0) {
-    const o = this.down(x, y, z, 3.2); if (!o && !gas) return null;
-    return this.add({ kind: 'spot', ref: {} }, { x, y: gas ? y : o.y, z, ex: r, ey: 0.05, ez: r, fuel: fuel * rr(0.7, 1.3), heat, gas });
+  spot(x, y, z, r = 0.5, fuel = 14, heat = 0.3) {
+    const o = this.down(x, y, z, 3.2); if (!o) return null;
+    return this.add({ kind: 'spot', ref: {} }, { x, y: o.y, z, ex: r, ey: 0.05, ez: r, fuel: fuel * rr(0.7, 1.3), heat });
   }
 
   down(x, y, z, d) {
@@ -169,7 +169,7 @@ export class Fire {
       if (n.top < 50) { q[1] = Math.min(q[1] + 1.2, n.top - 0.05 - n.view.b.pos[1]); n.view.volume.burn(q, 1.3, 0.022 * n.heat * (dt / 0.3)); }
       if (R1() < 0.10 * n.heat) { const p = n.view.b.toRest([n.x, n.y, n.z]); for (const el of n.view.b.elements) for (const g of el.glass) if (!g.broken && Math.hypot(g.c[0] - p[0], g.c[1] - p[1], g.c[2] - p[2]) < 1.5 && R1() < 0.5) D.breakGlass(n.view.b, g, g.decor.host); }
     }
-    if (n.host.kind === 'spot' && !n.gas && !this.down(n.x, n.y, n.z, 0.6)) { n.fuel = 0; return; }
+    if (n.host.kind === 'spot' && !this.down(n.x, n.y, n.z, 0.6)) { n.fuel = 0; return; }
     if (n.heat > 0.35) this.spread(n);
     if (R1() < 0.2) this.probe(n);
   }
@@ -195,7 +195,7 @@ export class Fire {
       const alive = this.track(n);
       n.fuel -= dt * (0.35 + 0.65 * n.heat);
       const want = n.fuel > 0 ? 1 : 0, tail = clamp(n.fuel / (n.max * 0.3), 0, 1);
-      n.heat = clamp(n.heat + (want ? n.grow * (0.25 + n.heat) : -0.6) * dt, 0, n.gas ? 1 : 0.25 + 0.75 * tail);
+      n.heat = clamp(n.heat + (want ? n.grow * (0.25 + n.heat) : -0.6) * dt, 0, 0.25 + 0.75 * tail);
       if (!alive || n.fuel <= 0) { if (alive) this.finish(n); else n.host.ref.fire = null; N[i] = N[N.length - 1]; N.pop(); continue; }
       if (n.next <= 0) { n.next = 0.3; this.think(n, 0.3); }
       const d = Math.hypot(n.x - cp.x, n.y - cp.y, n.z - cp.z), size = n.heat * (0.6 + n.ex + n.ez);
@@ -210,12 +210,12 @@ export class Fire {
       }
       if (R1() < dt * 7 * n.heat) fx.add(n.x + rr(-n.ex, n.ex), n.y + n.ey * rr(0, 1), n.z + rr(-n.ez, n.ez), rr(-0.7, 0.7), rr(1.2, 3.4), rr(-0.7, 0.7), { life: rr(0.7, 2.4), s0: 0.011, s1: 0.005, c: [1, 1, 1], a: 1, t: rr(0.55, 0.85), cool: 0.7, drag: 0.6, lift: rr(0, 1.1), spark: 1 });
       // языки
-      const q = clamp(Math.round((2 + 2.3 * (n.ex + n.ez) + (n.ey > 0.5 ? 2 : 0)) * (d > 40 ? 0.5 : 1)), 2, 8), hs = (0.55 + 0.75 * Math.sqrt(n.ex + n.ez)) * (n.gas ? 1.5 : 1);
+      const q = clamp(Math.round((2 + 2.3 * (n.ex + n.ez) + (n.ey > 0.5 ? 2 : 0)) * (d > 40 ? 0.5 : 1)), 2, 8), hs = (0.55 + 0.75 * Math.sqrt(n.ex + n.ez));
       for (let j = 0; j < q && m < MAXQ; j++) {
         const a = hash(j, n.seed * 1e6, 1), b = hash(j, n.seed * 1e6, 2), c = hash(j, n.seed * 1e6, 3), fl = 0.82 + 0.18 * Math.sin(this.t * (7 + a * 5) + b * 30), k = n.heat * (0.55 + 0.45 * b) * fl, o = m++ * 4;
         P[o] = n.x + (a * 2 - 1) * n.ex * 0.85; P[o + 1] = n.y - n.ey * 0.95 + (n.ey > 0.25 ? n.ey * 1.8 * c * (0.35 + 0.65 * n.heat) : 0); P[o + 2] = n.z + (hash(j, n.seed * 1e6, 4) * 2 - 1) * n.ez * 0.85;
-        const hgt = Math.min(hs * (0.7 + 0.8 * c) * (0.25 + 0.9 * k), n.top - P[o + 1] + (n.host.kind === 'decor' ? 0.1 : 0.5)); P[o + 3] = (n.gas ? 0.14 : 0.24 + 0.46 * hs * (0.5 + b)) * (0.4 + 0.65 * k);
-        H[o] = Math.max(0.1, hgt); H[o + 1] = a + b * 3; H[o + 2] = clamp(k * 1.5, 0, 1); H[o + 3] = n.gas;
+        const hgt = Math.min(hs * (0.7 + 0.8 * c) * (0.25 + 0.9 * k), n.top - P[o + 1] + (n.host.kind === 'decor' ? 0.1 : 0.5)); P[o + 3] = (0.24 + 0.46 * hs * (0.5 + b)) * (0.4 + 0.65 * k);
+        H[o] = Math.max(0.1, hgt); H[o + 1] = a + b * 3; H[o + 2] = clamp(k * 1.5, 0, 1); H[o + 3] = 0;
       }
     }
     if (dt > 0) { for (const a of this.at) { a.clearUpdateRanges(); a.addUpdateRange(0, m * 4); a.needsUpdate = true; } this.mesh.geometry.instanceCount = m; }
