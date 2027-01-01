@@ -247,7 +247,7 @@ export class Fire {
           l.intensity = lerp(l.intensity, Math.min(38, 10 * u.e) * f, 1 - Math.exp(-dt * 14));
         }
       }
-      g.set(l.position.x, l.position.y, l.position.z, l.intensity * 0.035);
+      g.set(l.position.x, l.position.y, l.position.z, l.intensity * (l.userData.lamp ? 0.007 : 0.035)); // уличный фонарь подсвечивает дым слабо, пожар — сильно
     });
   }
 }
