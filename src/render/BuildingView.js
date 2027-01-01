@@ -86,6 +86,12 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         vec4 ta = texture(uAlbedo, vec3(tuv, lay)); ta.rgb *= ta.rgb;
         vec4 tn = texture(uNormal, vec3(tuv, lay));
         vec3 col = ta.rgb; if (li != 1) col *= tint;
+        if (li == 1) { // в бетоне на изломе виден щебень: камешки 1–3 см разного цвета, часть выпала и оставила лунки
+          vec2 gp = vTuv*38.; float gf = 1. - smoothstep(.25, .8, max(fwidth(gp.x), fwidth(gp.y)));
+          if (gf > 0.) { vec2 gi = floor(gp), gq = fract(gp); float d1 = 9., id = 0.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 o = vec2(x, y), c = gi + o; float h = h2(c); vec2 r = o + vec2(h, h2(c + 7.3))*.8 + .1 - gq; float d = dot(r, r)/(.10 + .30*h2(c + 3.1)); if (d < d1) { d1 = d; id = h; } }
+            float st = (1. - smoothstep(.45, .8, d1))*step(.30, id)*gf, hole = (1. - smoothstep(.4, .7, d1))*(1. - step(.16, id))*gf;
+            vec3 gc = id < .5 ? vec3(.30,.285,.27) : id < .68 ? vec3(.42,.34,.285) : id < .86 ? vec3(.24,.25,.27) : vec3(.50,.48,.45);
+            col = mix(col, gc*mix(.75, 1.15, fract(id*57.)), st*.85); col *= 1. - .55*hole; gPit += (st*.35 - hole*.6)*.012*max(0., 1. - d1); } }
         if (li == 2 && raw < .5) { // выпавшие плитки: случайные по всему фасаду, а не повтор текстуры
           vec2 tq = vTuv*20., tf = abs(fract(tq) - .5); float patchy = n2(vTuv*.9);
           float gone = step(.9975 - .03*smoothstep(.62, .9, patchy), h2(floor(tq) + 3.)) * step(max(tf.x, tf.y), .47) * (1. - smoothstep(.5, 1.1, max(fwidth(tq.x), fwidth(tq.y))));

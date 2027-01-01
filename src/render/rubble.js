@@ -40,12 +40,14 @@ export class Rubble {
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
     };
-    const stone = new THREE.MeshStandardMaterial({ roughness: 0.95 });
+    const stone = new THREE.MeshStandardMaterial({ roughness: 0.95, flatShading: true });
     stone.onBeforeCompile = (sh) => { // та же фактура скола, что и у больших кусков
       sh.uniforms.uAlbedo = { value: tex.albedo };
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; varying vec3 vN2;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvO=position; vN2=normal;');
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; varying vec3 vN2;').replace('#include <begin_vertex>', `#include <begin_vertex>
+        vO=position; vN2=normal; { float id=float(gl_InstanceID)*1.618+instanceColor.r*40.; vec3 n=normalize(position); // у каждого камня своя форма: сплющен, вытянут, сколот плоскостью
+          transformed*=.82+.34*vec3(fract(id),fract(id*1.7+.3),fract(id*2.3+.6)); transformed+=n*.20*sin(n.yzx*3.1+id*vec3(5.,7.,9.)); vec3 cut=normalize(sin(id*vec3(12.9,78.2,37.7))); float over=dot(transformed,cut)-.34; if(over>0.) transformed-=cut*over; }`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; varying vec3 vN2; uniform highp sampler2DArray uAlbedo;')
-        .replace('#include <color_fragment>', '#include <color_fragment>\nvec2 q=abs(vN2.y)>.6?vO.xz:abs(vN2.x)>.6?vO.zy:vO.xy; vec3 tt=texture(uAlbedo,vec3(q*.16,1.)).rgb; diffuseColor.rgb*=tt*tt*2.3;');
+        .replace('#include <color_fragment>', '#include <color_fragment>\nvec2 q=abs(vN2.y)>.6?vO.xz:abs(vN2.x)>.6?vO.zy:vO.xy; vec3 tt=texture(uAlbedo,vec3(q*.16,1.)).rgb; diffuseColor.rgb*=tt*tt*2.3; float pb=texture(uAlbedo,vec3(q*.9+.3,1.)).g; diffuseColor.rgb*=mix(.72,1.3,smoothstep(.50,.72,pb));');
     };
     // доски, жесть, обои, кафель: слой общей текстуры в метрах, слой задан у каждого куска
     const skin = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide });

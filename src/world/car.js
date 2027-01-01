@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
-import { lerp, hash } from '../core/math.js';
+import { lerp, hash, clamp } from '../core/math.js';
 
 const XF = 1.215, XR = -1.21, RW = 0.3; // оси колёс, радиус шины
 
@@ -144,6 +144,13 @@ export function dent(g, c, dir, r, depth) {
     p.setXYZ(i, x + dir[0] * k + q(1) * j, Math.max(0.2, y + dir[1] * k + q(2) * j), z + dir[2] * k + q(3) * j); hit[i] = 1; any = true;
   }
   if (any) refacet(p, n, hit);
+}
+
+/** Перекосить весь кузов складками: k — сила, seed — рисунок. */
+export function warp(g, k, seed) {
+  const p = g.attributes.position, n = g.attributes.normal, hit = new Uint8Array(p.count).fill(1), S = Math.sin;
+  for (let i = 0; i < p.count; i++) { const x = p.getX(i), y = p.getY(i), z = p.getZ(i), w = k * clamp((y - 0.25) * 1.6, 0.15, 1); p.setXYZ(i, x + w * 0.5 * S(y * 5.1 + z * 3.3 + seed), Math.max(0.2, y + w * 0.8 * S(x * 3.7 + z * 2.9 + seed * 1.7) + w * 0.35 * S(x * 11 + seed)), z + w * 0.7 * S(x * 4.3 + y * 6.1 + seed * 2.3)); }
+  refacet(p, n, hit);
 }
 
 /** Смять крышу: всё выше пояса оседает. */

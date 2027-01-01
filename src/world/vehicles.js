@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { clamp, lerp, rigidAt, quatRotate } from '../core/math.js';
 import { softSun } from '../render/BuildingView.js';
 import { CARS } from './plan.js';
-import { carGeometry, carPaint, dent, crush, PANELS, WHEELS } from './car.js';
+import { carGeometry, carPaint, dent, crush, warp, PANELS, WHEELS } from './car.js';
 
 const ZERO = new THREE.Matrix4().makeScale(0, 0, 0), M4 = new THREE.Matrix4(), W4 = new THREE.Matrix4();
 const DY = 0.55; // модель стоит на земле, центр тела — на этой высоте
@@ -121,7 +121,7 @@ export class Vehicles {
       if (e < 7 && R1() > (e / 7) ** 1.5) this.breakGlass(c, [0, 1.5, 0]);
       if (e > 3.6) continue;
       const s = 1 - e / 3.6, i0 = c.hp; c.hp -= s * s * 1.5;
-      this.dent(c, n, dir, 0.8 + 0.8 * s, 0.10 + 0.36 * s);
+      this.dent(c, n, dir, 0.95 + 1.0 * s, 0.14 + 0.46 * s); if (s > 0.3) for (const g of SOFT) warp(c.mesh[g].geometry, 0.02 + 0.09 * (s - 0.3), c.spec[0] + c.hp);
       if (s > 0.55) this.dent(c, [n[0] * 0.6, n[1] + 0.2, n[2] * 0.6], dir, 1.5, 0.18 * s);
       for (let i = 1; i <= 6; i++) { const P = PANELS[i].c, near = Math.hypot(P[0] - n[0], P[1] - n[1], P[2] - n[2]); if (R1() < s * 1.35 - near * 0.22 + (1 - c.hp) * 0.2) this.tear(c, i, p, 3 + 6 * s); }
       WHEELS.forEach((w, i) => { if (R1() < s * 1.2 - Math.hypot(w[0] - n[0], w[2] - n[2]) * 0.45) this.loseWheel(c, i, 3 + 4 * s); });
@@ -142,7 +142,7 @@ export class Vehicles {
     const q = this.local(c, p), s = clamp(Math.sqrt(J / 22000), 0.12, 1);
     this.hooks.clang(p, J);
     if (J > 1500) this.breakGlass(c, [0, 1, 0]);
-    this.dent(c, [clamp(q[0], -2, 2), clamp(q[1], 0.5, 1.4), clamp(q[2], -0.8, 0.8)], [0, -1, 0], 0.5 + 0.8 * s, 0.08 + 0.3 * s);
+    this.dent(c, [clamp(q[0], -2, 2), clamp(q[1], 0.5, 1.4), clamp(q[2], -0.8, 0.8)], [0, -1, 0], 0.6 + 0.9 * s, 0.10 + 0.38 * s); if (s > 0.45) for (const g of SOFT) warp(c.mesh[g].geometry, 0.07 * s, p[0]);
     if (q[1] > 0.9 && J > 5000 && c.flat < 0.75) { const k = Math.min(0.78 - c.flat, 0.5 * s); c.flat += k; for (const g of SOFT) crush(c.mesh[g].geometry, k); }
     if (J > 9000 && R1() < 0.5) this.tear(c, 1 + Math.floor(R1() * 6), null, 2);
     c.hp -= s * 0.35;

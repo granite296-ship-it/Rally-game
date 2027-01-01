@@ -359,7 +359,7 @@ class Game {
     this.audio.explosion(P, B.yard * k);
     this.fire.blast(P, B.fireR * k, B.fire);
     this.shock = { p: new THREE.Vector3(p.x, p.y, p.z), k: B.yard * k }; this.shockT = 0;
-    this.flash.position.set(p.x + n.x * 0.6, p.y + n.y * 0.6 + 0.3, p.z + n.z * 0.6); this.flash.intensity = 900 * Math.min(8, B.yard * k); this.flashK = B.bomb ? 6 : 16;
+    this.flash.position.set(p.x + n.x * 0.6, p.y + n.y * 0.6 + 0.3, p.z + n.z * 0.6); this.flash.intensity = 900 * Math.min(8, B.yard * k); this.flashK = B.bomb ? 14 : 22;
     if (p.y < 1.8) this.env.mark(p.x, p.z, 3.1 * k * (id === 'heat' ? 0.6 : 1), 0, 0.9);
     if (B.pit && p.y < 1.3 + this.env.height(p.x, p.z) && !this.env.inHouse(p.x, p.z)) { const [a, c] = this.env.surface(p.x, p.z); this.env.crater(p.x, p.z, B.pit * k * (a > 90 || c > 90 ? 0.8 : 1) * clamp(1.25 - Math.max(0, p.y) * 0.6, 0.45, 1), 0.42); if (!B.bomb) this.soil(p.x, p.z, B.pit * k); }
     if (!hit && p.y < 0.4) { // попали в землю

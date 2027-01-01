@@ -78,16 +78,18 @@ export class Particles {
         varying vec2 vQ, vT, vSh; varying vec4 vC; varying float vTemp, vZ, vSoft, vAge; varying vec3 vL; varying vec3 vWp;
         uniform sampler2D uA, uB, uDepth; uniform vec2 uNF, uRes; uniform vec3 uSunC, uAmb, uFog; uniform float uFogD; uniform vec4 uBoom, uFire[3];
         ${HEAT}
+        float hn(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x*7.); } float vn(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(hn(i),hn(i+vec2(1,0)),f.x),mix(hn(i+vec2(0,1)),hn(i+vec2(1,1)),f.x),f.y); }
         void main(){
           float z=texture2D(uDepth, gl_FragCoord.xy/uRes).x; float sz=uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x));
           float soft=clamp((sz-vZ)/(vSoft*.55+.02),0.,1.)*smoothstep(.15,.9+min(vSoft*.5,2.),vZ); if(soft<=0.) discard;
-          vec4 a=texture2D(uA,vT); float er=vAge*vAge*.72, al=smoothstep(er,er+.42+.5*(1.-vAge),a.a)*vC.a*soft; if(al<.003) discard; // клуб не гаснет разом, а рвётся на клочья
+          vec4 a=texture2D(uA,vT); vec2 np=vQ*2.6+floor(vT*${GRID}.)*17.3; float nz=vn(np)*.6+vn(np*2.7+4.)*.4, er=max(.015,vAge*vAge*.72+(nz-.5)*(.34+.25*vAge)), al=smoothstep(er,er+.30+.42*(1.-vAge),a.a)*vC.a*soft; if(al<.003) discard; // клуб не гаснет разом, а рвётся на клочья
           vec4 b=texture2D(uB,vT); vec3 L=vL; vec3 w=L*L; float lit=(L.x>0.?a.x:b.x)*w.x+(L.y>0.?a.y:b.y)*w.y+(L.z>0.?a.z:b.z)*w.z;
           float amb=.35+.45*a.y+.2*a.z; vec3 c=vC.rgb*(uSunC*lit*vSh.x+uAmb*amb*vSh.y);
           c+=vC.rgb*uSunC*vSh.x*(1.-a.a)*.55*pow(max(-L.z,0.),3.); // против солнца края просвечивают
           vec3 db=uBoom.xyz-vWp; c+=vC.rgb*vec3(1.,.55,.22)*uBoom.w/(1.+dot(db,db));
           for(int i=0;i<3;i++){ vec3 df=uFire[i].xyz-vWp; c+=vC.rgb*vec3(1.,.36,.09)*uFire[i].w*6./(.5+dot(df,df)); }
-          vec3 e=vec3(0.); if(vTemp>.02){ float t=vTemp*(.45+.75*a.z*a.a); e=fire(clamp(t,0.,1.05)); }
+          vec3 e=vec3(0.); if(vTemp>.02){ float t=vTemp*(.38+.80*a.z*a.a)*mix(1.,.45+1.1*nz,smoothstep(1.02,.55,vTemp)); e=fire(clamp(t,0.,1.05))*smoothstep(.06,.30,t); // остывает пятнами: сажа проступает сквозь пламя
+          }
           float fg=1.-exp(-vZ*vZ*uFogD*uFogD); c=mix(c,uFog,fg);
           gl_FragColor=vec4(c*al+e*al*(1.-fg),al*mix(1.,.55,smoothstep(.2,.8,vTemp)));
         }`,
@@ -168,7 +170,7 @@ export class Particles {
     this.mesh.geometry.instanceCount = m; this.sparkMesh.geometry.instanceCount = ms;
     this.visible = m > 0; this.sparking = ms > 0;
     this.uniforms.uSun.value.copy(SUN_DIR); this.uniforms.uAmb.value.setRGB(0.47, 0.52, 0.58).multiplyScalar(MOOD.light); this.uniforms.uCam.value.copy(cp); this.uniforms.uNF.value.set(cam.near, cam.far);
-    this.uniforms.uBoom.value.w *= Math.exp(-dt * 9);
+    this.uniforms.uBoom.value.w *= Math.exp(-dt * 15);
   }
 
   /** Плотность дыма раскладываем по сетке и для каждого клуба смотрим, сколько дыма между ним и солнцем, между ним и небом. */
@@ -215,12 +217,12 @@ export class Particles {
     const N = (q) => Math.round(q * this.mult);
     for (let i = 0; i < N(26); i++) { // огненный шар
       const a = r(), b = r(), c = r(), l = Math.hypot(a, b, c) + 0.01, sp = (3 + Math.random() * 11) * S;
-      this.add(x + a * 0.5, y + b * 0.5, z + c * 0.5, (a / l) * sp - dx * 3, (b / l) * sp + 1, (c / l) * sp - dz * 3, { life: 0.7 + Math.random() * 0.9, s0: 0.35 * S, s1: (1.2 + Math.random() * 1.1) * S, c: [0.055, 0.048, 0.043], a: 0.95, t: 1.05, cool: 4.5 + Math.random() * 4, drag: 5.5, lift: 1.6 });
+      this.add(x + a * 0.5, y + b * 0.5, z + c * 0.5, (a / l) * sp - dx * 3, (b / l) * sp + 1, (c / l) * sp - dz * 3, { life: 0.6 + Math.random() * 1.3, s0: 0.35 * S, s1: (1.2 + Math.random() * 1.3) * S, c: [0.050, 0.045, 0.041], a: 0.95, t: 1.1, cool: 9 + Math.random() * 9, drag: 6, lift: 1.2 });
     }
     smoke *= 0.3 + 0.7 * Math.min(1, this.dustK);
     for (let i = 0; i < N(20 * smoke); i++) { // чёрно-серый дым
       const a = r(), b = r(), c = r(), tone = 0.7 + Math.random() * 1.3;
-      this.add(x + a * 1.2, y + b, z + c * 1.2, a * 7 - dx * 2.5, 1.2 + b * 4, c * 7 - dz * 2.5, { life: 2.4 + Math.random() * 3.4, s0: 0.7 * S, s1: (2.2 + Math.random() * 2) * S, c: [0.10 * tone, 0.095 * tone, 0.09 * tone], a: 0.46, t: 0.35, cool: 7, drag: 2.3, lift: 0.5 });
+      this.add(x + a * 1.2, y + b, z + c * 1.2, a * 7 - dx * 2.5, 1.2 + b * 4, c * 7 - dz * 2.5, { life: 2.4 + Math.random() * 3.4, s0: 0.7 * S, s1: (2.2 + Math.random() * 2) * S, c: [0.10 * tone, 0.095 * tone, 0.09 * tone], a: 0.56, t: 0.3, cool: 12, drag: 2.3, lift: 0.4 });
     }
     for (let i = 0; i < N(7); i++) { // острые струи: взрыв не бывает круглым
       const a = r(), b = r() + 0.15, c = r(), l = Math.hypot(a, b, c) + 0.01, w = 0.10 + Math.random() * 0.12;
@@ -265,7 +267,7 @@ export class Particles {
     this.lightWp.set(x, y, z, 130);
     for (let i = 0; i < N(54); i++) {
       const a = r(), b = r() * 0.8 + 0.1, c = r(), l = Math.hypot(a, b, c) + 0.01, sp = (5 + Math.random() * 17) * S, q = Math.random() * 1.5 * S;
-      this.add(x + (a / l) * q, y + (b / l) * q, z + (c / l) * q, (a / l) * sp, (b / l) * sp + 1.5, (c / l) * sp, { life: 1 + Math.random() * 1.5, s0: 0.7 * S, s1: (2 + Math.random() * 1.9) * S, c: [0.045, 0.038, 0.033], a: 0.96, t: 1.1, cool: 1.9 + Math.random() * 2.2, drag: 5, lift: 2.6 });
+      this.add(x + (a / l) * q, y + (b / l) * q, z + (c / l) * q, (a / l) * sp, (b / l) * sp + 1.5, (c / l) * sp, { life: 1 + Math.random() * 1.5, s0: 0.7 * S, s1: (2 + Math.random() * 1.9) * S, c: [0.045, 0.038, 0.033], a: 0.96, t: 1.1, cool: 2.8 + Math.random() * 3, drag: 5, lift: 2.4 });
     }
     for (let i = 0; i < N(20); i++) { const a = r(), b = r(), c = r(), t = 0.6 + Math.random(); this.add(x + a * 3 * S, y + b * 2 * S, z + c * 3 * S, a * 6, 2 + b * 3, c * 6, { life: 3.5 + Math.random() * 4, s0: 1.1 * S, s1: (2.8 + Math.random() * 2) * S, c: [0.06 * t, 0.055 * t, 0.05 * t], a: 0.5, t: 0.5, cool: 3.5, drag: 1.7, lift: 0.9 }); }
     this.sparks(x, y, z, N(70), { speed: 26 * S, size: 0.022, life: 1.6, cool: 1 });
@@ -275,7 +277,7 @@ export class Particles {
   bomb(x, y, z, k, open) {
     const r = () => Math.random() - 0.5, rr = (a, b) => a + (b - a) * Math.random(), N = (q) => Math.round(q * this.mult), g = Math.max(0.4, y);
     this.lightWp.set(x, y + 1, z, 900);
-    for (let i = N(44); i > 0; i--) { const a = r(), b = r() * 0.9 + 0.12, c = r(), l = Math.hypot(a, b, c) + 0.01, s = rr(10, 44) * k, w = rr(0.03, 0.06); this.add(x, y, z, (a / l) * s, (b / l) * s, (c / l) * s, { life: rr(0.6, 1.5), s0: 1.1 * k, s1: rr(3.2, 6) * k, c: [w, w * 0.9, w * 0.8], a: 0.95, t: 1.15, cool: rr(2.2, 4.5), drag: 4.6, lift: 3, swirl: 2 }); }
+    for (let i = N(44); i > 0; i--) { const a = r(), b = r() * 0.9 + 0.12, c = r(), l = Math.hypot(a, b, c) + 0.01, s = rr(10, 44) * k, w = rr(0.03, 0.06); this.add(x, y, z, (a / l) * s, (b / l) * s, (c / l) * s, { life: rr(0.8, 2.6), s0: 1.1 * k, s1: rr(3.2, 6) * k, c: [w, w * 0.92, w * 0.84], a: 0.95, t: 1.2, cool: rr(4.2, 8.5), drag: 4.8, lift: 2.4, swirl: 2 }); }
     // фронт волны: влага в воздухе на миг сгущается в белый купол
     for (let i = N(34); i > 0; i--) { const a = r(), b = Math.abs(r()), c = r(), l = Math.hypot(a, b, c) + 0.01, s = 78 * k; this.add(x + a / l * 3, y + b / l * 3, z + c / l * 3, (a / l) * s, (b / l) * s, (c / l) * s, { life: rr(0.16, 0.30), s0: 2.2 * k, s1: 5.5 * k, c: [0.8, 0.82, 0.85], a: 0.16, drag: 1.5, lift: 0, swirl: 0 }); }
     // столб: тёмное ядро, снизу подпитывается ещё пару секунд и тянется вверх
