@@ -1,0 +1,471 @@
+// Здание = набор плоских элементов (панели стен, плиты, марши). Каждый элемент состоит из выпуклых
+// ячеек; при попадании ячейки дробятся по Вороному. Элементы сварены между собой точками шва.
+
+import { polyArea, polyCentroid, pointInPoly, distToPoly, voronoiSplit, rectWithHoles } from './poly.js';
+import { StressSolver } from './StressSolver.js';
+import { quatFromBasis, clamp, lerp, smoothstep, makeRng } from '../core/math.js';
+
+export const STRENGTH = {
+  // Па: растяжение, сжатие, сдвиг
+  concrete: { t: 1.5e6, c: 11e6, s: 1.7e6 },
+  brick: { t: 0.35e6, c: 6e6, s: 0.55e6 },
+  joint: { t: 0.10e6, c: 1.8e6, s: 0.18e6 },
+};
+/** Запас прочности швов относительно нагрузки целого здания. Меньше — охотнее рушится. */
+export const TUNE = { safety: 2.0, bearing: 3.0 };  // bearing — доп. запас опорных (горизонтальных) швов
+const GRAV = 9.81;
+let CELL_ID = 0;
+
+export class Element {
+  constructor(def, id) {
+    this.id = id;
+    Object.assign(this, { tint: 0xffffff, reinf: true, dens: 2400, jointK: 1, holes: [], uo: 0, vo: 0 }, def);
+    this.q = quatFromBasis(this.u, this.v, this.n);
+    this.S = STRENGTH[this.reinf ? 'concrete' : 'brick'];
+    this.pristine = true;
+    this.cells = new Set();
+    this.joints = [];
+    this.decor = [];
+    this.glass = [];
+    this.extra = 0;       // дополнительная нагрузка от ударов, Н
+    this.building = null;
+  }
+
+  toRest(x, y, z = 0) {
+    const { o, u, v, n } = this;
+    return [o[0] + u[0] * x + v[0] * y + n[0] * z, o[1] + u[1] * x + v[1] * y + n[1] * z, o[2] + u[2] * x + v[2] * y + n[2] * z];
+  }
+
+  toLocal(p) {
+    const { o, u, v, n } = this;
+    const a = p[0] - o[0], b = p[1] - o[1], c = p[2] - o[2];
+    return [a * u[0] + b * u[1] + c * u[2], a * v[0] + b * v[1] + c * v[2], a * n[0] + b * n[1] + c * n[2]];
+  }
+
+  distToOutline(x, y) {
+    let best = 1e9;
+    for (const s of this.outline) {
+      const ex = s[2] - s[0], ey = s[3] - s[1], wx = x - s[0], wy = y - s[1];
+      const t = clamp((wx * ex + wy * ey) / (ex * ex + ey * ey), 0, 1);
+      const dx = wx - ex * t, dy = wy - ey * t, d = dx * dx + dy * dy;
+      if (d < best) best = d;
+    }
+    return Math.sqrt(best);
+  }
+
+  locate(x, y, cells = this.cells) { // ячейка под точкой
+    for (const c of cells) if (pointInPoly(c.poly, x, y, 2e-3)) return c;
+    return null;
+  }
+}
+
+export class Cell {
+  constructor(el, poly, crack = 0) {
+    this.id = ++CELL_ID;
+    this.el = el;
+    this.poly = poly;
+    this.area = Math.abs(polyArea(poly));
+    const c = polyCentroid(poly);
+    this.cx = c[0]; this.cy = c[1];
+    this.pos = el.toRest(c[0], c[1]);
+    this.vol = this.area * el.t;
+    this.mass = this.vol * el.dens;
+    let r = 0;
+    for (let i = 0; i < poly.length; i += 2) r = Math.max(r, Math.hypot(poly[i] - c[0], poly[i + 1] - c[1]));
+    this.rad = r;
+    this.nb = [];
+    this.cluster = null;    // null = стоит в здании
+    this.collider = null;
+    this.crack = crack;     // насколько видны трещины по краям (0..1)
+    this.extra = 0;
+    this.sol = null;
+    this.ext = [];
+    this.rect = poly.length === 8 && isRect(poly);
+  }
+}
+
+function isRect(p) {
+  for (let i = 0; i < 8; i += 2) {
+    const j = (i + 2) % 8;
+    if (Math.abs(p[i] - p[j]) > 1e-6 && Math.abs(p[i + 1] - p[j + 1]) > 1e-6) return false;
+  }
+  return true;
+}
+
+export class Building {
+  /** pos/yaw — положение в мире. Вся геометрия здания хранится в «покоящихся» локальных координатах. */
+  constructor({ name = '', pos = [0, 0, 0], yaw = 0, seed = 1 }) {
+    this.name = name; this.pos = pos; this.yaw = yaw;
+    this.quat = { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) };
+    this.rng = makeRng(seed);
+    this.elements = [];
+    this.joints = [];
+    this.props = [];
+  }
+
+  add(def) {
+    const el = new Element(def, this.elements.length);
+    el.building = this;
+    const polys = def.polys || rectWithHoles(def.w, def.h, el.holes);
+    for (const p of polys) el.cells.add(new Cell(el, p));
+    const cells = [...el.cells];
+    this.link(cells, cells);
+    // внешний контур = части рёбер, не закрытые соседними ячейками
+    el.outline = [];
+    for (const c of cells) for (const [a, b, i] of exposedSpans(c, () => true)) {
+      const e = edgeOf(c, i);
+      el.outline.push([lerp(e[0], e[2], a), lerp(e[1], e[3], a), lerp(e[0], e[2], b), lerp(e[1], e[3], b)]);
+    }
+    for (const c of cells) this.markExt(c);
+    el.mass = cells.reduce((s, c) => s + c.mass, 0);
+    el.pos = [0, 1, 2].map((k) => cells.reduce((s, c) => s + c.pos[k] * c.mass, 0) / el.mass);
+    const lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
+    for (const c of cells) for (let i = 0; i < c.poly.length; i += 2) for (const s of [-0.5, 0.5]) {
+      const p = el.toRest(c.poly[i], c.poly[i + 1], s * el.t);
+      for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
+    }
+    el.lo = lo; el.hi = hi;
+    this.elements.push(el);
+    return el;
+  }
+
+  markExt(c) {
+    const p = c.poly;
+    c.ext.length = 0;
+    for (let i = 0; i < p.length; i += 2) {
+      const j = (i + 2) % p.length, el = c.el;
+      const mx = (p[i] + p[j]) / 2, my = (p[i + 1] + p[j + 1]) / 2;
+      c.ext.push(el.distToOutline(mx, my) < 2e-3 && el.distToOutline(p[i], p[i + 1]) < 2e-3 && el.distToOutline(p[j], p[j + 1]) < 2e-3);
+    }
+  }
+
+  /** Связать ячейки одного элемента по общим рёбрам. */
+  link(fresh, all) {
+    const seen = new Set();
+    for (const a of fresh) {
+      seen.add(a);
+      for (const b of all) {
+        if (seen.has(b)) continue;
+        if (Math.hypot(a.cx - b.cx, a.cy - b.cy) > a.rad + b.rad + 1e-3) continue;
+        const pa = a.poly, pb = b.poly;
+        for (let i = 0; i < pa.length; i += 2) {
+          const i2 = (i + 2) % pa.length;
+          const ex = pa[i2] - pa[i], ey = pa[i2 + 1] - pa[i + 1], L = Math.hypot(ex, ey);
+          if (L < 5e-3) continue;
+          const ux = ex / L, uy = ey / L;
+          for (let j = 0; j < pb.length; j += 2) {
+            const j2 = (j + 2) % pb.length;
+            const fx = pb[j2] - pb[j], fy = pb[j2 + 1] - pb[j + 1], M = Math.hypot(fx, fy);
+            if (M < 5e-3 || (fx * ux + fy * uy) / M > -0.999) continue;
+            const d0 = (pb[j] - pa[i]) * uy - (pb[j + 1] - pa[i + 1]) * ux;
+            const d1 = (pb[j2] - pa[i]) * uy - (pb[j2 + 1] - pa[i + 1]) * ux;
+            if (Math.abs(d0) > 3e-3 || Math.abs(d1) > 3e-3) continue;
+            const s0 = (pb[j2] - pa[i]) * ux + (pb[j2 + 1] - pa[i + 1]) * uy;
+            const s1 = (pb[j] - pa[i]) * ux + (pb[j + 1] - pa[i + 1]) * uy;
+            const t0 = Math.max(0, s0), t1 = Math.min(L, s1);
+            if (t1 - t0 < 0.01) continue;
+            const bond = {
+              a, b, ia: i / 2, ib: j / 2,
+              a0: t0 / L, a1: t1 / L, b0: (s1 - t1) / M, b1: (s1 - t0) / M,
+              len: t1 - t0, x: pa[i] + ux * (t0 + t1) / 2, y: pa[i + 1] + uy * (t0 + t1) / 2, ux, uy,
+              health: 1, broken: false,
+            };
+            a.nb.push(bond); b.nb.push(bond);
+          }
+        }
+      }
+    }
+  }
+
+  /** Найти швы между элементами: пробные точки вдоль торцов каждой панели. */
+  finalize() {
+    const els = this.elements;
+    const made = new Map();
+    for (const A of els) {
+      for (const s of A.outline) {
+        const ex = s[2] - s[0], ey = s[3] - s[1], L = Math.hypot(ex, ey);
+        if (L < 0.02) continue;
+        const nx = ey / L, ny = -ex / L; // наружу при обходе CCW
+        const cnt = Math.max(1, Math.round(L / 0.4)), ds = L / cnt;
+        const rows = A.t > 0.5 ? 3 : 2;
+        const N = [0, 1, 2].map((k) => A.u[k] * nx + A.v[k] * ny);
+        const D = [0, 1, 2].map((k) => (A.u[k] * ex + A.v[k] * ey) / L);
+        for (let i = 0; i < cnt; i++) for (let r = 0; r < rows; r++) {
+          const x = s[0] + ex * (i + 0.5) / cnt, y = s[1] + ey * (i + 0.5) / cnt;
+          const z = ((r + 0.5) / rows - 0.5) * A.t;
+          const p = A.toRest(x, y, z), q = [p[0] + N[0] * 0.03, p[1] + N[1] * 0.03, p[2] + N[2] * 0.03];
+          const ca = A.locate(x - nx * 0.004, y - ny * 0.004);
+          if (!ca) continue;
+          const area = ds * A.t / rows;
+          if (q[1] < 0) { this.weld(made, A, null, N, D, A.t, ds, rows, p, area, ca, null); continue; }
+          for (const B of els) {
+            if (B === A || q[0] < B.lo[0] || q[0] > B.hi[0] || q[1] < B.lo[1] || q[1] > B.hi[1] || q[2] < B.lo[2] || q[2] > B.hi[2]) continue;
+            const l = B.toLocal(q);
+            if (Math.abs(l[2]) > B.t / 2 + 1e-3) continue;
+            const cb = B.locate(l[0], l[1]);
+            if (cb) this.weld(made, A, B, N, D, A.t, ds, rows, p, area, ca, cb);
+          }
+        }
+      }
+    }
+    for (const el of els) for (const d of [...el.decor]) this.anchorDecor(el, d);
+    this.designJoints();
+    return this;
+  }
+
+  /** «Проектирование»: рассчитать целое здание и усилить швы, которым не хватает запаса TUNE.safety. */
+  designJoints() {
+    const { nodes, bonds } = this.graph();
+    const solver = new StressSolver();
+    solver.build(nodes, bonds);
+    solver.iterate(Infinity);
+    const u = solver.utilization();
+    bonds.forEach((b, i) => {
+      const k = Math.abs(b.n[1]) > 0.5 ? TUNE.bearing : 1;
+      b.joint.S = scaleS(b.joint.S, Math.max(k, u[i] * TUNE.safety * k), true);
+    });
+  }
+
+  weld(made, A, B, N, D, h, ds, rows, p, area, ca, cb) {
+    const ax = Math.abs(N[0]) > 0.7 ? 'x' : Math.abs(N[1]) > 0.7 ? 'y' : 'z';
+    if (B && made.has(B.id + '>' + A.id + ax)) return; // этот шов уже найден с другой стороны
+    const key = A.id + '>' + (B ? B.id : 'g') + ax;
+    let J = made.get(key);
+    if (!J) {
+      J = { a: A, b: B, n: N, dir: D, h, ds, rows, pts: [], k: Math.max(A.jointK, B ? B.jointK : 1) };
+      made.set(key, J); this.joints.push(J); A.joints.push(J); if (B) B.joints.push(J);
+    }
+    J.pts.push({ p, area, ca, cb, ok: true });
+  }
+
+  anchorDecor(el, d) {
+    d.el = el;
+    d.cells = d.anchors.map(([x, y]) => el.locate(x, y));
+  }
+
+  cellAlive(c) { return c.el.cells.has(c); }
+  /** Все стоящие (не упавшие) ячейки. */
+  *standing() { for (const el of this.elements) for (const c of el.cells) if (!c.cluster) yield c; }
+
+  /**
+   * Компоненты связности среди заданных ячеек. grounded=true учитывает опору на землю.
+   * Возвращает массив { cells, grounded }.
+   */
+  components(cells, grounded) {
+    const list = [...cells], els = new Set();
+    const par = new Int32Array(list.length + 1), mark = {};
+    for (let i = 0; i < par.length; i++) par[i] = i;
+    // целая панель — один узел: её ячейки заведомо вместе
+    list.forEach((c, i) => { const e = c.el; els.add(e); if (grounded && e.pristine) { if (e._st !== mark) { e._st = mark; e._r = i + 1; } c._i = e._r; } else c._i = i + 1; });
+    const find = (a) => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
+    const uni = (a, b) => { a = find(a); b = find(b); if (a !== b) par[Math.max(a, b)] = Math.min(a, b); };
+    for (const c of list) if (!grounded || !c.el.pristine) for (const b of c.nb) {
+      if (b.broken) continue;
+      const o = b.a === c ? b.b : b.a;
+      if (o._i) uni(c._i, o._i);
+    }
+    const js = new Set();
+    for (const el of els) for (const J of el.joints) js.add(J);
+    for (const J of js) {
+      if (!J.b && !grounded) continue;
+      const whole = grounded && J.a.pristine && (!J.b || J.b.pristine);
+      for (const w of J.pts) if (w.ok && w.ca._i && (J.b ? w.cb._i : 1)) { uni(w.ca._i, J.b ? w.cb._i : 0); if (whole) break; }
+    }
+    const out = new Map();
+    for (const c of list) {
+      const r = find(c._i);
+      let g = out.get(r);
+      if (!g) out.set(r, g = { cells: [], grounded: r === 0 });
+      g.cells.push(c);
+    }
+    for (const c of list) c._i = 0;
+    return [...out.values()];
+  }
+
+  /** Граф для прочностного расчёта стоящей части здания. */
+  graph() { const g = this.graphSteps(); for (;;) { const s = g.next(); if (s.done) return s.value; } }
+  /** То же порциями: между yield можно показать кадр. Если дом за это время изменился, начинать надо заново. */
+  *graphSteps() {
+    const nodes = [], bonds = []; let tick = 0;
+    for (const el of this.elements) {
+      el._n = -1;
+      if (el.pristine) {
+        const first = el.cells.values().next().value;
+        if (!first || first.cluster) continue;
+        el._n = nodes.length;
+        nodes.push({ pos: el.pos, load: el.mass * GRAV + el.extra, get sol() { return el.sol; }, set sol(v) { el.sol = v; } });
+      } else for (const c of el.cells) {
+        c._n = -1;
+        if (c.cluster) continue;
+        c._n = nodes.length;
+        nodes.push({ pos: c.pos, load: c.mass * GRAV + c.extra, get sol() { return c.sol; }, set sol(v) { c.sol = v; } });
+      }
+    }
+    const nodeOf = (c) => (c.el.pristine ? c.el._n : c._n);
+    yield;
+    for (const J of this.joints) {
+      if ((++tick & 31) === 0) yield;
+      if (J.a._n < 0 && J.a.pristine) continue;
+      const groups = new Map();
+      for (const w of J.pts) {
+        if (!w.ok || w.ca.cluster || (J.b && w.cb.cluster)) continue;
+        const i = nodeOf(w.ca), j = J.b ? nodeOf(w.cb) : -1; if (!(i >= 0) || (J.b && !(j >= 0))) continue;
+        const key = i * 100003 + j;
+        let g = groups.get(key);
+        if (!g) groups.set(key, g = { i, j, pts: [] });
+        g.pts.push(w);
+      }
+      for (const g of groups.values()) {
+        const c = [0, 0, 0];
+        let A = 0;
+        for (const w of g.pts) { A += w.area; for (let k = 0; k < 3; k++) c[k] += w.p[k] * w.area; }
+        c[0] /= A; c[1] /= A; c[2] /= A;
+        const n = J.n, t = J.dir, s = [n[1] * t[2] - n[2] * t[1], n[2] * t[0] - n[0] * t[2], n[0] * t[1] - n[1] * t[0]];
+        const dh = J.h / J.rows;
+        let I1 = 0, I2 = 0, y1 = 0, y2 = 0;
+        for (const w of g.pts) {
+          const dx = w.p[0] - c[0], dy = w.p[1] - c[1], dz = w.p[2] - c[2];
+          const a = dx * t[0] + dy * t[1] + dz * t[2], b = dx * s[0] + dy * s[1] + dz * s[2];
+          I2 += w.area * (a * a + J.ds * J.ds / 12); I1 += w.area * (b * b + dh * dh / 12);
+          y1 = Math.max(y1, Math.abs(b) + dh / 2); y2 = Math.max(y2, Math.abs(a) + J.ds / 2);
+        }
+        bonds.push({ i: g.i, j: g.j, c, n, t, A, I1, I2, y1, y2, S: J.S || (J.S = scaleS(STRENGTH.joint, J.k)), health: J.health ?? 1, ref: g.pts, joint: J });
+      }
+    }
+    for (const el of this.elements) {
+      if (el.pristine) continue;
+      for (const c of el.cells) {
+        if (c.cluster) continue;
+        for (const b of c.nb) {
+          if (b.a !== c || b.broken || b.b.cluster) continue;
+          const A = b.len * el.t;
+          const t = [0, 1, 2].map((k) => el.u[k] * b.ux + el.v[k] * b.uy);
+          const n = [0, 1, 2].map((k) => el.u[k] * b.uy - el.v[k] * b.ux);
+          bonds.push({
+            i: c._n, j: b.b._n, c: el.toRest(b.x, b.y), n, t, A,
+            I1: A * el.t * el.t / 12, I2: A * b.len * b.len / 12, y1: el.t / 2, y2: b.len / 2,
+            S: el.S, health: b.health, ref: b, joint: null,
+          });
+        }
+      }
+    }
+    return { nodes, bonds };
+  }
+
+  static breakBond(B) {
+    if (B.joint) for (const w of B.ref) w.ok = false;
+    else B.ref.broken = true;
+  }
+
+  /**
+   * Раздробить ячейки элемента вокруг точки (x,y) в его плоскости.
+   * Вернёт { fresh, hole } — новые ячейки и те из них, что попали в пробоину.
+   */
+  fracture(el, cells, x, y, { hole = 0, reach = 2, fine = 0.3, coarse = 1.3, rng = this.rng }) {
+    const hit = cells.filter((c) => distToPoly(c.poly, x, y) < reach);
+    if (!hit.length) return { fresh: [], hole: [], hit };
+    let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
+    for (const c of hit) for (let i = 0; i < c.poly.length; i += 2) {
+      x0 = Math.min(x0, c.poly[i]); x1 = Math.max(x1, c.poly[i]);
+      y0 = Math.min(y0, c.poly[i + 1]); y1 = Math.max(y1, c.poly[i + 1]);
+    }
+    // точки Вороного: густо у эпицентра, редко на периферии
+    const sites = [];
+    const spacing = (px, py) => {
+      const d = Math.hypot(px - x, py - y);
+      if (d < hole * 1.15) return fine;
+      return lerp(fine * 1.25, coarse, smoothstep(hole, reach * 1.25, d));
+    };
+    const tryAdd = (px, py) => {
+      const s = spacing(px, py);
+      for (const q of sites) if ((q[0] - px) ** 2 + (q[1] - py) ** 2 < s * s * 0.62) return;
+      sites.push([px, py]);
+    };
+    const near = Math.PI * reach * reach / (fine * fine);
+    for (let i = 0, n = Math.min(420, near * 3); i < n; i++) {
+      const a = rng() * Math.PI * 2, r = reach * 1.1 * Math.sqrt(rng()) * (0.35 + 0.65 * rng());
+      const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
+      if (px > x0 - 0.2 && px < x1 + 0.2 && py > y0 - 0.2 && py < y1 + 0.2) tryAdd(px, py);
+    }
+    for (let i = 0, n = Math.min(160, 5 + (x1 - x0) * (y1 - y0) * 5); i < n; i++) tryAdd(rng.range(x0, x1), rng.range(y0, y1));
+    if (sites.length < 2) return { fresh: [], hole: [], hit: [] };
+
+    const fresh = [];
+    for (const c of hit) {
+      const parts = c.area < fine * fine * 0.6 ? [c.poly] : voronoiSplit(c.poly, sites);
+      for (const p of parts) {
+        if (Math.abs(polyArea(p)) < 0.0025) continue;
+        const n = new Cell(el, p);
+        n.cluster = c.cluster;
+        n.crack = Math.max(c.crack, 1 - smoothstep(hole + (reach - hole) * 0.35, reach * 1.15, Math.hypot(n.cx - x, n.cy - y)));
+        n.sol = (el.pristine ? el.sol : c.sol)?.slice() ?? null;
+        fresh.push(n);
+      }
+      for (const b of c.nb) { const o = b.a === c ? b.b : b.a; const i = o.nb.indexOf(b); if (i >= 0) o.nb.splice(i, 1); }
+      c.nb.length = 0;
+      el.cells.delete(c);
+      c.dead = true;
+    }
+    el.pristine = false;
+    for (const c of fresh) { this.markExt(c); el.cells.add(c); }
+    const same = fresh.length ? [...el.cells].filter((c) => c.cluster === fresh[0].cluster) : [];
+    this.link(fresh, same);
+    // переназначить точки швов и крепления декора новым ячейкам
+    const pick = (l) => fresh.find((c) => pointInPoly(c.poly, l[0], l[1], 4e-3));
+    for (const J of el.joints) for (const w of J.pts) {
+      if (!w.ok) continue;
+      const ka = J.a === el && w.ca.dead, kb = J.b === el && w.cb.dead;
+      if (!ka && !kb) continue;
+      const c = pick(el.toLocal(w.p));
+      if (!c) { w.ok = false; continue; }
+      if (ka) w.ca = c; if (kb) w.cb = c;
+    }
+    for (const d of el.decor) d.cells = d.cells.map((c, i) => (c && c.dead ? pick(d.anchors[i]) || null : c));
+
+    const holeCells = [];
+    for (const c of fresh) {
+      const d = Math.hypot(c.cx - x, c.cy - y);
+      if (d < hole * (0.86 + 0.26 * rng())) holeCells.push(c);
+      else for (const b of c.nb) {
+        const db = Math.hypot(b.x - x, b.y - y);
+        b.health = Math.min(b.health, 0.3 + 0.7 * smoothstep(hole, reach, db));
+      }
+    }
+    return { fresh, hole: holeCells, hit };
+  }
+
+  /** Полностью убрать ячейки (стали пылью/щебнем). */
+  destroy(cells) {
+    for (const c of cells) {
+      c.dead = true;
+      c.el.cells.delete(c);
+      for (const b of c.nb) { const o = b.a === c ? b.b : b.a; const i = o.nb.indexOf(b); if (i >= 0) o.nb.splice(i, 1); }
+      for (const J of c.el.joints) for (const w of J.pts) if (w.ca === c || w.cb === c) w.ok = false;
+      for (const d of c.el.decor) d.cells = d.cells.map((q) => (q === c ? null : q));
+    }
+  }
+}
+
+const scaleS = (S, k, all = false) => ({ t: S.t * k, c: S.c * (all ? k : Math.max(1, k * 0.7)), s: S.s * k });
+
+export function edgeOf(c, i) {
+  const p = c.poly, a = i * 2, b = (a + 2) % p.length;
+  return [p[a], p[a + 1], p[b], p[b + 1]];
+}
+
+/** Открытые участки рёбер ячейки: [t0, t1, номер ребра]. same(cell) — считать ли соседа частью той же детали. */
+export function exposedSpans(c, same) {
+  const out = [], ne = c.poly.length / 2;
+  for (let i = 0; i < ne; i++) {
+    const cov = [];
+    for (const b of c.nb) {
+      if (b.a === c && b.ia === i && same(b.b)) cov.push([b.a0, b.a1]);
+      else if (b.b === c && b.ib === i && same(b.a)) cov.push([b.b0, b.b1]);
+    }
+    cov.sort((p, q) => p[0] - q[0]);
+    let t = 0;
+    for (const [a, b] of cov) { if (a > t + 1e-3) out.push([t, a, i]); if (b > t) t = b; }
+    if (t < 1 - 1e-3) out.push([t, 1, i]);
+  }
+  return out;
+}

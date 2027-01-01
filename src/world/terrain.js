@@ -1,0 +1,87 @@
+// Живая земля. Двор поделён на квадраты по 8 м. Нетронутый квадрат — просто плоскость, а как только его взрывают
+// или на него падает плита, он получает собственную сетку высот: по ней и рисуем, и сталкиваемся.
+
+import * as THREE from 'three';
+import { clamp, smoothstep, noise2 } from '../core/math.js';
+
+const TILE = 8, CELLS = 25, STEP = TILE / CELLS, TX = 12, TZ = 12, X0 = -48, Z0 = -40, W = TX * CELLS + 1, H = TZ * CELLS + 1, DEEP = -4.4;
+
+export class Terrain {
+  /** solid(x, z) — места, где рыть нельзя (фундаменты). */
+  constructor({ scene, world, R, material, mask, solid }) {
+    Object.assign(this, { scene, world, R, material, mask });
+    this.h = new Float32Array(W * H); this.dirt = new Float32Array(W * H); this.hard = new Uint8Array(W * H); this.tiles = Array.from({ length: TX * TZ }, () => ({ col: null, mesh: null })); this.dirty = new Set(); this.touched = false;
+    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) this.hard[j * W + i] = solid(X0 + i * STEP, Z0 + j * STEP) || i === 0 || j === 0 || i === W - 1 || j === H - 1 ? 1 : 0;
+    const slab = (x0, z0, x1, z1) => world.createCollider(R.ColliderDesc.cuboid((x1 - x0) / 2, 20, (z1 - z0) / 2).setTranslation((x0 + x1) / 2, -20, (z0 + z1) / 2).setFriction(0.9));
+    this.slab = slab; const X1 = X0 + TX * TILE, Z1 = Z0 + TZ * TILE;
+    slab(-400, -400, 400, Z0); slab(-400, Z1, 400, 400); slab(-400, Z0, X0, Z1); slab(X1, Z0, 400, Z1);
+    for (let k = 0; k < TX * TZ; k++) this.flat(k);
+    world.createCollider(R.ColliderDesc.cuboid(TX * TILE / 2, 3, TZ * TILE / 2).setTranslation(X0 + TX * TILE / 2, DEEP - 3.9, Z0 + TZ * TILE / 2)); // дно на случай, если что-то проскочит сквозь сетку
+  }
+
+  flat(k) { const x = X0 + (k % TX) * TILE, z = Z0 + Math.floor(k / TX) * TILE; this.tiles[k].col = this.slab(x, z, x + TILE, z + TILE); }
+
+  /** Отметка земли в точке. */
+  height(x, z) { return this.touched ? this.sample(this.h, x, z) : 0; }
+  sample(A, x, z) {
+    const u = (x - X0) / STEP, v = (z - Z0) / STEP; if (u < 0 || v < 0 || u >= W - 1 || v >= H - 1) return 0;
+    const i = u | 0, j = v | 0, a = u - i, b = v - j, o = j * W + i; return (A[o] * (1 - a) + A[o + 1] * a) * (1 - b) + (A[o + W] * (1 - a) + A[o + W + 1] * a) * b;
+  }
+
+  /** Обойти узлы в круге. */
+  around(x, z, r, fn) {
+    const i0 = Math.max(0, Math.ceil((x - r - X0) / STEP)), i1 = Math.min(W - 1, Math.floor((x + r - X0) / STEP)), j0 = Math.max(0, Math.ceil((z - r - Z0) / STEP)), j1 = Math.min(H - 1, Math.floor((z + r - Z0) / STEP));
+    for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) { const o = j * W + i, px = X0 + i * STEP, pz = Z0 + j * STEP, d = Math.hypot(px - x, pz - z); if (d < r && !this.hard[o]) { fn(o, px, pz, d); this.touch(i, j); } }
+  }
+  touch(i, j) {
+    const a = Math.floor(i / CELLS), b = Math.floor(j / CELLS);
+    for (const tx of i % CELLS ? [a] : [a - 1, a]) for (const tz of j % CELLS ? [b] : [b - 1, b]) if (tx >= 0 && tz >= 0 && tx < TX && tz < TZ) this.dirty.add(tz * TX + tx);
+  }
+
+  /** Воронка радиуса r: чаша, вал по краю, разбросанный грунт вокруг. */
+  dig(x, z, r, depth = 0.5) {
+    const s = Math.random() * 6.28; this.touched = true;
+    this.around(x, z, r * 2.7, (o, px, pz, d) => {
+      const a = Math.atan2(pz - z, px - x), u = d / (r * (1 + 0.09 * Math.sin(a * 3 + s) + 0.06 * Math.sin(a * 5 + s * 2.3) + 0.04 * Math.sin(a * 9 + s * 4.1)));
+      const was = this.h[o], ray = 0.5 + 0.5 * Math.sin(a * 9 + s * 3 + Math.sin(a * 4 + s) * 1.4), lump = noise2(px * 1.7, pz * 1.7, 3), rim = r * 0.17 * smoothstep(0.7, 1.05, u) * (1 - smoothstep(1.08, 1.9, u)) * (1 + 0.6 * lump) + r * 0.030 * smoothstep(1, 1.3, u) * (1 - smoothstep(1.5, 2.6, u)) * (0.35 + ray) * (1 + lump), bowl = u < 1.02 ? r * depth * Math.max(0, 1 - (u / 1.02) ** 2) ** 0.85 * (1 + 0.12 * noise2(px * 1.3, pz * 1.3, 7)) : 0;
+      this.h[o] = clamp(was + rim * (was < -0.3 ? 0.3 : 1) - bowl * (was < 0 ? 1 / (1 - was * 0.45) : 1), DEEP, 1.1); // в готовой яме рыть труднее
+      this.dirt[o] = Math.max(this.dirt[o], u < 1 ? 1 : Math.max(1 - smoothstep(1, 1.9, u), ray * ray * (1 - smoothstep(1.7, 2.7, u))));
+    });
+  }
+
+  /** Вмятина от упавшей глыбы: земля уходит вниз и выдавливается по краям. */
+  dent(x, z, r, depth) {
+    this.touched = true;
+    this.around(x, z, r * 1.8, (o, px, pz, d) => { const u = d / r; this.h[o] = clamp(this.h[o] - depth * Math.max(0, 1 - u * u) + depth * 0.35 * smoothstep(0.8, 1.15, u) * (1 - smoothstep(1.15, 1.8, u)), DEEP, 1.1); this.dirt[o] = Math.max(this.dirt[o], 0.75 * (1 - smoothstep(0.7, 1.6, u))); });
+  }
+
+  /** Перестроить тронутые квадраты, не больше n за кадр. */
+  update(n = 2) {
+    let moved = false;
+    for (const k of this.dirty) { if (n-- <= 0) break; this.dirty.delete(k); this.build(k); moved = true; }
+    return moved;
+  }
+
+  build(k) {
+    const { R, world, h } = this, T = this.tiles[k], a = k % TX, b = Math.floor(k / TX), n = CELLS + 1, i0 = a * CELLS, j0 = b * CELLS;
+    if (!T.mesh) {
+      const g = new THREE.BufferGeometry(), I = []; for (const [name, s] of [['position', 3], ['normal', 3], ['uv', 2], ['aDirt', 1]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * n * s), s));
+      for (let j = 0; j < CELLS; j++) for (let i = 0; i < CELLS; i++) { const p = j * n + i; I.push(p, p + n, p + 1, p + 1, p + n, p + n + 1); }
+      g.setIndex(I); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(X0 + (a + 0.5) * TILE, 0, Z0 + (b + 0.5) * TILE), TILE);
+      T.mesh = new THREE.Mesh(g, this.material); T.mesh.receiveShadow = true; this.scene.add(T.mesh); this.mask.image.data[k] = 255; this.mask.needsUpdate = true;
+    }
+    const g = T.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, D = g.attributes.aDirt.array, F = new Float32Array(n * n), at = (i, j) => h[clamp(j, 0, H - 1) * W + clamp(i, 0, W - 1)];
+    for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
+      const p = j * n + i, gi = i0 + i, gj = j0 + j, y = h[gj * W + gi], dx = (at(gi + 1, gj) - at(gi - 1, gj)) / (2 * STEP), dz = (at(gi, gj + 1) - at(gi, gj - 1)) / (2 * STEP), l = Math.hypot(dx, 1, dz);
+      P[p * 3] = X0 + gi * STEP; P[p * 3 + 1] = y; P[p * 3 + 2] = Z0 + gj * STEP; N[p * 3] = -dx / l; N[p * 3 + 1] = 1 / l; N[p * 3 + 2] = -dz / l; D[p] = Math.max(0.002, this.dirt[gj * W + gi]); F[i * n + j] = y; // в Rapier столбцы идут вдоль X
+    }
+    for (const q of ['position', 'normal', 'aDirt']) g.attributes[q].needsUpdate = true;
+    world.removeCollider(T.col, true); T.col = world.createCollider(R.ColliderDesc.heightfield(CELLS, CELLS, F, { x: TILE, y: 1, z: TILE }).setTranslation(X0 + (a + 0.5) * TILE, 0, Z0 + (b + 0.5) * TILE).setFriction(0.95));
+  }
+
+  clear() {
+    if (!this.touched) return; this.touched = false; this.h.fill(0); this.dirt.fill(0); this.dirty.clear();
+    this.tiles.forEach((T, k) => { if (!T.mesh) return; this.scene.remove(T.mesh); T.mesh.geometry.dispose(); T.mesh = null; this.mask.image.data[k] = 0; this.world.removeCollider(T.col, false); this.flat(k); }); this.mask.needsUpdate = true;
+  }
+}
+Terrain.AREA = [X0, Z0, TX * TILE, TZ * TILE, TX, TZ];

@@ -1,0 +1,284 @@
+// Отрисовка здания и его обломков (BatchedMesh постранично) плюс остекление.
+
+import * as THREE from 'three';
+import { elementMesh, clusterMesh, boxesMesh } from '../destruction/geometry.js';
+import { LightVolume } from './LightVolume.js';
+import { Batch } from './batch.js';
+import { hash } from '../core/math.js';
+import { L } from '../world/layers.js';
+import { SNOW, LAMP, BOUNCE } from './mood.js';
+
+const PARS = /* glsl */`
+flat varying vec3 vTint; flat varying float vLayer; flat varying float vKind; flat varying float vChar;
+varying float vEdge; varying vec2 vTuv; varying vec3 vRest; varying vec3 vVisP; varying vec3 vWN; varying float vUp;
+`;
+const FPARS = /* glsl */`
+uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform vec2 uScale[20];
+uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick, uSnow, uLamp; uniform vec3 uBounce;
+vec3 gNrm; float gVis; float gPit; vec3 gGlow;
+float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
+// сколы: отбитые пятна отделки и выбоины от осколков. >0 — внутри, величина растёт от кромки вглубь
+float chips(vec2 u, float a){
+  float f=n2(u*1.5)*.60+n2(u*4.7+7.)*.27+n2(u*19.+3.)*.13;
+  float q=(a*1.22-.13-f)*.6, m=9.;
+  if(a<.3) q=-1.;
+  vec2 g=u*6.5, c0=floor(g);
+  for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ vec2 c=c0+vec2(i,j); float k=h2(c+11.7); if(k>a*1.5) continue;
+    vec2 o=c+.2+.6*vec2(h2(c+1.3),h2(c+4.1)), d=g-o; float r=.07+.30*pow(h2(c+2.7),3.); float w=atan(d.y,d.x);
+    m=min(m, length(d)-r*(1.+.28*sin(w*3.+k*40.)+.18*sin(w*7.+k*90.))); }
+  return max(q, -m*.42);
+}
+`;
+
+/** Общий материал здания: слой текстуры, трещины, сколы, копоть и затенение берутся из атрибутов и объёмов. */
+export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
+  const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
+  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uSnow: SNOW, uLamp: LAMP, uBounce: BOUNCE, ...volume.uniforms() };
+  mat.userData.uniforms = uni;
+  mat.onBeforeCompile = (sh) => {
+    Object.assign(sh.uniforms, uni);
+    sh.vertexShader = sh.vertexShader
+      .replace('#include <common>', `#include <common>\nattribute vec4 aSurf; attribute vec2 aEdge; uniform mat4 uInvB;${PARS}`)
+      .replace('#include <project_vertex>', /* glsl */`#include <project_vertex>
+        vLayer = floor(aSurf.w*255.+.5); vEdge = aEdge.x*2.; vKind = aEdge.y*4.; vTuv = uv; vChar = 0.;
+        vTint = aSurf.rgb*aSurf.rgb;
+        vRest = position;
+        #ifdef USE_BATCHING_COLOR
+          vRest += vColor.rgb; vChar = 1. - vColor.a;
+        #endif
+        mat4 mm = modelMatrix;
+        #ifdef USE_BATCHING
+          mm = mm * batchingMatrix;
+        #endif
+        vWN = mat3(mm) * normal; vUp = normal.y;
+        vVisP = (uInvB * (mm * vec4(position,1.) + vec4(vWN*.3,0.))).xyz;`);
+    sh.fragmentShader = sh.fragmentShader
+      .replace('#include <common>', `#include <common>\n${PARS}${FPARS}`)
+      .replace('#include <color_fragment>', '')
+      .replace('#include <map_fragment>', /* glsl */`
+        float lay = vLayer; int li = int(lay + .5); gPit = 0.; gGlow = vec3(0.);
+        vec3 macro = texture(uAlbedo, vec3(vRest.xy*.083 + vRest.z*.061, 0.)).rgb;
+        float mac = macro.g;                                        // крупная неоднородность ~0.55..0.8
+        float fine = texture(uAlbedo, vec3(vTuv*1.7, 1.)).g;        // мелкий шум из текстуры скола
+        vec2 dmg = texture(uSoot, (vRest - uVolMin)*uSootInv).rg;   // копоть и сколы
+        vec3 tint = vTint; float lip = 1., raw = 0.;
+        bool inner = li >= 5 && li <= 8, outer = li == 2 || li == 3 || li == 0, wood = li == 12 || li == 9;
+        // у кромки излома отделка отбита — видно тело стены
+        if (vKind > 2.5 && vEdge < .012 + .10*max(0., fine - .42)) { lay = uBrick > .5 && li != 0 ? 19. : 1.; li = int(lay); tint = vec3(1.); }
+        else if (dmg.g > .015 && (inner || outer || wood || li == 10 || li == 4)) {
+          float q = chips(vTuv, dmg.g), fq = fwidth(q) + 1e-5;
+          raw = smoothstep(-fq, fq, q);
+          if (raw > .0) {
+            lip = mix(1., mix(.50, 1., smoothstep(0., .035, q)), raw);
+            gPit = -raw*.022*smoothstep(0., .05, q);
+            if (raw > .5) {
+              if (wood) tint *= vec3(1.9,1.7,1.4);
+              else if (inner) { // под обоями штукатурка, под ней кирпич или бетон
+                float deep = step(.085 + .05*(fine-.5), q);
+                if (deep > .5) { lay = uBrick > .5 ? 4. : 1.; tint = uBrick > .5 ? vec3(.95,.88,.82) : vec3(1.); } else { lay = 0.; tint = vec3(1.10,1.04,.93); }
+                lip *= mix(.6, 1., smoothstep(.0, .012, abs(q - .085 - .05*(fine-.5))));
+              } else { lay = li == 3 || li == 4 ? 19. : li == 0 ? 1. : q < .06 ? 0. : 1.; tint = li == 3 ? vec3(1.1,.92,.80) : vec3(1.); }
+              li = int(lay);
+            }
+          } else lip = 1. + .28*(1. - smoothstep(0., .03, -q))*float(inner); // рваный светлый край обоев
+        }
+        float soot = smoothstep(.10, .85, dmg.r*1.15 + (fine - .5)*.55*step(.02, dmg.r)), singe = 0., ash = 1., bare = 0.;
+        if (soot > .0 && (li == 6 || li == 7)) { // обои сгорают: голая закопчённая штукатурка, на ней обугленные клочья, вокруг бурый ожог
+          float f = n2(vTuv*vec2(3.1, 1.2) + 9.)*.52 + n2(vTuv*vec2(11., 4.3) + 3.)*.30 + n2(vTuv*37.)*.18, q = min(soot*1.25, .88) - .20 - f, fq = fwidth(q) + 1e-5;
+          bare = smoothstep(-fq, fq, q); gPit = -bare*.009*smoothstep(0., .025, q);
+          if (bare > .5) { lay = 0.; li = 0; raw = 1.; tint = vec3(1.06,.99,.88); lip = mix(.45, 1., smoothstep(0., .05, q)); }
+          else singe = smoothstep(-.34, -.01, q);
+        }
+        vec2 tuv = vTuv * uScale[li];
+        vec4 ta = texture(uAlbedo, vec3(tuv, lay)); ta.rgb *= ta.rgb;
+        vec4 tn = texture(uNormal, vec3(tuv, lay));
+        if (li == ${L.METAL}) ta.rgb = mix(vec3(.72,.71,.70), ta.rgb, .40 + .60*smoothstep(.66, .84, n2(vRest.xy*.9 + vRest.z*.7)*.8 + fine*.3)); // ржавчина пятнами кое-где, а не на каждом холодильнике
+        vec3 col = ta.rgb; if (li != 1) col *= tint;
+        if (li == 1) { // в бетоне на изломе виден щебень: камешки 1–3 см разного цвета, часть выпала и оставила лунки
+          vec2 gp = vTuv*38.; float gf = 1. - smoothstep(.25, .8, max(fwidth(gp.x), fwidth(gp.y)));
+          if (gf > 0.) { vec2 gi = floor(gp), gq = fract(gp); float d1 = 9., id = 0.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 o = vec2(x, y), c = gi + o; float h = h2(c); vec2 r = o + vec2(h, h2(c + 7.3))*.8 + .1 - gq; float d = dot(r, r)/(.10 + .30*h2(c + 3.1)); if (d < d1) { d1 = d; id = h; } }
+            float st = (1. - smoothstep(.45, .8, d1))*step(.30, id)*gf, hole = (1. - smoothstep(.4, .7, d1))*(1. - step(.16, id))*gf;
+            vec3 gc = id < .5 ? vec3(.30,.285,.27) : id < .68 ? vec3(.42,.34,.285) : id < .86 ? vec3(.24,.25,.27) : vec3(.50,.48,.45);
+            col = mix(col, gc*mix(.75, 1.15, fract(id*57.)), st*.85); col *= 1. - .55*hole; gPit += (st*.35 - hole*.6)*.012*max(0., 1. - d1); } }
+        if (li == 2 && raw < .5) { // выпавшие плитки: случайные по всему фасаду, а не повтор текстуры
+          vec2 tq = vTuv*20., tf = abs(fract(tq) - .5); float patchy = n2(vTuv*.9);
+          float gone = step(.9975 - .03*smoothstep(.62, .9, patchy), h2(floor(tq) + 3.)) * step(max(tf.x, tf.y), .47) * (1. - smoothstep(.5, 1.1, max(fwidth(tq.x), fwidth(tq.y))));
+          col = mix(col, vec3(.21,.20,.185)*mix(.8,1.2,fine), gone); }
+        col *= lip;
+        float rgh = mix(ta.a, .95, raw);
+        col *= mix(.90, 1.10, smoothstep(.45, .61, mac));
+        if (outer) { // потёки и грязь
+          float s = texture(uAlbedo, vec3(vRest.x*.55 + vRest.z*.55, vRest.y*.035, 0.)).g;
+          col *= mix(.87, 1.05, smoothstep(.45, .58, s));
+          col *= mix(.62, 1., smoothstep(-.1, 1.5, vRest.y + s));
+        }
+        float fw = fwidth(vEdge) + 1e-5;
+        if (vKind > 1.5 && vKind < 2.5) { // межпанельный шов, промазанный мастикой
+          float w = .030 + .03*(fine - .4);
+          float k = 1. - smoothstep(w, w + max(fw, .006), vEdge); k *= min(1., w/fw);
+          col = mix(col, vec3(.085,.083,.08), k*.86); rgh = mix(rgh, .9, k);
+        } else if (vKind > .02 && vKind <= 1.) { // трещина
+          float w = .0015 + .0085*vKind*smoothstep(.35,.75,fine);
+          float k = (1. - smoothstep(w, w + max(fw, .002), vEdge)) * min(1., (w + .003)/fw);
+          col *= 1. - .88*k;
+        }
+        float ch = vChar*1.25 - (1. - vChar)*.35*fine*step(.01, vChar);
+        if (inner) ash = .93 - .34*smoothstep(.42, .72, n2(vTuv*1.15 + 5.)*.65 + n2(vTuv*4.9)*.35); // копоть лежит пятнами, кое-где выгорела до светлого
+        else ash = .93;
+        col = mix(col, col*vec3(.58,.40,.24), smoothstep(0., .45, singe)); col = mix(col, vec3(.020,.016,.013), smoothstep(.55, .95, singe)); // ожог и чёрная кайма
+        soot = max(soot*ash, clamp(ch, 0., 1.)*.93);
+        col = mix(col, vec3(.018,.016,.015), soot); rgh = mix(rgh, .97, soot);
+        // тлеющие угли, пока вещь ещё горит
+        if (vChar > .2 && vChar < .99) { float e = smoothstep(.60, .72, n2(vTuv*21.)*.6 + n2(vTuv*55.)*.4 + (vChar-.6)*.35); gGlow = vec3(1.,.20,.03)*e*3.2; }
+        gVis = texture(uVis, (vVisP - uVolMin)*uVisInv).r;
+        gVis *= mix(.72, 1., tn.b);
+        if (uSnow > .5 && vUp > .5 && vKind < 2.5) { // снег лежит на крыше, козырьках и отливах, но не на изломах
+          float sn = smoothstep(.55, .85, vUp)*smoothstep(.55, .9, gVis)*(1. - soot)*(1. - raw)*smoothstep(.25, .45, fine + gVis*.2); col = mix(col, vec3(.80,.84,.90), sn); rgh = mix(rgh, .8, sn); }
+        if (uLamp > 0. && inner || uLamp > 0. && (li == 9 || li >= 12)) { // вечером в комнатах горит свет
+          float s = mod(vRest.x, 15.4), rm = s < 3.2 ? 0. : s < 6.4 ? 1. : s < 9. ? 2. : s < 12.2 ? 3. : 4., fl = floor((vRest.y - 1.05 + .1)/2.7);
+          float on = li == 8 ? .8 : step(.42, h2(vec2(rm + floor(vRest.x/15.4)*5. + uBrick*50. + step(0., vRest.z)*17., fl*7. + 3.)));
+          float hc = fract((vRest.y - 1.05)/2.7); gGlow += col*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*(1. - soot)*(.35 + .65*hc)*1.15; }
+        diffuseColor.rgb = col;`)
+      .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rgh;')
+      .replace('#include <normal_fragment_maps>', /* glsl */`
+        { vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 s0 = dFdx(vTuv), s1 = dFdy(vTuv);
+          vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
+          if (raw > 0. || gPit != 0.) { // рельеф скола
+            float hx = dFdx(gPit), hy = dFdy(gPit), dd = dot(q0, q1p); vec3 g = sign(dd)*(hx*q1p + hy*q0p)*faceDirection;
+            normal = normalize(mix(normal, normalize(abs(dd)*normal - g), .8)); }
+          vec3 T = q1p*s0.x + q0p*s1.x, B = q1p*s0.y + q0p*s1.y; float det = max(dot(T,T), dot(B,B)); float sc = det == 0. ? 0. : inversesqrt(det)*faceDirection;
+          vec2 nn = (tn.xy*2. - 1.)*1.15; nn *= 1. - .75*soot;
+          normal = normalize(T*sc*nn.x + B*sc*nn.y + normal*sqrt(max(.05, 1. - dot(nn,nn)))); }`)
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gGlow;')
+      .replace('#include <lights_fragment_maps>', /* glsl */`#include <lights_fragment_maps>
+        iblIrradiance *= gVis; radiance *= gVis*gVis;
+        iblIrradiance += vec3(.055,.052,.048)*(1. - gVis) + uBounce*gVis*(1. - gVis);`);
+  };
+  return mat;
+}
+
+/** Солнце в стекле: яркость блика ограничена, иначе свечение раздувает его в шар на пол-окна. */
+export const softSun = (src) => src.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(9., 8.2, 7.));');
+
+const TEETH = 5;
+/** Осколки, оставшиеся в раме: зубья по контуру с рваной дырой посередине. */
+function teeth(seed) {
+  const pos = [], n = 18, at = (i) => { const t = (i / n) * 4, s = Math.floor(t) % 4, f = (t % 1) - 0.5; return [[f, -0.5], [0.5, f], [-f, 0.5], [-0.5, -f]][s]; };
+  for (let i = 0; i < n; i++) {
+    const a = at(i), b = at(i + 1), k = hash(i, seed, 3), d = hash(i, seed, 9);
+    if (k < 0.3) continue;
+    const c = 0.10 + 0.62 * d * d, m = [(a[0] + b[0]) / 2 + (hash(i, seed, 5) - 0.5) * 0.12, (a[1] + b[1]) / 2 + (hash(i, seed, 6) - 0.5) * 0.12];
+    pos.push(a[0], a[1], 0, b[0], b[1], 0, m[0] * (1 - c), m[1] * (1 - c), 0);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
+}
+
+export class BuildingView {
+  constructor(building, tex, scene) {
+    this.b = building;
+    this.volume = new LightVolume(building);
+    this.matrix = new THREE.Matrix4().makeRotationY(building.yaw).setPosition(...building.pos);
+    this.material = makeBuildingMaterial(tex, this.volume, this.matrix.clone().invert(), building.brick);
+    const first = building.elements.map((el) => [el, elementMesh(el)]);
+    this.batch = new Batch(scene, this.material, Math.round(first.reduce((s, [, d]) => s + d.count, 0) * 1.35 + building.props.length * 400));
+    this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.one = new THREE.Vector3(1, 1, 1);
+    this.elIds = new Map(); this.bodyIds = new Map();
+    for (const [el, d] of first) this.element(el, d);
+    this.buildGlass(scene);
+  }
+
+  upload(data, prev, origin, char) {
+    if (prev != null) this.batch.drop(prev);
+    return data.count ? this.batch.add(data, origin, char) : null;
+  }
+
+  element(el, data = elementMesh(el)) {
+    const h = this.upload(data, this.elIds.get(el), [0, 0, 0]);
+    if (h) { this.batch.matrix(h, this.matrix); this.elIds.set(el, h); } else this.elIds.delete(el);
+    this.volume.changed(el);
+  }
+
+  cluster(k) {
+    const h = this.upload(clusterMesh(k), this.bodyIds.get(k), k.origin);
+    if (h) { this.bodyIds.set(k, h); this.place(k, h); } else this.bodyIds.delete(k);
+  }
+
+  prop(p) {
+    const h = this.upload(boxesMesh(p.boxes), this.bodyIds.get(p), [-50, 0, 0], p.char || 0);
+    this.bodyIds.set(p, h);
+    this.place(p, h);
+  }
+
+  /** Обуглить предмет: 0 — цел, 0..1 — горит и тлеет, 1 — потух. */
+  char(p, k) { const h = this.bodyIds.get(p); p.char = k; if (h) this.batch.char(h, k); }
+
+  place(obj, h) {
+    const t = obj.body.translation(), q = obj.body.rotation();
+    this.m4.compose(this.v.set(t.x, t.y, t.z), this.q.set(q.x, q.y, q.z, q.w), this.one);
+    this.batch.matrix(h, this.m4);
+  }
+
+  remove(obj) {
+    const h = this.bodyIds.get(obj);
+    if (h) { this.batch.drop(h); this.bodyIds.delete(obj); }
+  }
+
+  /** Обновить матрицы движущихся тел. Возвращает true, если что-то сдвинулось. */
+  sync() {
+    let moved = false;
+    for (const [o, h] of this.bodyIds) {
+      if (o.ghost || o.frozen || o.dormant || o.body.isSleeping()) { if (o._still || o.ghost) continue; o._still = true; } else o._still = false;
+      this.place(o, h);
+      moved = true;
+    }
+    return moved;
+  }
+
+  buildGlass(scene) {
+    const panes = [];
+    for (const el of this.b.elements) for (const g of el.glass) panes.push(g);
+    // отражение складывается со сценой (One), а сама плёнка стекла лишь чуть глушит то, что за ней;
+    // ior завышен намеренно: двойная рама отражает примерно вчетверо сильнее одной поверхности
+    const mat = new THREE.MeshPhysicalMaterial({ color: 0x0d1412, roughness: 0.03, metalness: 0, ior: 2.1, transparent: true, envMapIntensity: 1.1, side: THREE.DoubleSide, depthWrite: false,
+      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
+    mat.onBeforeCompile = (sh) => {
+      sh.fragmentShader = softSun(sh.fragmentShader).replace('#include <opaque_fragment>', `
+        float fr = pow(1. - abs(dot(normal, normalize(vViewPosition))), 3.);
+        diffuseColor.a = mix(.28, .95, fr);
+        #include <opaque_fragment>`);
+    };
+    const mesh = this.glass = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, Math.max(1, panes.length));
+    this.teeth = Array.from({ length: TEETH }, (_, i) => { const t = new THREE.InstancedMesh(teeth(i * 7 + 1), mat, Math.max(1, Math.ceil(panes.length / 2))); t.count = 0; t.slots = []; return t; });
+    const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    panes.forEach((g, i) => {
+      g.index = i;
+      // стёкла старых рам чуть перекошены — отражения живее
+      e.set((Math.random() - 0.5) * 0.02, (g.axis === 'x' ? Math.PI / 2 : 0) + (Math.random() - 0.5) * 0.03, 0);
+      m.compose(new THREE.Vector3(...g.c), q.setFromEuler(e), new THREE.Vector3(g.w, g.h, 1));
+      mesh.setMatrixAt(i, m.premultiply(this.matrix));
+    });
+    for (const o of [mesh, ...this.teeth]) { o.frustumCulled = false; o.renderOrder = 2; scene.add(o); }
+  }
+
+  /** Разбить стекло. jag — оставить в раме зубья. */
+  breakGlass(g, jag) {
+    const M = this.glass;
+    if (jag) {
+      const T = this.teeth[g.index % TEETH], i = T.slots.pop() ?? (T.count < T.instanceMatrix.count ? T.count++ : -1);
+      if (i >= 0) { M.getMatrixAt(g.index, this.m4); T.setMatrixAt(i, this.m4); T.instanceMatrix.needsUpdate = true; g.tooth = [T, i]; }
+    }
+    M.setMatrixAt(g.index, this.m4.makeScale(0, 0, 0)); M.instanceMatrix.needsUpdate = true;
+  }
+  dropTeeth(g) {
+    if (!g.tooth) return; const [T, i] = g.tooth; g.tooth = null;
+    T.setMatrixAt(i, this.m4.makeScale(0, 0, 0)); T.instanceMatrix.needsUpdate = true; T.slots.push(i);
+  }
+
+  dispose(scene) {
+    this.batch.dispose(); this.material.dispose();
+    for (const o of [this.glass, ...this.teeth]) { scene.remove(o); o.geometry.dispose(); o.dispose(); }
+    this.glass.material.dispose();
+    this.volume.tex.dispose(); this.volume.sootTex.dispose();
+  }
+}

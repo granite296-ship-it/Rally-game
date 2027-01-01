@@ -1,0 +1,175 @@
+// Настройки: схема, пресеты графики, определение устройства, сохранение.
+
+import { KIT } from './arsenal.js';
+
+const KEY = 'khr.settings.2', OLD = 'khr.settings.1';
+const store = {
+  get() {
+    try {
+      const v = JSON.parse(localStorage.getItem(KEY)); if (v) return v;
+      // уровни графики поменяли смысл, поэтому из прошлой версии берём всё, кроме них
+      const o = JSON.parse(localStorage.getItem(OLD)); if (!o) return null;
+      for (const k of [...PRESET_KEYS, 'preset', 'autoRes', 'round']) delete o[k]; return o;
+    } catch { return null; }
+  },
+  set(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* хранилище недоступно — живём без него */ } },
+};
+
+export const isTouch = matchMedia('(pointer: coarse)').matches && !matchMedia('(pointer: fine)').matches;
+const dpr = Math.max(1, window.devicePixelRatio || 1);
+export const RES_MAX = dpr < 1.6 ? 150 : 100;
+/** Доля родного разрешения экрана, дающая нужное число точек на css-пиксель. */
+const res = (px) => Math.min(RES_MAX, Math.max(25, Math.round((Math.min(px, dpr) / dpr) * 20) * 5));
+
+// Что стоит за каждым уровнем
+// every — раз в сколько кадров перерисовывать тени, пока что-то движется
+export const SHADOW = [{ res: 1024, half: 32, every: 3 }, { res: 2048, half: 40, every: 2 }, { res: 2560, half: 44, every: 2 }, { res: 4096, half: 52, every: 1 }];
+// res — во сколько раз дым рисуется мельче картинки
+export const SMOKE = [{ limit: 900, mult: 0.55, puff: 512, res: 0.4 }, { limit: 1800, mult: 0.8, puff: 1024, res: 0.5 }, { limit: 3000, mult: 1, puff: 1024, res: 0.5 }, { limit: 5500, mult: 1.5, puff: 2048, res: 0.6 }];
+export const DEBRIS = [{ live: 450, bodies: 240, awake: 90 }, { live: 800, bodies: 380, awake: 140 }, { live: 1200, bodies: 520, awake: 200 }, { live: 1800, bodies: 800, awake: 340 }];
+// сколько мусора остаётся лежать: bits — мелочь, lumps — куски бетона
+export const LITTER = [[3e3, 300], [8e3, 700], [2e4, 1500], [4e4, 3000], [8e4, 6000], [Infinity, Infinity]].map(([bits, lumps]) => ({ bits, lumps }));
+export const DUST = [0.06, 0.3, 0.7, 1.3];
+export const GRASS = [0, 12000, 28000, 80000];
+export const TEX = [256, 512, 1024];
+export const REFLECT = [0, 0.35, 0.65];
+
+export const PRESETS = {
+  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, smoke: 0, debris: 0, litter: 0, tex: 0, grass: 0, bloom: true, smaa: false, film: true },
+  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, smoke: 1, debris: 1, litter: 1, tex: 1, grass: 1, bloom: true, smaa: true, film: true },
+  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, smoke: 2, debris: 2, litter: 3, tex: 2, grass: 2, bloom: true, smaa: true, film: true },
+  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, smoke: 3, debris: 3, litter: 4, tex: 2, grass: 3, bloom: true, smaa: true, film: true },
+};
+const PRESET_KEYS = Object.keys(PRESETS.low);
+
+const LVL = ['Низко', 'Средне', 'Высоко', 'Ультра'].map((t, v) => ({ v, t }));
+const pct = (v) => `${Math.round(v)} %`;
+
+/** Описание экрана настроек: из него строится меню. only: 'touch' | 'desktop' */
+export const SCHEMA = [
+  { id: 'rpg', title: 'Оружие', items: [
+    { k: 'fuse', label: 'Взрыватель бомб', hint: 'С задержкой бомба пробивает перекрытия и рвётся внутри дома', type: 'seg', opts: [{ v: 0, t: 'Сразу' }, { v: 1, t: 'С задержкой' }] },
+    { k: 'power', label: 'Мощность взрыва', type: 'range', min: 50, max: 300, step: 10, fmt: pct },
+    { k: 'salvo', label: 'Гранат за выстрел', type: 'seg', opts: [1, 3, 5].map((v) => ({ v, t: `${v}` })) },
+    { k: 'reload', label: 'Перезарядка', type: 'range', min: 0, max: 4, step: 0.1, fmt: (v) => (v ? `${v.toFixed(1).replace('.', ',')} с` : 'нет') },
+    { k: 'auto', label: 'Стрелять, пока держишь', type: 'switch' },
+    { k: 'flames', label: 'Пожары', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редко' }, { v: 2, t: 'Обычно' }, { v: 3, t: 'Ад' }] },
+    { k: 'rspeed', label: 'Скорость гранаты', type: 'range', min: 30, max: 200, step: 10, fmt: pct },
+    { k: 'spread', label: 'Разброс', type: 'range', min: 0, max: 300, step: 10, fmt: pct },
+    { k: 'drop', label: 'Граната падает по дуге', type: 'switch' },
+  ] },
+  { id: 'world', title: 'Мир', items: [
+    { k: 'season', label: 'Сезон', type: 'seg', wide: true, opts: [{ v: 0, t: 'Осень' }, { v: 1, t: 'Лето' }, { v: 2, t: 'Зима' }] },
+    { k: 'time', label: 'Время суток', hint: 'Ночью светят окна, фонари и фонарик в руке', type: 'seg', wide: true, opts: [{ v: 0, t: 'День' }, { v: 1, t: 'Закат' }, { v: 2, t: 'Ночь' }] },
+    { k: 'fall', label: 'Снег, пух, листопад', type: 'switch' },
+  ] },
+  { id: 'gfx', title: 'Графика', items: [
+    { k: 'preset', label: 'Качество', type: 'seg', wide: true, opts: [{ v: 'low', t: 'Низкое' }, { v: 'mid', t: 'Среднее' }, { v: 'high', t: 'Высокое' }, { v: 'ultra', t: 'Ультра' }] },
+    { k: 'res', label: 'Разрешение', type: 'range', min: 25, max: RES_MAX, step: 5, note: 'px' },
+    { k: 'autoRes', label: 'Держать частоту', hint: 'Если не хватает скорости, ненадолго упадёт чёткость или число обломков', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 30, t: '30' }, { v: 60, t: '60' }, { v: 120, t: '120' }] },
+    { k: 'shadow', label: 'Тени', type: 'seg', opts: LVL },
+    { k: 'ao', label: 'Затенение в углах', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Лёгкое' }, { v: 2, t: 'Полное' }] },
+    { k: 'mirror', label: 'Отражения в лужах', type: 'seg', opts: [{ v: 0, t: 'Небо' }, { v: 1, t: 'Двор' }, { v: 2, t: 'Двор, чётко' }] },
+    { k: 'tex', label: 'Текстуры', type: 'seg', opts: [{ v: 0, t: 'Низко' }, { v: 1, t: 'Средне' }, { v: 2, t: 'Высоко' }] },
+    { k: 'smoke', label: 'Качество дыма', type: 'seg', opts: LVL },
+    { k: 'dust', label: 'Пыль', hint: 'Сколько пыли поднимают обломки', type: 'seg', opts: [{ v: 0, t: 'Почти нет' }, { v: 1, t: 'Мало' }, { v: 2, t: 'Средне' }, { v: 3, t: 'Много' }] },
+    { k: 'debris', label: 'Обломки в движении', hint: 'Сколько кусков честно падает и сталкивается', type: 'seg', opts: LVL },
+    { k: 'litter', label: 'Мусор на земле', hint: 'Сколько осколков остаётся навсегда. Когда место кончается, редеют самые плотные кучи', type: 'range', min: 0, max: 5, step: 1, fmt: (v) => ['3 тыс.', '8 тыс.', '20 тыс.', '40 тыс.', '80 тыс.', 'без лимита'][v] },
+    { k: 'grass', label: 'Трава', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редкая' }, { v: 2, t: 'Густая' }, { v: 3, t: 'Ультра' }] },
+    { k: 'smaa', label: 'Сглаживание', type: 'switch' },
+    { k: 'bloom', label: 'Свечение огня и солнца', type: 'switch' },
+    { k: 'film', label: 'Зерно и виньетка', type: 'switch' },
+    { k: 'bright', label: 'Яркость', type: 'range', min: 60, max: 160, step: 5, fmt: pct },
+    { k: 'perf', label: 'Счётчик кадров', type: 'switch' },
+  ] },
+  { id: 'cam', title: 'Камера', items: [
+    { k: 'shake', label: 'Тряска от взрывов и обвалов', hint: 'На нуле камера не дёргается совсем, и взрывная волна не толкает', type: 'range', min: 0, max: 200, step: 10, fmt: (v) => (v ? pct(v) : 'выкл') },
+    { k: 'recoil', label: 'Отдача гранатомёта', type: 'range', min: 0, max: 200, step: 10, fmt: (v) => (v ? pct(v) : 'выкл') },
+    { k: 'daze', label: 'Контузия от близкого взрыва', hint: 'Двоится в глазах, звенит в ушах', type: 'switch' },
+    { k: 'fov', label: 'Угол обзора', type: 'range', min: 50, max: 90, step: 1, fmt: (v) => `${v}°` },
+  ] },
+  { id: 'ctl', title: 'Управление', items: [
+    { k: 'sens', label: 'Чувствительность', type: 'range', min: 20, max: 300, step: 5, fmt: pct },
+    { k: 'aimSens', label: 'Чувствительность в прицеле', type: 'range', min: 20, max: 300, step: 5, fmt: pct },
+    { k: 'invert', label: 'Обратная вертикаль', type: 'switch' },
+    { k: 'gyro', label: 'Наводка наклоном', hint: 'Поворачивай телефон, чтобы доводить прицел', type: 'seg', only: 'touch', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'В прицеле' }, { v: 2, t: 'Всегда' }] },
+    { k: 'gyroSens', label: 'Сила наклона', type: 'range', min: 20, max: 300, step: 10, fmt: pct, only: 'touch' },
+    { k: 'btn', label: 'Размер кнопок', type: 'range', min: 70, max: 150, step: 5, fmt: pct, only: 'touch' },
+    { k: 'btnA', label: 'Заметность кнопок', type: 'range', min: 20, max: 100, step: 5, fmt: pct, only: 'touch' },
+    { k: 'fire2', label: 'Вторая кнопка огня слева', type: 'switch', only: 'touch' },
+    { k: 'vibro', label: 'Вибрация', type: 'switch', only: 'touch' },
+    { k: 'full', label: 'На весь экран при старте', type: 'switch', only: 'touch' },
+  ] },
+  { id: 'snd', title: 'Звук', items: [
+    { k: 'vol', label: 'Громкость', type: 'range', min: 0, max: 100, step: 5, fmt: pct },
+    { k: 'amb', label: 'Ветер и вороны', type: 'range', min: 0, max: 100, step: 5, fmt: pct },
+    { k: 'siren', label: 'Сирена вдалеке', hint: 'После тяжёлой бомбы где-то за кварталом воет сирена', type: 'switch' },
+  ] },
+];
+
+const COMMON = {
+  autoRes: 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
+  sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
+  vol: 85, amb: 60, siren: false, dust: 1,
+  slots: KIT, slot: 0, fuse: 1, daze: true, season: 0, time: 0, fall: true,
+  power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
+};
+
+/** Какой пресет потянет устройство. gl нужен, чтобы узнать видеочип. */
+export function detectPreset(gl) {
+  let gpu = '';
+  try { const e = gl.getExtension('WEBGL_debug_renderer_info'); gpu = String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER)); } catch { /* скрыто */ }
+  if (/swiftshader|llvmpipe|software|basic render/i.test(gpu)) return 'low';
+  if (isTouch) {
+    const ad = /adreno\D*(\d{3})/i.exec(gpu);
+    if (ad) return +ad[1] >= 740 ? 'high' : +ad[1] >= 650 ? 'mid' : 'low';
+    if (/immortalis|xclipse 9|apple gpu/i.test(gpu)) return 'high';
+    return 'mid';
+  }
+  if (/RTX|RX (6|7|9)\d{3}|Apple M|Arc/i.test(gpu)) return 'ultra';
+  if (/Intel/i.test(gpu)) return 'mid';
+  return 'high';
+}
+
+/** Флажок «идёт игра»: остался поднятым — значит, страница умерла, а не закрылась. */
+export const alive = {
+  get dead() { try { const t = +localStorage.getItem('khr.run'); return t > 0 && Date.now() - t < 36e5; } catch { return false; } },
+  set(on) { try { if (on) localStorage.setItem('khr.run', Date.now()); else localStorage.removeItem('khr.run'); } catch { /* без хранилища */ } },
+};
+
+export class Settings {
+  constructor(gl, forced) {
+    const auto = detectPreset(gl), saved = store.get();
+    this.auto = auto;
+    this.v = { ...COMMON, ...PRESETS[auto], preset: auto };
+    if (saved) for (const k of Object.keys(this.v)) if (typeof saved[k] === typeof this.v[k]) this.v[k] = saved[k];
+    if (PRESETS[forced]) Object.assign(this.v, PRESETS[forced], { preset: forced });
+    this.v.res = Math.min(RES_MAX, Math.max(25, this.v.res));
+    this.subs = [];
+  }
+  onChange(fn) { this.subs.push(fn); }
+  set(k, val) {
+    const ch = new Set([k]);
+    this.v[k] = val;
+    if (k === 'preset') { Object.assign(this.v, PRESETS[val]); PRESET_KEYS.forEach((q) => ch.add(q)); }
+    else if (PRESET_KEYS.includes(k)) {
+      this.v.preset = Object.keys(PRESETS).find((p) => PRESET_KEYS.every((q) => PRESETS[p][q] === this.v[q])) || 'custom';
+      ch.add('preset');
+    }
+    store.set(this.v);
+    for (const f of this.subs) f(ch);
+  }
+  /** Прошлый запуск оборвался посреди игры (телефону не хватило памяти): сбавить то, что ест больше всего. */
+  lighten() {
+    const v = this.v, was = `${v.shadow}${v.tex}${v.smoke}${v.debris}${v.mirror}`;
+    v.shadow = Math.max(0, v.shadow - 1); v.tex = Math.max(0, v.tex - 1); v.smoke = Math.max(0, v.smoke - 1); v.debris = Math.max(0, v.debris - 1); v.mirror = Math.max(0, v.mirror - 1);
+    v.preset = Object.keys(PRESETS).find((p) => PRESET_KEYS.every((q) => PRESETS[p][q] === v[q])) || 'custom'; store.set(v);
+    return was !== `${v.shadow}${v.tex}${v.smoke}${v.debris}${v.mirror}`;
+  }
+  reset() {
+    Object.assign(this.v, COMMON, PRESETS[this.auto], { preset: this.auto });
+    store.set(this.v);
+    const all = new Set(Object.keys(this.v));
+    for (const f of this.subs) f(all);
+  }
+}

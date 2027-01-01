@@ -1,0 +1,156 @@
+// Объёмное затенение: сколько света неба доходит в каждую точку здания (сетка 0.5 м).
+// Свет диффундирует через окна и пробоины, стены его блокируют. Пересчитывается после разрушений.
+// Второй, более мелкий объём хранит копоть от взрывов.
+
+import * as THREE from 'three';
+import { pointInPoly } from '../destruction/poly.js';
+import { hash } from '../core/math.js';
+
+const H = 0.5, SH = 0.25, BOUNCE = 0.78;
+
+function vol(data, x, y, z, format = THREE.RedFormat) {
+  const t = new THREE.Data3DTexture(data, x, y, z);
+  t.format = format; t.type = THREE.UnsignedByteType;
+  t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1;
+  t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping;
+  t.needsUpdate = true;
+  return t;
+}
+
+export class LightVolume {
+  constructor(b) {
+    this.b = b;
+    const s = b.size;
+    this.min = [-2, -0.5, -s.depth - 2];
+    this.n = [Math.ceil((s.len + 4) / H), Math.ceil((s.height + 2) / H), Math.ceil((s.depth * 2 + 4) / H)];
+    const N = this.n[0] * this.n[1] * this.n[2];
+    this.val = new Float32Array(N).fill(1);
+    this.block = [new Uint8Array(N), new Uint8Array(N), new Uint8Array(N)]; // грань между i и i+1 по оси
+    this.out = new Uint8Array(N);
+    this.tex = vol(this.out, ...this.n);
+    this.faces = new Map();
+    this.dirty = new Set();
+    this.sweeps = 0; this.wait = 0;
+    for (const el of b.elements) this.mark(el);
+    // начальное приближение: внутри темно
+    this.each((i, x, y, z) => { if (x > 0 && x < s.len && z > -s.depth && z < s.depth && y < s.height - 0.5) this.val[i] = 0.1; });
+    for (let k = 0; k < 40; k++) this.sweep(k & 1);
+    this.write();
+
+    this.sn = [Math.ceil((s.len + 4) / SH), Math.ceil((s.height + 2) / SH), Math.ceil((s.depth * 2 + 4) / SH)];
+    this.soot = new Uint8Array(this.sn[0] * this.sn[1] * this.sn[2] * 2); // R — копоть, G — сколы отделки
+    this.sootTex = vol(this.soot, ...this.sn, THREE.RGFormat); this.sootWait = 0;
+  }
+
+  each(fn) {
+    const [nx, ny, nz] = this.n, m = this.min;
+    for (let z = 0, i = 0; z < nz; z++) for (let y = 0; y < ny; y++) for (let x = 0; x < nx; x++, i++) fn(i, m[0] + (x + 0.5) * H, m[1] + (y + 0.5) * H, m[2] + (z + 0.5) * H);
+  }
+
+  /** Отметить грани сетки, которые перекрывает элемент. */
+  mark(el) {
+    const old = this.faces.get(el), axis = el.n.findIndex((v) => Math.abs(v) > 0.9);
+    if (axis < 0 || el.kind === 'flight' || el.kind === 'canopy' || el.kind === 'balcony') return;
+    const B = this.block[axis];
+    if (old) for (const i of old) B[i]--;
+    const list = [], n = this.n, st = [1, n[0], n[0] * n[1]];
+    const k = Math.floor((el.o[axis] - this.min[axis]) / H - 0.5);
+    const a = (axis + 1) % 3, c = (axis + 2) % 3;
+    if (k >= 0 && k < n[axis] - 1) {
+      const a0 = Math.max(0, Math.floor((el.lo[a] - this.min[a]) / H)), a1 = Math.min(n[a] - 1, Math.floor((el.hi[a] - this.min[a]) / H));
+      const c0 = Math.max(0, Math.floor((el.lo[c] - this.min[c]) / H)), c1 = Math.min(n[c] - 1, Math.floor((el.hi[c] - this.min[c]) / H));
+      const cells = [...el.cells].filter((q) => !q.cluster), p = [0, 0, 0];
+      p[axis] = el.o[axis];
+      for (let i = a0; i <= a1; i++) for (let j = c0; j <= c1; j++) {
+        p[a] = this.min[a] + (i + 0.5) * H; p[c] = this.min[c] + (j + 0.5) * H;
+        const l = el.toLocal(p);
+        if (cells.some((q) => pointInPoly(q.poly, l[0], l[1], 1e-3))) { const id = k * st[axis] + i * st[a] + j * st[c]; B[id]++; list.push(id); }
+      }
+    }
+    this.faces.set(el, list);
+  }
+
+  sweep(rev) {
+    const [nx, ny, nz] = this.n, v = this.val, [bx, by, bz] = this.block, sy = nx, sz = nx * ny;
+    for (let q = 1; q < nz - 1; q++) {
+      const z = rev ? nz - 1 - q : q;
+      for (let y = 1; y < ny - 1; y++) {
+        let i = z * sz + y * sy + 1;
+        for (let x = 1; x < nx - 1; x++, i++) {
+          let s = 0, w = 6;
+          if (bx[i]) w -= BOUNCE; else s += v[i + 1];
+          if (bx[i - 1]) w -= BOUNCE; else s += v[i - 1];
+          if (by[i]) w -= BOUNCE; else s += v[i + sy];
+          if (by[i - sy]) w -= BOUNCE; else s += v[i - sy];
+          if (bz[i]) w -= BOUNCE; else s += v[i + sz];
+          if (bz[i - sz]) w -= BOUNCE; else s += v[i - sz];
+          v[i] = s / w;
+        }
+      }
+    }
+  }
+
+  write() {
+    const v = this.val, o = this.out;
+    for (let i = 0; i < v.length; i++) o[i] = Math.min(255, (0.04 + 0.96 * Math.pow(v[i], 0.62)) * 255);
+    this.tex.needsUpdate = true;
+  }
+
+  changed(el) { this.dirty.add(el); }
+
+  update(dt) {
+    this.sootWait -= dt;
+    if (this.sootDirty && this.sootWait <= 0) { this.sootDirty = false; this.sootWait = 0.12; this.sootTex.needsUpdate = true; }
+    this.wait -= dt;
+    if (this.dirty.size && this.wait <= 0) {
+      const t0 = performance.now(); for (const el of this.dirty) { this.mark(el); this.dirty.delete(el); if (performance.now() - t0 > 1.5) break; }
+      this.sweeps = 16; this.wait = this.dirty.size ? 0 : 0.2;
+    }
+    if (this.sweeps > 0) {
+      this.sweep(this.sweeps & 1); // по проходу за кадр: свет доходит в комнату за четверть секунды, зато без рывка
+      if (--this.sweeps % 4 === 0) this.write();
+    }
+  }
+
+  /** То же, что sample, но в мировых координатах и без мусора в куче (зовётся тысячи раз за кадр). */
+  at(x, y, z) {
+    const b = this.b, c = this.cs ??= Math.cos(b.yaw), s = this.sn2 ??= Math.sin(b.yaw), dx = x - b.pos[0], dz = z - b.pos[2];
+    const i = Math.floor((dx * c - dz * s - this.min[0]) / H), j = Math.floor((y - b.pos[1] - this.min[1]) / H), k = Math.floor((dx * s + dz * c - this.min[2]) / H), n = this.n;
+    return i < 0 || j < 0 || k < 0 || i >= n[0] || j >= n[1] || k >= n[2] ? 1 : this.out[(k * n[1] + j) * n[0] + i] / 255;
+  }
+
+  /** Копоть в точке мира, 0..1. */
+  sootAt(x, y, z) {
+    const b = this.b, c = this.cs ??= Math.cos(b.yaw), s = this.sn2 ??= Math.sin(b.yaw), dx = x - b.pos[0], dz = z - b.pos[2];
+    const i = Math.floor((dx * c - dz * s - this.min[0]) / SH), j = Math.floor((y - b.pos[1] - this.min[1]) / SH), k = Math.floor((dx * s + dz * c - this.min[2]) / SH), n = this.sn;
+    return i < 0 || j < 0 || k < 0 || i >= n[0] || j >= n[1] || k >= n[2] ? 0 : this.soot[((k * n[1] + j) * n[0] + i) * 2] / 255;
+  }
+
+  /** Освещённость небом в точке (координаты здания). */
+  sample(p) {
+    const q = p.map((c, k) => Math.floor((c - this.min[k]) / H));
+    if (q.some((c, k) => c < 0 || c >= this.n[k])) return 1;
+    return this.out[(q[2] * this.n[1] + q[1]) * this.n[0] + q[0]] / 255;
+  }
+
+  /** Закоптить (ch 0) или отбить отделку (ch 1) вокруг точки p (координаты здания), r — радиус, k — сила. */
+  burn(p, r, k = 1, ch = 0) {
+    const [nx, ny, nz] = this.sn, R = Math.ceil(r / SH) + 1, c = p.map((v, q) => (v - this.min[q]) / SH - 0.5), S = this.soot, A = k * 210;
+    const x0 = Math.max(0, Math.floor(c[0] - R)), x1 = Math.min(nx - 1, c[0] + R), y0 = Math.max(0, Math.floor(c[1] - R)), y1 = Math.min(ny - 1, c[1] + R), z0 = Math.max(0, Math.floor(c[2] - R)), z1 = Math.min(nz - 1, c[2] + R);
+    for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const d2 = ((x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2) * SH * SH / (r * r);
+      if (d2 >= 1) continue;
+      const i = ((z * ny + y) * nx + x) * 2 + ch;
+      S[i] = Math.min(255, S[i] + (1 - d2) * (0.55 + 0.75 * hash(x, y, z)) * A);
+    }
+    this.sootDirty = true;
+  }
+
+  uniforms() {
+    const inv = (n, h) => new THREE.Vector3(1 / (n[0] * h), 1 / (n[1] * h), 1 / (n[2] * h));
+    return {
+      uVis: { value: this.tex }, uVolMin: { value: new THREE.Vector3(...this.min) }, uVisInv: { value: inv(this.n, H) },
+      uSoot: { value: this.sootTex }, uSootInv: { value: inv(this.sn, SH) },
+    };
+  }
+}
