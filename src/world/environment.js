@@ -90,11 +90,11 @@ export class Environment {
     const mat = new THREE.MeshStandardMaterial({ roughness: 1 }); this.dug = new THREE.DataTexture(new Uint8Array(Terrain.AREA[4] * Terrain.AREA[5]), Terrain.AREA[4], Terrain.AREA[5], THREE.RedFormat); this.dug.unpackAlignment = 1; this.dug.needsUpdate = true;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, { uAlbedo: { value: this.tex.albedo }, uNormal: { value: this.tex.normal }, uSplat: { value: this.splatTex }, uMarks: { value: this.markTex }, uT: this.time, uDug: { value: this.dug }, uDusty: DUSTY, uSnow: SNOW, uGreen: GREEN, uRelief: RELIEF, ...this.mirror.uniforms });
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDirt; varying vec2 vW; varying vec4 vG; varying float vY;').replace('#include <project_vertex>', '#include <project_vertex>\nvW=position.xz; vY=position.y; vG=vec4(normal,aDirt);');
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDirt; attribute vec2 aHeap; varying vec2 vH; varying vec2 vW; varying vec4 vG; varying float vY;').replace('#include <project_vertex>', '#include <project_vertex>\nvW=position.xz; vY=position.y; vG=vec4(normal,aDirt); vH=aHeap;');
       const sc = (n) => `${(1 / LAYERS[L[n]][1]).toFixed(4)}, ${L[n]}.`, deep = (n) => `gK=${(1 / LAYERS[L[n]][1]).toFixed(4)}; gId=${L[n]}.; D=${DEEP[n][0].toFixed(4)}`;
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec2 vW; varying vec4 vG; varying float vY; uniform sampler2D uDug; uniform float uDusty, uSnow, uGreen; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform sampler2D uSplat; uniform sampler2D uMarks; uniform sampler2D uMirror; uniform mat4 uMirrorM; uniform float uMirrorOn, uMirrorLod, uT;
+          varying vec2 vW; varying vec2 vH; varying vec4 vG; varying float vY; uniform sampler2D uDug; uniform float uDusty, uSnow, uGreen; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform sampler2D uSplat; uniform sampler2D uMarks; uniform sampler2D uMirror; uniform mat4 uMirrorM; uniform float uMirrorOn, uMirrorLod, uT;
           ${DELVE}
           vec4 gA, gN; float gWet; vec2 gP, gDx, gDy; bool gNear = false; int gSide = 0; const vec2 wetT = vec2(.475,.445);
           vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
@@ -110,9 +110,10 @@ export class Environment {
           float soil = smoothstep(.3,.7,sp.b + (nz-.55)*.9), as = smoothstep(.42,.58,sp.r + (nz-.6)*.25), pv = smoothstep(.42,.58,sp.g + (nz-.6)*.2);
           // рельеф под ногами: зерно асфальта, комья земли, трава и листва
           gP = vW; gDx = dFdx(vW); gDy = dFdy(vW); float yx = dFdx(vY), yy = dFdy(vY), away = length(vViewPosition); vec3 Nw = normalize(vG.xyz);
-          if (vG.w > .01 && Nw.y < .72 + (nz-.6)*.6) { gNear = true; if (abs(Nw.x) > abs(Nw.z)) { gSide = 1; gP = vec2(vW.y,vY); gDx = vec2(gDx.y,yx); gDy = vec2(gDy.y,yy); } else { gSide = 2; gP = vec2(vW.x,vY); gDx = vec2(gDx.x,yx); gDy = vec2(gDy.x,yy); } } // крутая стенка ямы: рисунок ложится по ней, а не тянется сверху вниз
-          if (uRelief > .5 && away < 11. && gSide == 0) { float gK, gId, D; if (pv > .5) { ${deep('ASPHALT')}; D = 0.; } else if (as > .5) { ${deep('ASPHALT')}*smoothstep(.5,.8,as); } else if (soil > .5) { ${deep('DIRT')}*smoothstep(.5,.8,soil); } else if (leaf > .5) { ${deep('LEAVES')}; } else { ${deep('GRASS')}; }
-            if (as <= .5 && soil <= .5) D *= 1. - smoothstep(.2,.5,max(max(as,soil),pv));
+          float hp = smoothstep(.22,.62, vH.x + (nz-.6)*.9 + (m2-.54)*.8)*step(.004,vH.x); // завал: битый бетон и кирпич
+          if (vG.w + vH.x > .01 && Nw.y < .72 + (nz-.6)*.6) { gNear = true; if (abs(Nw.x) > abs(Nw.z)) { gSide = 1; gP = vec2(vW.y,vY); gDx = vec2(gDx.y,yx); gDy = vec2(gDy.y,yy); } else { gSide = 2; gP = vec2(vW.x,vY); gDx = vec2(gDx.x,yx); gDy = vec2(gDy.x,yy); } } // крутая стенка ямы: рисунок ложится по ней, а не тянется сверху вниз
+          if (uRelief > .5 && away < 11. && gSide == 0) { float gK, gId, D; if (hp > .5) { ${deep('RUBBLE')}*.5*smoothstep(.5,.8,hp); } else if (pv > .5) { ${deep('ASPHALT')}; D = 0.; } else if (as > .5) { ${deep('ASPHALT')}*smoothstep(.5,.8,as); } else if (soil > .5) { ${deep('DIRT')}*smoothstep(.5,.8,soil); } else if (leaf > .5) { ${deep('LEAVES')}; } else { ${deep('GRASS')}; }
+            if (as <= .5 && soil <= .5 && hp <= .5) D *= 1. - smoothstep(.2,.5,max(max(as,soil),pv));
             D *= (1. - smoothstep(6.,11.,away))*(1. - .85*uSnow)*smoothstep(.6,.9,Nw.y); vec3 Vw = normalize(cameraPosition - vec3(vW.x,vY,vW.y)); float top;
             if (D > .0004 && Vw.y > .02) { gNear = true; float l = max(0., log2(max(length(gDx),length(gDy))*gK*float(textureSize(uNormal,0).x)) - .5); gP = delve(vW, -Vw.xz/max(Vw.y,.2), vec2(gK), gId, D, l, top);
               #if NUM_DIR_LIGHTS > 0
@@ -125,6 +126,8 @@ export class Environment {
           gA.rgb *= mix(.80, 1.35, smoothstep(.44,.62,mz)); 
           lay(gA, gN, ${sc('ASPHALT')}, as);
           lay(gA, gN, ${sc('CONCRETE')}, pv);
+          if (hp > .003) { vec4 q, m; pick(q,m,${sc('RUBBLE')},.75); float lu = dot(q.rgb,vec3(.3,.6,.1)), part = texture(uAlbedo,vec3(gP*.4545,${L.RUBBLE}.),3.).g, br = clamp(vH.y*1.3-.1+(mz-.53),0.,1.); q.rgb = mix(vec3(lu), q.rgb, .45)*mix(.20,.92,smoothstep(.28,.66,m.a))*mix(.72,1.18,smoothstep(.42,.62,part))*mix(vec3(1.02,1.01,.97), vec3(1.10,.90,.77), br*.7)*mix(.7,1.08,smoothstep(.4,.66,m2)); // битый бетон серый, кирпичный бой теплее
+            float w = clamp(hp+(m.a-gN.a)*2.4*hp*(1.-hp),0.,1.); gA = mix(gA,q,w); gN = mix(gN,m,w); pv *= 1.-hp; as *= 1.-hp; }
           vec2 tl = abs(fract(vW/1.0)-.5); float jt = smoothstep(.488,.497,max(tl.x,tl.y))*pv; gA.rgb *= 1.-.55*jt;
           float hard = max(as,pv); gA.rgb *= mix(1., mix(.72,1.12,smoothstep(.45,.61,m2)), hard);
           float pu = texture(uAlbedo, vec3(vW*.047+.13,0.)).g; // редкие лужи в просадках асфальта
@@ -132,7 +135,7 @@ export class Environment {
           float damp = smoothstep(wetT.x-.026, wetT.x, pool)*as*(1.-.9*uGreen)*(1.-uSnow); gA.rgb *= 1.-.24*damp; gA.a *= 1.-(.50-.30*gN.a)*damp; // вокруг лужи асфальт сырой и темнее
           gWet *= 1.-.75*uGreen; // летом сухо
           if (uSnow>.5) { // снег: на газоне целый, на дороге укатан и протаял, в свежих ямах его нет
-            float cv=.80+(mz-.53)*1.5+(nz-.6)*.45+(m2-.54)*.8-as*.42-pv*.36-sp.b*.2, sn=smoothstep(.30,.52,cv)*(1.-smoothstep(.05,.35,eject));
+            float cv=.80+(mz-.53)*1.5+(nz-.6)*.45+(m2-.54)*.8-as*.42-pv*.36-sp.b*.2, sn=smoothstep(.30,.52,cv)*(1.-smoothstep(.05,.35,eject))*(1.-hp);
             vec3 sc=mix(vec3(.58,.61,.67),vec3(.82,.86,.92),smoothstep(.45,.75,cv))*mix(.90,1.06,nz); gA.rgb=mix(gA.rgb*mix(1.,.7,as),sc,sn); gA.a=mix(gA.a,.72,sn); gN=mix(gN,vec4(.5+(gN.xy-.5)*.35,gN.zw),sn); gWet*=1.-sn; }
           vec2 mk = texture(uMarks, su).rg; float so = smoothstep(.08,.8,mk.r+(nz-.6)*.5*step(.02,mk.r)), du = smoothstep(.05,.9,mk.g+uDusty*.42+(nz-.6)*.6*step(.02,mk.g+uDusty));
           gA.rgb = mix(gA.rgb, vec3(.27,.258,.235)*mix(.6,1.15,nz), du*.55); gWet *= 1.-du; float mud = smoothstep(-.9,-2.,vY+(m2-.54)*1.2)*eject; gWet = max(gWet*(1.-eject), mud*.42); // на дне ямы сыро
@@ -436,7 +439,7 @@ export class Environment {
   }
   /** Тяжёлая бомба: в квартале моргает и гаснет свет, на всё вокруг садится пыль. */
   cut() { if (this.grid === undefined) this.grid = 0; }
-  havoc(k, p) { this.cut(); this.quarter.shake(k, p); this.silt = Math.min(0.85, (this.silt || 0) + 0.34 * k); }
+  havoc(k, p) { this.cut(); this.silt = Math.min(0.85, (this.silt || 0) + 0.34 * k); }
   /** На что-то во дворе упал обломок. */
   struck(handle, J, p) { return this.cars.struck(handle, J, p) || this.street.struck(handle, J, p); }
   reset() { this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); for (const h of this.copses) { h.extra.fill(0); h.touch(); }

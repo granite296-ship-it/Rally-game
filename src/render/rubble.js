@@ -9,7 +9,7 @@ import { RAG, shade } from './rag.js';
 const rgb = (hex) => [((hex >> 16) / 255) ** 2, (((hex >> 8) & 255) / 255) ** 2, ((hex & 255) / 255) ** 2];
 // отбрасывает ли тень, сопротивление воздуха; flutter — порхает, grip — сколько скорости остаётся при ударе, life — сколько может лететь
 const KINDS = {
-  concrete: { shadow: true, drag: 0 }, brick: { shadow: true, drag: 0 }, glass: { shadow: false, drag: 0.25 },
+  concrete: { shadow: true, drag: 0 }, brick: { shadow: true, drag: 0 }, block: { shadow: true, drag: 0 }, shard: { shadow: true, drag: 0 }, glass: { shadow: false, drag: 0.25 },
   piece: { shadow: true, drag: 0.15 }, flake: { shadow: false, drag: 0.5 }, paper: { shadow: false, drag: 2.6, flutter: 2.2, life: 26 },
   soft: { shadow: true, drag: 1.5, flutter: 0.5, grip: 0.3, life: 18 }, curl: { shadow: false, drag: 2.1, flutter: 1.6, grip: 0.4, life: 20 }, rod: { shadow: true, drag: 0.05 },
 };
@@ -83,7 +83,13 @@ export class Rubble {
       const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); o.computeVertexNormals(); return o;
     };
     const bar = () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-0.5, 0, 0], [-0.2, 0.03, 0.02], [0.1, 0.0, -0.03], [0.34, 0.09, 0.02], [0.45, 0.24, 0.05]].map((v) => new THREE.Vector3(...v))), 9, 0.011, 5).toNonIndexed();
-    const defs = { concrete: [rock(0.75), stone], brick: [rock(0.7), stone], glass: [plate(4, 0.75, true), glass], piece: [new THREE.BoxGeometry(1, 1, 1), skin], flake: [plate(6, 0.55), skin], paper: [new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), skin], soft: [tuft(), skin], curl: [new THREE.PlaneGeometry(1, 1, 5, 7).rotateX(-Math.PI / 2), rag], rod: [bar(), skin] };
+    // кирпич: брусок со сбитыми углами и неровными гранями
+    const block = () => {
+      const g = new THREE.BoxGeometry(1, 1, 1, 2, 1, 1), p = g.attributes.position, m = new Map();
+      for (let i = 0; i < p.count; i++) { const key = [p.getX(i), p.getY(i), p.getZ(i)].join(); let s = m.get(key); if (!s) { const c = rng() < 0.35 ? 0.72 : 0.94; m.set(key, s = [c + rng() * 0.06, c + rng() * 0.06, c + rng() * 0.06]); } p.setXYZ(i, p.getX(i) * s[0], p.getY(i) * s[1], p.getZ(i) * s[2]); }
+      const o = g.toNonIndexed(); o.deleteAttribute('uv'); o.computeVertexNormals(); return o;
+    };
+    const defs = { block: [block(), skin], shard: [plate(7, 0.55), skin], concrete: [rock(0.75), stone], brick: [rock(0.7), stone], glass: [plate(4, 0.75, true), glass], piece: [new THREE.BoxGeometry(1, 1, 1), skin], flake: [plate(6, 0.55), skin], paper: [new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), skin], soft: [tuft(), skin], curl: [new THREE.PlaneGeometry(1, 1, 5, 7).rotateX(-Math.PI / 2), rag], rod: [bar(), skin] };
     for (const k in KINDS) {
       const d = KINDS[k], [geo, mat] = defs[k];
       const P = this.pools[k] = { k, geo, mat, shadow: d.shadow, lays: mat === skin || mat === rag, drag: d.drag, pages: [], head: 0, items: [], flat: k === 'glass' || k === 'flake' || k === 'paper' || k === 'curl', flutter: d.flutter || 0, grip: d.grip ?? 0.62, life: d.life || 11 };
@@ -165,6 +171,21 @@ export class Rubble {
       const a = (R1() - 0.5) * 2, b = (R1() - 0.5) * 2, c = (R1() - 0.5) * 2, k = 0.5 + R1();
       this.spawn(kind, pos[0] + a * spread, pos[1] + b * spread, pos[2] + c * spread, vel[0] * k + a * fan, vel[1] * k + b * fan, vel[2] * k + c * fan, size * (0.35 + R1() ** 2 * 1.1));
     }
+  }
+
+  /**
+   * Блок кладки рассыпался: целые кирпичи, половинки и крошка раствора. vol — сколько было кладки в кубометрах,
+   * kit — чем она сложена: силикатный кирпич белый, красный внутри стены.
+   */
+  bricks({ pos, vel = [0, 0, 0], vol, kit, spread = 0.16, fan = 1.5, q = null }) {
+    const all = vol / 0.0023, n = this.ration(Math.min(26, Math.max(2, all * 0.62))), E = this.e, face = rgb(kit.tint);
+    for (let i = 0; i < n; i++) {
+      const lay = kit.lays[Math.floor(R1() * kit.lays.length)], white = lay === L.SILICATE, k = rr(0.75, 1.12), part = R1() < 0.42 ? 1 : R1() < 0.6 ? 0.5 : 0.28, h = white ? 0.082 : 0.062, c = white ? [1.42 * k * face[0], 1.42 * k * face[1], 1.30 * k * face[2]] : [0.86 * k, 0.33 * k, 0.20 * k];
+      const a = rr(-1, 1), b = rr(-1, 1), d = rr(-1, 1), s = rr(0.55, 1.25);
+      if (q) this.q.set(q.x, q.y, q.z, q.w).multiply(this.dq.setFromEuler(E.set(rr(-0.4, 0.4), rr(-0.5, 0.5), rr(-0.4, 0.4))));
+      this.emit('block', pos[0] + a * spread, pos[1] + b * spread, pos[2] + d * spread, vel[0] * s + a * fan, vel[1] * s + b * fan * 0.7 + 0.3, vel[2] * s + d * fan, 0.25 * part, h, 0.12, c, L.CONCRETE, q ? this.q : null, 9);
+    }
+    this.burst({ pos, vel: vel.map((v) => v * 0.8), spread, count: Math.ceil(n * 0.9), kind: 'brick', size: 0.045, fan: fan * 1.2 }); // раствор и крошка
   }
 
   /** Плоские ошмётки отделки: штукатурка, обои, кафель. */
@@ -319,6 +340,30 @@ export class Rubble {
 
   rouse(it) { this.unfile(it); it.rest = it.hit = it.stuck = false; it.age = it.next = 0; it.at = this.clock; this.live.push(it); }
 
+  /** Сразу положить кусок на место: q — как лежит. */
+  rest(kind, x, y, z, sx, sy, sz, col, layer, q) { const it = this.emit(kind, x, y, z, 0, 0, 0, sx, sy, sz, col, layer, q, 0); if (this.live[this.live.length - 1] === it) { this.live.pop(); it.rest = true; this.file(it); } return it; }
+
+  /**
+   * Поверхность свежего завала: обломки плит торчат под углами, между ними камни, кирпичи и прутья.
+   * amount — сколько кубометров высыпалось, top(x, z) — верх завала.
+   */
+  dress(x, z, r, amount, brick, top) {
+    const n = Math.min(18, Math.floor(amount * 24 + R1())), E = this.e, Q = this.q;
+    for (let i = 0; i < n; i++) {
+      const t = R1() * 6.283, d = Math.sqrt(R1()) * r * 1.5, px = x + Math.cos(t) * d, pz = z + Math.sin(t) * d, y = top(px, pz), b = R1() < brick * 0.72, k = rr(0.7, 1.15), g = [0.50 * k, 0.485 * k, 0.45 * k], yaw = R1() * 6.283, p = R1();
+      if (b) { const red = R1() < 0.6, c = red ? [0.86 * k, 0.33 * k, 0.20 * k] : [1.36 * k, 1.3 * k, 1.16 * k]; Q.setFromEuler(E.set(rr(-0.7, 0.7), yaw, rr(-0.7, 0.7), 'YXZ')); this.rest('block', px, y + 0.02, pz, R1() < 0.5 ? 0.25 : 0.13, red ? 0.065 : 0.085, 0.12, c, L.CONCRETE, Q); }
+      else if (p < 0.44) { const s = rr(0.22, 0.6) * (R1() < 0.3 && amount > 0.08 ? rr(1.6, 2.6) : 1), h = rr(0.06, 0.13) + s * 0.05, a = rr(0.1, 0.75) * (R1() < 0.5 ? -1 : 1), pick = R1(), lay = pick < 0.62 ? L.CONCRETE : pick < 0.8 ? L.CORE : pick < 0.92 ? L.WHITEWASH : L.PODEZD; Q.setFromEuler(E.set(a, yaw, rr(-0.35, 0.35), 'YXZ')); this.rest('shard', px, y + Math.abs(Math.sin(a)) * s * 0.18, pz, s * rr(0.8, 1.5), h, s, lay === L.PODEZD ? [0.5 * k, 0.72 * k, 0.6 * k] : lay === L.WHITEWASH ? [0.85 * k, 0.83 * k, 0.76 * k] : [1.15 * g[0] * 1.7, 1.15 * g[1] * 1.7, 1.15 * g[2] * 1.7], lay, Q); }
+      else if (p < 0.93) { const s = rr(0.05, 0.14) * (R1() < 0.3 ? 2 : 1); Q.setFromEuler(E.set(R1() * 6, yaw, R1() * 6)); this.rest('concrete', px, y + s * 0.3, pz, s * rr(0.8, 1.4), s, s * rr(0.8, 1.4), g, 0, Q); }
+      else { const s = rr(0.5, 1.5), m = rr(0.6, 1.2); Q.setFromEuler(E.set(rr(-0.5, 0.5), yaw, rr(0.1, 0.9), 'YXZ')); this.rest('rod', px, y + 0.12 * s, pz, s, s, s, [0.20 * m, 0.105 * m, 0.06 * m], L.WHITEWASH, Q); }
+    }
+  }
+
+  /** Завал под лежащими кусками вырос: выносим их на поверхность. */
+  float(x, z, r, top) {
+    const late = []; this.near(x, z, r, (it) => { const { p } = it; if (Math.abs(p[0] - x) > r || Math.abs(p[2] - z) > r || p[1] > 6) return; const y = top(p[0], p[2]); if (y > 0.05 && p[1] < y - 0.02 && p[1] > y - 2.5) { p[1] = y + Math.min(0.08, it.r); late.push(it); } });
+    for (const it of late) this.store(it);
+  }
+
   /** Лежит ли кусок на чём-нибудь. Если нет — падает дальше. */
   seat(it) {
     const { p, r } = it, ray = this.ray; if (p[1] < r + 0.03 && (!this.floor || p[1] < this.floor(p[0], p[2]) + r + 0.03)) return true;
@@ -345,7 +390,7 @@ export class Rubble {
 
   /** Уложить кусок плашмя самой широкой стороной, чуть вразнобой — так кучи не стоят ребром. */
   lay(it) {
-    const { P, sx, sy, sz } = it, t = P.flat || P.k === 'piece' ? 0.22 : 0; if (!t) return;
+    const { P, sx, sy, sz } = it, t = P.flat || P.k === 'piece' ? 0.22 : P.k === 'block' ? 0.1 : 0; if (!t) return;
     const yaw = R1() * 6.283, a = (R1() - 0.5) * t * 2, b = (R1() - 0.5) * t * 2;
     if (P.k === 'piece' && (sx < sy || sz < sy)) { // доска стояла — кладём тонкой осью вверх
       if (sx <= sz) { it.q.setFromEuler(this.e.set(0, yaw, Math.PI / 2 + a, 'YXZ')); } else it.q.setFromEuler(this.e.set(Math.PI / 2 + a, yaw, 0, 'YXZ'));

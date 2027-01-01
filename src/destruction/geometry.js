@@ -1,8 +1,9 @@
 // Сборка меша из ячеек: лицевые грани, торцы, рваные изломы, арматура, декор.
 
 import { exposedSpans, edgeOf } from './Structure.js';
-import { noise2, hash, smoothstep, lerp } from '../core/math.js';
+import { noise2, hash, smoothstep, lerp, clamp } from '../core/math.js';
 import { L } from '../world/layers.js';
+import { BOND, rowAt, lineOf, snapX } from './bond.js';
 
 /** Вершина занимает 32 байта: положение, нормаль (int8), uv, поверхность (цвет + слой), кромка (расстояние + вид). */
 class Writer {
@@ -28,14 +29,14 @@ class Writer {
   }
 }
 const W = new Writer();
-const KIND = { none: 0, seam: 2, rim: 3 }; // (0..1] — трещина
+const KIND = { none: 0, seam: 2, rim: 3, chip: 3.7 }; // (0..1] — трещина
 
 // Поле искажений: делает линии излома рваными, но одинаковыми у соседних ячеек.
 function warp(el, x, y, out) {
-  const m = el._maskOff ? 0 : smoothstep(0.0, 0.14, el.distToOutline(x, y));
+  const m = el._maskOff ? 0 : smoothstep(0.0, 0.2, el.distToOutline(x, y));
   const s = el.id * 7;
-  out[0] = x + m * (noise2(x * 5.1, y * 5.1, s) * 0.045 + noise2(x * 17, y * 17, s + 1) * 0.016);
-  out[1] = y + m * (noise2(x * 5.1 + 40, y * 5.1, s + 2) * 0.045 + noise2(x * 17 + 40, y * 17, s + 3) * 0.016);
+  out[0] = x + m * (noise2(x * 2.9, y * 2.9, s) * 0.075 + noise2(x * 8, y * 8, s + 4) * 0.026 + noise2(x * 21, y * 21, s + 1) * 0.013);
+  out[1] = y + m * (noise2(x * 2.9 + 40, y * 2.9, s + 2) * 0.075 + noise2(x * 8 + 40, y * 8, s + 5) * 0.026 + noise2(x * 21 + 40, y * 21, s + 3) * 0.013);
   out[2] = m;
   return out;
 }
@@ -55,6 +56,7 @@ export function buildCells(cells, same, origin) {
   for (const c of cells) {
     const el = c.el, h = el.t / 2, ne = c.poly.length / 2, tint = el.tint, tint2 = el.tint2 ?? 0xffffff;
     const fresh = !el.pristine;
+    if (fresh && el.bond) { brickwork(el, c, same, origin); continue; }
     const spans = exposedSpans(c, same);
     const open = new Map();
     for (const s of spans) { let q = open.get(s[2]); if (!q) open.set(s[2], q = []); q.push(s); }
@@ -101,6 +103,182 @@ export function buildCells(cells, same, origin) {
       if (!ext && el.reinf) for (const s of op) rebar(el, origin, lerp(x0, x1, s[0]), lerp(y0, y1, s[0]), lerp(x0, x1, s[1]), lerp(y0, y1, s[1]), nx, ny, c.vol < 0.05 ? 0.35 : 0.8);
     }
   }
+}
+
+// ---------------------------------------------------------------- кирпичная кладка
+const SIDE = [[0, 0], [0, 0]];
+/** Кирпич ряда r в слое l: какое место фотографии натянуть на его торец. Возвращает [u посередине, полуширина, ряд на фото]. */
+function pickBrick(lay, r, l, id) {
+  const G = BOND[lay], k = hash(r, l, id), t = ((r + l) % 2) + 2 * Math.floor(k * 8), J = G.j[((t % 2) + 2) % 2], i = Math.floor(hash(r + 5, l, id) * J.length), a = J[i], b = J[i + 1] ?? J[0] + 1;
+  return [((a + b) / 2) * G.w, ((b - a) / 2) * G.w - 0.008, t];
+}
+/** Оттенок кирпича: внутри стены кирпич красный, на изломе свежий, без уличной грязи. */
+function hue(el, l, r, id, k = 1) {
+  const q = k * (0.84 + 0.26 * hash(r, id, l + 3)), t = l === 0 && BOND[el.front] ? el.tint : l === el.bond.n - 1 && BOND[el.back] ? el.tint2 ?? 0xffffff : 0xf2dccb, f = (v) => Math.min(255, Math.round(v * q));
+  return (f(t >> 16) << 16) | (f((t >> 8) & 255) << 8) | f(t & 255);
+}
+
+/**
+ * Кусок битой кладки рисуем ряд за рядом: каждый ряд кончается на своём шве, поэтому край выходит зубчатым, как в жизни,
+ * а по толщине стены кирпичи выступают и западают. Соседние куски считают край одинаково, щелей между ними нет.
+ */
+function brickwork(el, c, same, org) {
+  const B = el.bond, n = B.n, h = el.t / 2, dz = el.t / n, l0 = Math.round((h - c.z1) / dz), l1 = Math.round((h - c.z0) / dz), P = c.poly, ne = P.length / 2, zt = (l) => h - dz * l;
+  const spans = exposedSpans(c, same), open = (i, t) => spans.some((s) => s[2] === i && t > s[0] && t < s[1]), ys = new Set(), id = Math.round(c.cx * 40) + el.id * 3; let y0 = 1e9, y1 = -1e9;
+  for (let i = 0; i < ne; i++) { y0 = Math.min(y0, P[i * 2 + 1]); y1 = Math.max(y1, P[i * 2 + 1]); ys.add(P[i * 2 + 1]); }
+  const sides = []; // боковые рёбра: [ребро, x0, y0, x1, y1, прямое и не по краю стены]
+  for (let i = 0; i < ne; i++) {
+    const [ax, ay, bx, by] = edgeOf(c, i); if (Math.abs(by - ay) < 1e-5) continue; const inner = Math.abs(bx - ax) < 1e-5; sides.push([i, ax, ay, bx, by, inner]);
+    for (const s of spans) if (s[2] === i) { ys.add(lerp(ay, by, s[0])); ys.add(lerp(ay, by, s[1])); }
+    if (inner) for (const o of el.outline) if (Math.abs(o[0] - ax) < 2e-3 && Math.abs(o[2] - ax) < 2e-3) for (const y of [o[1], o[3]]) if (y > Math.min(ay, by) && y < Math.max(ay, by)) ys.add(y);
+  }
+  for (let r = rowAt(el, y0) + 1; lineOf(el, r) < y1 - 1e-3; r++) ys.add(lineOf(el, r));
+  const Y = [...ys].filter((y) => y > y0 - 1e-6 && y < y1 + 1e-6).sort((a, b) => a - b), rows = [];
+  for (let k = 1; k < Y.length; k++) {
+    const a = Y[k - 1], b = Y[k]; if (b - a < 2e-3) { Y[k] = a; continue; } const m = (a + b) / 2, r = rowAt(el, m), S = { a, b, r, L: null, R: null };
+    for (const [i, ax, ay, bx, by, inner] of sides) {
+      if ((m - ay) * (m - by) > 0) continue; const at = (y) => lerp(ax, bx, (y - ay) / (by - ay)), edge = !inner || el.distToOutline(at(m), m) < 2e-3, o = open(i, (m - ay) / (by - ay)), right = by > ay, X = [];
+      for (let l = l0; l < l1; l++) { let x = edge ? 0 : snapX(el, ax, r + l); if (!edge && o) x -= (right ? 1 : -1) * 0.026 * hash(r, l, Math.round(ax * 50)) ** 2; X.push(x); }
+      S[right ? 'R' : 'L'] = { edge, open: o, X, x0: at(a), x1: at(b) };
+    }
+    if (!S.L || !S.R) continue; rows.push(S); if (!S.L.edge && !S.R.edge) S.L.X.forEach((x, l) => { if (S.R.X[l] < x) S.L.X[l] = S.R.X[l] = (x + S.R.X[l]) / 2; }); // в ряду не осталось ни одного кирпича
+  }
+  if (!rows.length) return;
+  const xa = (s, l) => (s.edge ? s.x0 : s.X[l - l0]), xb = (s, l) => (s.edge ? s.x1 : s.X[l - l0]); // край внизу и вверху ряда
+  const top = [], bot = []; // открытые участки верхнего и нижнего рёбер: [от, до, край ли стены, упирается ли в угол слева, справа]
+  for (const s of spans) {
+    const [ax, ay, bx, by] = edgeOf(c, s[2]); if (Math.abs(by - ay) > 1e-5) continue; const p = lerp(ax, bx, s[0]), q = lerp(ax, bx, s[1]), lo = Math.min(p, q), hi = Math.max(p, q), X0 = Math.min(ax, bx), X1 = Math.max(ax, bx), cuts = [lo, hi];
+    for (const o of el.outline) if (Math.abs(o[1] - ay) < 2e-3 && Math.abs(o[3] - ay) < 2e-3) for (const x of [o[0], o[2]]) if (x > lo + 2e-3 && x < hi - 2e-3) cuts.push(x); cuts.sort((m, n) => m - n); // ребро может идти частью по краю окна, частью по излому
+    for (let k = 1; k < cuts.length; k++) if (cuts[k] - cuts[k - 1] > 1e-4) (bx < ax ? top : bot).push([cuts[k - 1], cuts[k], el.distToOutline((cuts[k - 1] + cuts[k]) / 2, ay) < 2e-3, cuts[k - 1] < X0 + 1e-3, cuts[k] > X1 - 1e-3]);
+  }
+  const kindOf = (s) => (s.edge ? KIND.none : s.open ? KIND.chip : c.crack), last = rows.length - 1;
+  rows.forEach((S, k) => {
+    const { a, b, r, L: A, R: Z } = S, up = rows[k + 1], kl = kindOf(A), kr = kindOf(Z), kt = k === last ? (top.some((t) => !t[2]) ? KIND.chip : c.crack) : 0, kb = k ? 0 : bot.some((t) => !t[2]) ? KIND.chip : c.crack;
+    // лицо и изнанка
+    for (const [l, z, s, layer, tint] of [[l0, c.z1, 1, el.front, el.tint], [l1 - 1, c.z0, -1, el.back, el.tint2 ?? 0xffffff]]) {
+      const whole = s > 0 ? l0 === 0 : l1 === n, lx0 = xa(A, l), lx1 = xb(A, l), rx0 = Math.max(lx0, xa(Z, l)), rx1 = Math.max(lx1, xb(Z, l)); if (rx0 - lx0 < 1e-4 && rx1 - lx1 < 1e-4) continue;
+      if (whole) strip(el, org, z, s, layer, tint, a, b, lx0, lx1, rx0, rx1, kl, kr, kt, kb, a + el.vo, b + el.vo);
+      else { const lay = B.lays[l], G = BOND[lay], t = r + l, v = (y) => (t + (y - lineOf(el, r)) / B.h) * G.h + G.ph; strip(el, org, z, s, lay, hue(el, l, r, id), a, b, lx0, lx1, rx0, rx1, 0, 0, 0, 0, v(a), v(b)); }
+    }
+    // торцы излома: каждый кирпич отдельно, слои по толщине выступают по-разному
+    for (const [s, d] of [[A, -1], [Z, 1]]) {
+      if (!s.open) continue;
+      if (s.edge) { SIDE[0][0] = s.x0; SIDE[0][1] = a; SIDE[1][0] = s.x1; SIDE[1][1] = b; const ex = s.x1 - s.x0, ey = b - a, q = Math.hypot(ex, ey), up0 = d > 0; quad(el, org, SIDE[up0 ? 0 : 1], SIDE[up0 ? 1 : 0], c.z1, c.z0, (d * ey) / q, (-d * ex) / q, up0 ? a : b, up0 ? b : a, el.side, el.side === L.METAL ? 0xa8acae : 0xffffff); continue; }
+      for (let l = l0; l < l1; l++) {
+        const x = s.X[l - l0], lay = B.lays[l], G = BOND[lay], [u, w, t] = pickBrick(lay, r, l, id), q = Math.min(w, dz / 2), v = (y) => (t + (y - lineOf(el, r)) / B.h) * G.h + G.ph, z0 = zt(l), z1 = zt(l + 1), tint = hue(el, l, r, id);
+        face4(el, org, d > 0 ? [[x, a, z0], [x, a, z1], [x, b, z1], [x, b, z0]] : [[x, a, z1], [x, a, z0], [x, b, z0], [x, b, z1]], d, 0, 0, [[u - q, v(a)], [u + q, v(a)], [u + q, v(b)], [u - q, v(b)]], lay, tint);
+        if (l + 1 < l1) { const y = s.X[l + 1 - l0], e = (x - y) * d; if (Math.abs(e) > 2e-3) { const nz = e > 0 ? -1 : 1, lo = Math.min(x, y), hi = Math.max(x, y), m = e > 0 ? l : l + 1, lm = B.lays[m], Gm = BOND[lm], vm = (yy) => (r + m + (yy - lineOf(el, r)) / B.h) * Gm.h + Gm.ph; face4(el, org, nz > 0 ? [[lo, a, z1], [hi, a, z1], [hi, b, z1], [lo, b, z1]] : [[hi, a, z1], [lo, a, z1], [lo, b, z1], [hi, b, z1]], 0, 0, nz, [[lo, vm(a)], [hi, vm(a)], [hi, vm(b)], [lo, vm(b)]], lm, hue(el, m, r, id)); } }
+      }
+    }
+    // уступы между рядами
+    if (up) for (const [s, q, d] of [[A, up.L, -1], [Z, up.R, 1]]) for (let l = l0; l < l1; l++) { const x = xb(s, l), y = xa(q, l), e = (x - y) * d; if (e > 2e-3 && (q.open || q.edge)) bed(el, org, x, y, b, l, 1, r, id); else if (e < -2e-3 && (s.open || s.edge)) bed(el, org, x, y, b, l, -1, r + 1, id); }
+  });
+  // верх и низ куска
+  for (const [list, S, ny] of [[top, rows[last], 1], [bot, rows[0], -1]]) {
+    const y = ny > 0 ? S.b : S.a, x = ny > 0 ? xb : xa, far = S.r + ny, A = S.L, Z = S.R;
+    for (const [lo, hi, ext, cl, cr] of list) {
+      if (ext) { // край стены: если боковые стороны ровные, хватает одной полосы, иначе у каждого слоя своя длина
+        const one = (!cl || A.edge) && (!cr || Z.edge);
+        for (let l = l0; l < (one ? l0 + 1 : l1); l++) { const p = cl ? x(A, l) : lo, q = cr ? x(Z, l) : hi; if (q - p < 1e-3) continue; SIDE[0][0] = ny > 0 ? q : p; SIDE[1][0] = ny > 0 ? p : q; SIDE[0][1] = SIDE[1][1] = y; quad(el, org, SIDE[0], SIDE[1], one ? c.z1 : zt(l), one ? c.z0 : zt(l + 1), 0, ny, SIDE[0][0], SIDE[1][0], el.side, el.side === L.METAL ? 0xa8acae : 0xffffff); } continue; }
+      for (let l = l0; l < l1; l++) bed(el, org, cl ? x(A, l) : snapX(el, lo, far + l), cr ? x(Z, l) : snapX(el, hi, far + l), y, l, ny, S.r, id, true);
+    }
+    for (const [s, d] of [[A, -1], [Z, 1]]) { // угол, где зуб этого ряда выступает за соседний
+      if (s.edge || list.some((t) => t[d < 0 ? 3 : 4])) continue;
+      for (let l = l0; l < l1; l++) { const p = x(s, l), q = snapX(el, edgeX(s, sides, d), far + l); if ((p - q) * d > 2e-3) bed(el, org, p, q, y, l, ny, S.r, id); }
+    }
+  }
+}
+/**
+ * Обломок кладки собран из кирпичей поштучно. С краёв часть кирпичей выпала, часть расколота, углы сбиты наискось,
+ * слои по толщине обрываются в разных местах — ровных срезов у битой стены не бывает.
+ */
+const CUT = [];
+function lump(el, cells, same, org) {
+  const B = el.bond, n = B.n, dz = el.t / n, H = el.t / 2, rows = new Map(), edges = [], seed = Math.round(cells[0].cx * 53) + Math.round(cells[0].cy * 37) * 7 + el.id * 11; CUT.length = 0;
+  let area = 0; for (const c of cells) area += c.area; const many = cells.length > 1, soft = clamp(area / 0.3, 0.5, 1);
+  for (const c of cells) {
+    const sp = exposedSpans(c, same), P = c.poly, ne = P.length / 2, bare = new Array(ne).fill(false); // bare — ребро целиком на изломе
+    for (const [a, b, i] of sp) { if (c.ext[i]) continue; const e = edgeOf(c, i); edges.push([lerp(e[0], e[2], a), lerp(e[1], e[3], a), lerp(e[0], e[2], b), lerp(e[1], e[3], b)]); if (b - a > 0.9) bare[i] = true; }
+    for (let i = 0; i < ne; i++) { // сбитые углы: плоскость наискось, по толщине тоже с наклоном
+      const p = (i + ne - 1) % ne; if (!bare[i] || !bare[p] || hash(seed, i, 3) > 0.82) continue; const e = edgeOf(c, i), f = edgeOf(c, p), l1 = Math.hypot(e[2] - e[0], e[3] - e[1]), l0 = Math.hypot(f[2] - f[0], f[3] - f[1]), q = lerp(0.12, 0.5, hash(seed, i, 7)) * soft, w = lerp(0.12, 0.5, hash(seed, i, 9)) * soft;
+      const ax = lerp(e[0], e[2], q), ay = lerp(e[1], e[3], q), bx = lerp(f[2], f[0], w), by = lerp(f[3], f[1], w), nx = ay - by, ny = bx - ax, l = Math.hypot(nx, ny); if (l < 0.05 || l1 < 0.1 || l0 < 0.1) continue; const s = (e[0] - ax) * nx + (e[1] - ay) * ny > 0 ? 1 / l : -1 / l; CUT.push([nx * s, ny * s, (hash(seed, i, 11) - 0.5) * 1.5, nx * s * ax + ny * s * ay]);
+    }
+    let y0 = 1e9, y1 = -1e9; for (let i = 1; i < P.length; i += 2) { y0 = Math.min(y0, P[i]); y1 = Math.max(y1, P[i]); }
+    const l0 = Math.round((H - c.z1) / dz), l1 = Math.round((H - c.z0) / dz);
+    for (let r = rowAt(el, y0 + 1e-3); lineOf(el, r) < y1 - 1e-3; r++) {
+      const a = Math.max(y0, lineOf(el, r)), b = Math.min(y1, lineOf(el, r + 1)), m = (a + b) / 2; if (b - a < 0.012) continue; let L = null, R = null;
+      for (let i = 0; i < ne; i++) { const [ax, ay, bx, by] = edgeOf(c, i); if ((m - ay) * (m - by) > 0 || Math.abs(by - ay) < 1e-6) continue; const x = lerp(ax, bx, (m - ay) / (by - ay)), s = [x, c.ext[i] || el.distToOutline(x, m) < 2e-3]; if (by > ay) R = s; else L = s; }
+      if (!L || !R) continue;
+      for (let l = l0; l < l1; l++) { const x0 = L[1] ? L[0] : snapX(el, L[0], r + l), x1 = R[1] ? R[0] : snapX(el, R[0], r + l); if (x1 - x0 < 0.03) continue; const k = r * 64 + l; let q = rows.get(k); if (!q) rows.set(k, q = []); q.push({ r, l, a, b, x0, x1, e0: L[1], e1: R[1] }); }
+    }
+  }
+  // куски одного ряда, стоящие вплотную, — один брус; потом из него выбиваем кирпичи
+  const near = (x, y) => { let e = 0; for (const s of edges) { const dx = s[2] - s[0], dy = s[3] - s[1], t = clamp(((x - s[0]) * dx + (y - s[1]) * dy) / (dx * dx + dy * dy || 1), 0, 1), d = (x - s[0] - dx * t) ** 2 + (y - s[1] - dy * t) ** 2; if (d < 0.14) e += Math.exp(-d / 0.017); } return e; };
+  const carve = (hard) => {
+    let all = 0, kept = 0; const out = new Map();
+    for (const [k, list] of rows) {
+      list.sort((p, q) => p.x0 - q.x0); const run = []; for (const q of list) { const p = run[run.length - 1]; if (p && Math.abs(p.x1 - q.x0) < 0.02 && Math.abs(p.a - q.a) < 1e-3 && Math.abs(p.b - q.b) < 1e-3) { p.x1 = q.x1; p.e1 = q.e1; } else run.push({ ...q }); }
+      const res = []; for (const q of run) {
+        const { r, l } = q, y = (q.a + q.b) / 2, z = H - dz * (l + 0.5), J = B.j[(((r + l) % 2) + 2) % 2], xs = [q.x0]; for (let f = Math.floor((q.x0 + el.uo) / B.w) - 1; f <= (q.x1 + el.uo) / B.w + 1; f++) for (const j of J) { const x = (f + j) * B.w - el.uo; if (x > q.x0 + 0.03 && x < q.x1 - 0.03) xs.push(x); } xs.push(q.x1);
+        let cur = null; for (let i = 1; i < xs.length; i++) {
+          const a = xs[i - 1], b = xs[i], x = (a + b) / 2, id = Math.round(x * 40), h = hash(r, id, l + seed), outer = l === 0 || l === n - 1; let gone = near(x, y) * (outer ? 1.12 : 0.86) * hard * (0.3 + 0.7 * h) > 0.6; all++;
+          if (!gone) for (const c of CUT) if (c[0] * x + c[1] * y + c[2] * z > c[3] + (h - 0.5) * 0.07) { gone = true; break; }
+          if (gone) { if (cur) cur.brk = h; cur = null; continue; } kept++;
+          if (cur && !(area < 2.2 && hash(r, id, l * 5 + 1) < 0.42)) { cur.x1 = b; cur.w1 = b - a; cur.e1 = i === xs.length - 1 && q.e1; } else res.push(cur = { r, l, dz: (h - 0.5) * 0.016, tone: 0.84 + 0.24 * hash(id, r, seed), a: q.a, b: q.b, x0: a, x1: b, w0: b - a, w1: b - a, e0: i === 1 && q.e0, e1: i === xs.length - 1 && q.e1 });
+        }
+      }
+      if (res.length) out.set(k, res);
+    }
+    return [out, kept / Math.max(1, all)];
+  };
+  let [keep, part] = carve(soft); if (part < 0.55) { CUT.length = Math.min(CUT.length, 1); [keep, part] = carve(soft * 0.75); } if (part < 0.5) { CUT.length = 0; [keep, part] = carve(0.45); } if (part < 0.6) [keep] = carve(0);
+  const hidden = (k, a, b, q) => { const L = keep.get(k); return !!L && L.some((p) => p.x0 - p.j0 <= a + 1e-4 && p.x1 + p.j1 >= b - 1e-4 && p.a <= q.a + 1e-3 && p.b >= q.b - 1e-3); }, over = (k, a, b) => { const L = keep.get(k); return !!L && L.some((p) => p.x0 - p.j0 <= a + 1e-4 && p.x1 + p.j1 >= b - 1e-4); };
+  for (const L of keep.values()) for (const q of L) { // концы: целый кирпич торчит, расколотый обломан наискось
+    const end = (flat, w, s) => { const h = hash(q.r * 3 + s, Math.round((s ? q.x1 : q.x0) * 40), q.l + seed); if (flat) return [0, 0, 0, 0]; const broke = h < 0.5 && w > 0.1, d = broke ? w * (0.2 + 0.9 * h) : h * 0.012, j = broke ? 0.05 : 0.008; return [0, 1, 2, 3].map((i) => d + j * (hash(q.r + i * 7, q.l + s * 3, seed) - 0.5)); };
+    q.L = end(q.e0, Math.min(q.w0, q.x1 - q.x0), 0); q.R = end(q.e1, Math.min(q.w1, q.x1 - q.x0), 1); const m = Math.max(...q.L) + Math.max(...q.R), w = q.x1 - q.x0; if (m > w * 0.7) { const f = (w * 0.7) / m; q.L = q.L.map((v) => v * f); q.R = q.R.map((v) => v * f); } q.j0 = -Math.max(0, ...q.L); q.j1 = -Math.max(0, ...q.R);
+  }
+  for (const L of keep.values()) for (const q of L) {
+    const { r, l, a, b } = q, z0 = H - dz * l + q.dz, z1 = z0 - dz, lay = B.lays[l], G = BOND[lay], id = seed + Math.round(q.x0 * 20), xl = (i) => q.x0 + q.L[i], xr = (i) => q.x1 - q.R[i]; // углы: 0 — низ лицо, 1 — низ изнанка, 2 — верх лицо, 3 — верх изнанка
+    const t = r + l, v = (y) => (t + (y - lineOf(el, r)) / B.h) * G.h + G.ph, red = hue(el, l, r, id), A = q.x0 + 0.0, Z = q.x1;
+    // лицо и изнанка бруса
+    if (!hidden(r * 64 + l - 1, A, Z, q)) { const own = l === 0 && hash(r, id, 5) > 0.16; lumpFace(el, org, [[xl(0), a, z0], [xr(0), a, z0], [xr(2), b, z0], [xl(2), b, z0]], 0, 0, 1, own ? el.front : lay, own ? shade(el.tint, q.tone) : red, own ? (p) => [p[0] + el.uo, p[1] + el.vo] : (p) => [p[0] + el.uo, v(p[1])]); }
+    if (!hidden(r * 64 + l + 1, A, Z, q)) { const own = l === n - 1 && hash(r, id, 6) > 0.3; lumpFace(el, org, [[xr(1), a, z1], [xl(1), a, z1], [xl(3), b, z1], [xr(3), b, z1]], 0, 0, -1, own ? el.back : lay, own ? shade(el.tint2 ?? 0xffffff, q.tone) : red, own ? (p) => [-p[0] + el.uo, p[1] + el.vo] : (p) => [-p[0] + el.uo, v(p[1])]); }
+    // постели: на открытых остался раствор — светлее и серее кирпича
+    const bedv = (p) => [p[0], G.ph + t * G.h + ((z0 - p[2]) / dz) * G.h], grey = mortar(hue(el, l, r, id, 0.95), hash(r, id, 8));
+    if (!over((r + 1) * 64 + l, A, Z)) lumpFace(el, org, [[xl(2), b, z0], [xr(2), b, z0], [xr(3), b, z1], [xl(3), b, z1]], 0, 1, 0, lay, grey, bedv);
+    if (!over((r - 1) * 64 + l, A, Z)) lumpFace(el, org, [[xr(0), a, z0], [xl(0), a, z0], [xl(1), a, z1], [xr(1), a, z1]], 0, -1, 0, lay, grey, bedv);
+    // торцы
+    for (const s of [0, 1]) { const [u, w, tt] = pickBrick(lay, r, l, id + s), h = Math.min(w, dz / 2), ve = (y) => (tt + (y - lineOf(el, r)) / B.h) * G.h + G.ph, uv = (p) => [u + ((p[2] - (z0 + z1) / 2) / dz) * 2 * h * (s ? -1 : 1), ve(p[1])]; lumpFace(el, org, s ? [[xr(0), a, z0], [xr(1), a, z1], [xr(3), b, z1], [xr(2), b, z0]] : [[xl(1), a, z1], [xl(0), a, z0], [xl(2), b, z0], [xl(3), b, z1]], s ? 1 : -1, 0, 0, lay, hue(el, l, r, id + s), uv); }
+  }
+}
+const shade = (t, k) => (Math.min(255, (t >> 16) * k) << 16) | (Math.min(255, ((t >> 8) & 255) * k) << 8) | Math.min(255, (t & 255) * k);
+/** Налипший раствор: цвет кирпича уходит в серый. */
+function mortar(t, k) { const q = 0.25 + 0.6 * k, r = t >> 16, g = (t >> 8) & 255, b = t & 255, m = (r + g + b) / 3; return (Math.round(lerp(r, m * 0.96, q)) << 16) | (Math.round(lerp(g, m * 0.95, q)) << 8) | Math.round(lerp(b, m * 0.9, q)); }
+/** Грань бруса; плоскость чуть перекошена, поэтому нормаль считаем, а не берём готовую. */
+function lumpFace(el, org, p, fx, fy, fz, layer, tint, uv) {
+  const ax = p[1][0] - p[0][0], ay = p[1][1] - p[0][1], az = p[1][2] - p[0][2], bx = p[2][0] - p[0][0], by = p[2][1] - p[0][1], bz = p[2][2] - p[0][2]; let nx = ay * bz - az * by, ny = az * bx - ax * bz, nz = ax * by - ay * bx; const l = Math.hypot(nx, ny, nz); if (l < 1e-9) { nx = fx; ny = fy; nz = fz; } else { nx /= l; ny /= l; nz /= l; }
+  for (const i of [0, 1, 2, 0, 2, 3]) { const t = uv(p[i]); put(el, org, p[i][0], p[i][1], p[i][2], nx, ny, nz, t[0], t[1], layer, 9, 0, tint); }
+}
+
+/** Где проходит боковой край до подгонки к шву. */
+function edgeX(s, sides, d) { for (const [, ax, ay, , by, inner] of sides) if (inner && (by > ay ? 1 : -1) === d) return ax; return s.X[0]; }
+
+/** Постель ряда: верх или низ кирпичей слоя l от x0 до x1. */
+function bed(el, org, x0, x1, y, l, ny, r, id, keep = false) {
+  if (keep && x1 - x0 < 1e-3) return; const a = Math.min(x0, x1), b = Math.max(x0, x1), B = el.bond, dz = el.t / B.n, z0 = el.t / 2 - dz * l, z1 = z0 - dz, lay = B.lays[l], G = BOND[lay], v0 = (r + l) * G.h + G.ph, v1 = v0 + G.h;
+  face4(el, org, ny > 0 ? [[a, y, z0], [b, y, z0], [b, y, z1], [a, y, z1]] : [[b, y, z0], [a, y, z0], [a, y, z1], [b, y, z1]], 0, ny, 0, ny > 0 ? [[a, v0], [b, v0], [b, v1], [a, v1]] : [[b, v0], [a, v0], [a, v1], [b, v1]], lay, hue(el, l, r, id, 0.9));
+}
+function face4(el, org, p, nx, ny, nz, uv, layer, tint) { for (const i of [0, 1, 2, 0, 2, 3]) put(el, org, p[i][0], p[i][1], p[i][2], nx, ny, nz, uv[i][0], uv[i][1], layer, 9, 0, tint); }
+
+/** Полоса лица высотой в ряд. k* — вид краёв: слева, справа, сверху, снизу (0 — край не виден). */
+function strip(el, org, z, s, layer, tint, y0, y1, l0, l1, r0, r1, kl, kr, kt, kb, v0, v1) {
+  const w = Math.min(0.08, Math.max(0, Math.min(r0 - l0, r1 - l1)) / 2.02), H = y1 - y0;
+  const q = (a0, a1, b0, b1, d00, d10, d11, d01, k) => { // a — левый край внизу и вверху, b — правый
+    if (b0 - a0 < 1e-5 && b1 - a1 < 1e-5) return; const V = [[a0, y0, v0, d00], [b0, y0, v0, d10], [b1, y1, v1, d11], [a1, y1, v1, d01]];
+    for (const i of s > 0 ? [0, 1, 2, 0, 2, 3] : [0, 2, 1, 0, 3, 2]) { const p = V[i]; put(el, org, p[0], p[1], z, 0, 0, s, (s > 0 ? p[0] : -p[0]) + el.uo, p[2], layer, p[3], k, tint); }
+  };
+  const a0 = kl ? l0 + w : l0, a1 = kl ? l1 + w : l1, b0 = kr ? r0 - w : r0, b1 = kr ? r1 - w : r1;
+  if (kl) q(l0, l1, a0, a1, 0, w, w, 0, kl); if (kt) q(a0, a1, b0, b1, H, H, 0, 0, kt); else if (kb) q(a0, a1, b0, b1, 0, 0, H, H, kb); else q(a0, a1, b0, b1, 9, 9, 9, 9, 0); if (kr) q(b0, b1, r0, r1, w, 0, 0, w, kr);
 }
 
 function isSeam(el, x0, y0, x1, y1) { // только внешний контур панели, не проёмы
@@ -215,7 +393,9 @@ export function elementMesh(el) {
 }
 
 export function clusterMesh(k) {
-  buildCells(k.cells, (c) => c.cluster === k, k.origin);
+  const mine = (c) => c.cluster === k, rest = [], lumps = new Map();
+  for (const c of k.cells) if (c.el.bond) { const L = lumps.get(c.el); if (L) L.push(c); else lumps.set(c.el, [c]); } else rest.push(c);
+  buildCells(rest, mine, k.origin); for (const [el, L] of lumps) lump(el, L, mine, k.origin);
   for (const d of k.decor) for (const q of d.boxes) buildBox(q, k.origin);
   return W.take();
 }

@@ -31,10 +31,11 @@ test('обвал лестницы: ничего не висит в воздух�
   run(13);
   const ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
   const gap = (p, d, self) => { Object.assign(ray.origin, { x: p[0], y: p[1] + 0.02, z: p[2] }); return !world.castRay(ray, d, true, undefined, undefined, undefined, self); };
-  const bits = []; for (const P of Object.values(rubble.pools)) for (const it of P.items) if (it?.rest && it.p[1] > it.r + 0.05 && gap(it.p, it.r + 0.14)) bits.push(it);
-  assert.ok(bits.length <= 2, `висит крошки: ${bits.length}`);
-  const lumps = [...D.clusters].filter((k) => k.frozen && k.sup?.some((q) => !D.holds(q)));
-  assert.ok(lumps.length <= 1, `висит кусков: ${lumps.length}`);
+  // опоры проверяются раз в четверть секунды, а завал ещё осыпается: висит тот, кто остался без опоры и через 0,6 с
+  const look = () => { const out = []; for (const P of Object.values(rubble.pools)) for (const it of P.items) if (it?.rest && it.p[1] > it.r + 0.05 && gap(it.p, it.r + 0.14)) out.push(it); return [out, [...D.clusters].filter((k) => k.frozen && k.sup?.some((q) => !D.holds(q, 0.2)))]; };
+  const was = look(); run(0.6); const now = look(), [bits, lumps] = now.map((l, i) => l.filter((q) => was[i].includes(q)));
+  assert.ok(bits.length <= 1, `висит крошки: ${bits.length}`);
+  assert.equal(lumps.length, 0, `висит кусков: ${lumps.length}`);
   const furniture = [...D.props].filter((p) => p.dormant && gap(Object.values(p.body.translation()), 0.3, p.body));
   assert.equal(furniture.length, 0);
   assert.ok(rise < 0.8, `подпрыгнуло на ${rise}`);

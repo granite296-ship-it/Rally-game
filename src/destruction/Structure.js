@@ -1,9 +1,10 @@
 // Здание = набор плоских элементов (панели стен, плиты, марши). Каждый элемент состоит из выпуклых
 // ячеек; при попадании ячейки дробятся по Вороному. Элементы сварены между собой точками шва.
 
-import { polyArea, polyCentroid, pointInPoly, distToPoly, voronoiSplit, rectWithHoles } from './poly.js';
+import { polyArea, polyCentroid, pointInPoly, distToPoly, voronoiSplit, rectWithHoles, clipHalfPlane } from './poly.js';
+import { bondOf, courses } from './bond.js';
 import { StressSolver } from './StressSolver.js';
-import { quatFromBasis, clamp, lerp, smoothstep, makeRng } from '../core/math.js';
+import { noise2, quatFromBasis, clamp, lerp, smoothstep, makeRng } from '../core/math.js';
 
 export const STRENGTH = {
   // Па: растяжение, сжатие, сдвиг
@@ -23,6 +24,7 @@ export class Element {
     Object.assign(this, { tint: 0xffffff, reinf: true, dens: 2400, jointK: 1, holes: [], uo: 0, vo: 0 }, def);
     this.q = quatFromBasis(this.u, this.v, this.n);
     this.S = STRENGTH[this.soft ? 'soft' : this.reinf ? 'concrete' : 'brick'];
+    this.bond = bondOf(this); // кирпичная стена ломается по швам кладки
     this.carry = 1;       // во сколько раз плиту утяжеляют стоящие на ней перегородки
     this.pristine = true;
     this.cells = new Set();
@@ -62,15 +64,17 @@ export class Element {
 }
 
 export class Cell {
-  constructor(el, poly, crack = 0) {
+  /** z0, z1 — какую часть толщины занимает кусок: целую стену или отколотый слой кладки. */
+  constructor(el, poly, crack = 0, z0 = -el.t / 2, z1 = el.t / 2) {
+    this.z0 = z0; this.z1 = z1;
     this.id = ++CELL_ID;
     this.el = el;
     this.poly = poly;
     this.area = Math.abs(polyArea(poly));
     const c = polyCentroid(poly);
     this.cx = c[0]; this.cy = c[1];
-    this.pos = el.toRest(c[0], c[1]);
-    this.vol = this.area * el.t;
+    this.pos = el.toRest(c[0], c[1], Math.abs(z0 + z1) < 1e-6 ? 0 : (z0 + z1) / 2);
+    this.vol = this.area * (z1 - z0);
     this.mass = this.vol * el.dens;
     let r = 0;
     for (let i = 0; i < poly.length; i += 2) r = Math.max(r, Math.hypot(poly[i] - c[0], poly[i + 1] - c[1]));
@@ -412,18 +416,24 @@ export class Building {
    * Раздробить ячейки элемента вокруг точки (x,y) в его плоскости.
    * Вернёт { fresh, hole } — новые ячейки и те из них, что попали в пробоину.
    */
-  fracture(el, cells, x, y, { hole = 0, reach = 2, fine = 0.3, coarse = 1.3, rng = this.rng }) {
-    const spacing = (px, py) => {
-      const d = Math.hypot(px - x, py - y);
+  fracture(el, cells, x, y, { hole = 0, reach = 2, fine = 0.3, coarse = 1.3, vary = 0, tear = null, craze = 0.45, rng = this.rng }) {
+    const grain = el.id * 5 + 2, spacing = (px, py) => { // vary — куски выходят разными: рядом с целой половиной плиты мелкий бой; tear(x, y) — сколько метров до линии разрыва
+      const d = Math.hypot(px - x, py - y), q = vary ? 1 + vary * noise2(px * 0.9, py * 0.9, grain) : 1; if (tear) return lerp(fine, coarse, smoothstep(0.25, 1.1, Math.abs(tear(px, py)))) * q; if (vary) return q * (d < hole * 1.15 ? fine : lerp(fine * 1.25, coarse, smoothstep(hole, reach * 1.25, d)));
       if (d < hole * 1.15) return fine;
       return lerp(fine * 1.25, coarse, smoothstep(hole, reach * 1.25, d));
     };
     // что уже раздроблено до нужного размера, заново не режем: иначе от каждого попадания кусков становится вдвое больше
     const inReach = cells.filter((c) => { const d = Math.hypot(c.cx - x, c.cy - y); return d - c.rad < reach && (d < reach || distToPoly(c.poly, x, y) < reach); }), keep = [], hit = [];
-    for (const c of inReach) { const s = spacing(c.cx, c.cy); (c.area < s * s * 1.05 && c.rad < s * 1.3 ? keep : hit).push(c); }
+    const cut = new Map(), near2 = (x0, y0, x1, y1) => (tear ? Math.min(spacing(x0, y0), spacing(x1, y0), spacing(x0, y1), spacing(x1, y1), spacing((x0 + x1) / 2, (y0 + y1) / 2)) : spacing(clamp(x, x0, x1), clamp(y, y0, y1))); // кладку режем сразу: что не разрезалось, уже достаточно мелкое
+    for (const c of inReach) {
+      if (el.bond) { const p = courses(el, c.poly, near2, clipHalfPlane, (q) => Math.abs(polyArea(q)), rng); if (p.length > 1) { cut.set(c, p); hit.push(c); } else keep.push(c); continue; }
+      const s = spacing(c.cx, c.cy); (c.area < s * s * 1.05 && c.rad < s * 1.3 ? keep : hit).push(c);
+    }
     const holeOf = (list, out) => { for (const c of list) { const d = Math.hypot(c.cx - x, c.cy - y); if (d < hole * (0.86 + 0.26 * rng())) out.push(c); else for (const b of c.nb) b.health = Math.min(b.health, 0.3 + 0.7 * smoothstep(hole, reach, Math.hypot(b.x - x, b.y - y))); } return out; };
-    for (const c of keep) c.crack = Math.max(c.crack, 1 - smoothstep(hole + (reach - hole) * 0.35, reach * 1.15, Math.hypot(c.cx - x, c.cy - y)));
-    if (!hit.length) return { fresh: [], hole: holeOf(keep, []), hit };
+    // пуля или струя меньше кирпича всё равно выбивает тот блок, в который попала
+    const inHole = (fresh, out) => { if (el.bond && hole && !out.length) { const c = [...fresh, ...keep].find((q) => pointInPoly(q.poly, x, y, 2e-3)); if (c) out.push(c); } return out; };
+    if (!tear) for (const c of keep) c.crack = Math.max(c.crack, 1 - smoothstep(hole + (reach - hole) * 0.35, reach * 1.15, Math.hypot(c.cx - x, c.cy - y)));
+    if (!hit.length) return { fresh: [], hole: inHole([], holeOf(keep, [])), hit };
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (const c of hit) for (let i = 0; i < c.poly.length; i += 2) {
       x0 = Math.min(x0, c.poly[i]); x1 = Math.max(x1, c.poly[i]);
@@ -437,22 +447,22 @@ export class Building {
       sites.push([px, py]);
     };
     const near = Math.PI * reach * reach / (fine * fine);
-    for (let i = 0, n = Math.min(420, near * 3); i < n; i++) {
+    for (let i = 0, n = el.bond || tear ? 0 : Math.min(420, near * 3); i < n; i++) {
       const a = rng() * Math.PI * 2, r = reach * 1.1 * Math.sqrt(rng()) * (0.35 + 0.65 * rng());
       const px = x + Math.cos(a) * r, py = y + Math.sin(a) * r;
       if (px > x0 - 0.2 && px < x1 + 0.2 && py > y0 - 0.2 && py < y1 + 0.2) tryAdd(px, py);
     }
-    for (let i = 0, n = Math.min(160, 5 + (x1 - x0) * (y1 - y0) * 5); i < n; i++) tryAdd(rng.range(x0, x1), rng.range(y0, y1));
-    if (sites.length < 2) return { fresh: [], hole: [], hit: [] };
+    for (let i = 0, n = el.bond ? 0 : Math.min(tear ? 260 : 160, 5 + (x1 - x0) * (y1 - y0) * (tear ? 14 : 5)); i < n; i++) tryAdd(rng.range(x0, x1), rng.range(y0, y1));
+    if (!el.bond && sites.length < 2) return { fresh: [], hole: [], hit: [] };
 
     const fresh = [];
     for (const c of hit) {
-      const parts = voronoiSplit(c.poly, sites);
+      const parts = cut.get(c) || voronoiSplit(c.poly, sites);
       for (const p of parts) {
         if (Math.abs(polyArea(p)) < 0.0025) continue;
-        const n = new Cell(el, p);
+        const n = new Cell(el, p, 0, c.z0, c.z1);
         n.cluster = c.cluster;
-        n.crack = Math.max(c.crack, 1 - smoothstep(hole + (reach - hole) * 0.35, reach * 1.15, Math.hypot(n.cx - x, n.cy - y)));
+        n.crack = Math.max(c.crack, tear ? clamp(1.1 - Math.abs(tear(n.cx, n.cy)) * 0.5, craze * (0.5 + 0.5 * rng()), 1) : 1 - smoothstep(hole + (reach - hole) * 0.35, reach * 1.15, Math.hypot(n.cx - x, n.cy - y)));
         n.sol = (el.pristine ? el.sol : c.sol)?.slice() ?? null;
         fresh.push(n);
       }
@@ -477,7 +487,15 @@ export class Building {
     }
     for (const d of el.decor) d.cells = d.cells.map((c, i) => (c && c.dead ? pick(d.anchors[i]) || null : c));
 
-    return { fresh, hole: holeOf(keep, holeOf(fresh, [])), hit };
+    return { fresh, hole: inHole(fresh, holeOf(keep, holeOf(fresh, []))), hit };
+  }
+
+  /** Выбитый блок кладки колется и по толщине стены: снаружи остаётся облицовка, изнутри штукатурка. Вернёт куски вместо c. */
+  slice(c) {
+    const el = c.el, n = el.bond?.n || 1; if (n < 2 || c.z1 - c.z0 < el.t - 1e-3) return [c];
+    const d = el.t / n, cuts = [0]; for (let l = 1; l < n; l++) if (this.rng() < 0.7 || (l === n - 1 && cuts.length === 1)) cuts.push(l); cuts.push(n);
+    const out = cuts.slice(1).map((l, i) => { const q = new Cell(el, c.poly, c.crack, el.t / 2 - l * d, el.t / 2 - cuts[i] * d); q.ext = [...c.ext]; q.cluster = c.cluster; return q; });
+    this.destroy([c]); for (const q of out) { el.cells.add(q); q.cluster?.cells.add(q); } c.cluster?.cells.delete(c); return out;
   }
 
   /** Полностью убрать ячейки (стали пылью/щебнем). */

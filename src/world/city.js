@@ -10,6 +10,7 @@ import { HALLS } from './halls.js';
 import { BuildingView } from '../render/BuildingView.js';
 import { Shell, carve } from '../render/shell.js';
 import { quatRotate, clamp } from '../core/math.js';
+import { reachOf } from '../destruction/DestructionWorld.js';
 
 const WAKE = MAP.wake, FREE = WAKE + 12, SHOW = 24, GRID = 16, NONE = []; // ближе WAKE дом просыпается, дальше FREE целый дом можно забрать для другого места
 const R1 = Math.random;
@@ -103,22 +104,24 @@ export class City {
    * Вернёт место на стене, если дом совсем рядом: оттуда летит крошка.
    */
   blast(P, r, glass, fn, pow = 1.6) {
-    let hit = null; const { g } = this, cam = g.camera.position, t = g.D.time;
+    let hit = null; const { g } = this, cam = g.camera.position;
     for (const q of this.sites) {
       if (q.b) continue; const d = this.gap(q, ...P); if (d > Math.max(r, glass)) continue;
       if (d < r) { q.want = Math.max(q.want, 1000); q.calls.push(fn); if (d < 2.5) hit = q; }
       if (d < glass) {
-        const K = q.kind.shell, p = quatRotate(q.quat, P[0] - q.pos[0], P[1] - q.pos[1], P[2] - q.pos[2], [0, 0, 0]), inv = { ...q.quat, y: -q.quat.y }; let loud = 0;
+        const K = q.kind.shell, p = quatRotate(q.quat, P[0] - q.pos[0], P[1] - q.pos[1], P[2] - q.pos[2], [0, 0, 0]), inv = { ...q.quat, y: -q.quat.y }, wave = q.d > 75 && new Map(); let loud = 0;
         for (let i = 0; i < K.c.length; i++) {
-          if (q.broke.has(i)) continue; const c = K.c[i], l = Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2]); if (l > glass || R1() < (l / glass) ** pow) continue; const jag = R1() < 0.85; q.broke.set(i, jag);
+          if (q.broke.has(i)) continue; const c = K.c[i], l = reachOf(K.panes[i], p, q.kind.size.depth); if (l > glass || R1() < (l / glass) ** pow) continue; const jag = R1() < 0.85; q.broke.set(i, jag);
+          if (wave) { const k = Math.floor(l / 9); let a = wave.get(k); if (!a) wave.set(k, a = []); a.push(i); continue; } // далеко: окна гаснут рядами, как идёт волна
           g.D.after(l / 320 + R1() * 0.06, () => {
             if (q.b) return; q.stand.break(i); const w = quatRotate(inv, ...c, [0, 0, 0]).map((v, k) => v + q.pos[k]), far = Math.hypot(w[0] - cam.x, w[1] - cam.y, w[2] - cam.z); if (far > 70 || loud++ > 26) return;
             if (loud < 9) g.audio.glass(w); const k = Math.max(1, l), o = [(w[0] - P[0]) / k, 0.2, (w[2] - P[2]) / k]; g.rubble.burst({ pos: w, vel: o.map((v) => v * clamp(12 / k, 0.5, 4)), spread: 0.5, count: far < 30 ? 22 : 9, kind: 'glass', size: 0.075, fan: 1.3 });
           });
         }
+        if (wave) for (const [k, a] of wave) g.D.after((k * 9) / 340, () => { if (q.b) return; for (const i of a) q.stand.break(i); const w = quatRotate(inv, ...K.c[a[0]], [0, 0, 0]).map((v, j) => v + q.pos[j]); g.audio.glass(w); });
       }
     }
-    void t; return hit;
+    return hit;
   }
 
   /** Пуля или снаряд попали в коллайдер: если это спящий дом, разбудить. */

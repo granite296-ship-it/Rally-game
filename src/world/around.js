@@ -8,6 +8,9 @@ import { SNOW } from '../render/mood.js';
 const Q = 300, SOLID = 620; // сторона куска; дальше этого соударения не нужны
 const PANEL = [0xc9c4b6, 0xbfc2bd, 0xd2c8b0, 0xb9b6ac, 0xc8bca6], BRICK = [0xb98f74, 0xc9b08c, 0xd8cdb8, 0xa87e66], LOW = [0xd8cdb8, 0xc2b8a4, 0xb0a898, 0xc8b898, 0xd6d2c6], ROOF = [0x6a4a40, 0x54585c, 0x4c5a4c, 0x7a5a48], FLAT = [0x45434a, 0x4a4845, 0x504c46];
 
+// Волны взрывов [x, z, докуда достала]: окна дальних домов гаснут по ним прямо в шейдере
+const WAVES = { value: Array.from({ length: 6 }, () => new THREE.Vector3()) };
+
 export class Around {
   constructor({ scene, world, RAPIER: R, tex, list, uV }) {
     this.list = list; const rng = makeRng(417), parts = new Map(), C = new THREE.Color();
@@ -39,9 +42,9 @@ export class Around {
   paint(tex, uV) {
     const m = new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.92, envMapIntensity: 0.9 });
     m.onBeforeCompile = (sh) => {
-      sh.uniforms.uV = uV; sh.uniforms.uSnow = SNOW; sh.uniforms.uAlb = { value: tex.albedo }; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aW; attribute vec2 aK; varying vec4 vW4; flat varying vec2 vK; varying vec2 vXZ;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW4=aW; vK=aK; vXZ=position.xz;');
+      sh.uniforms.uV = uV; sh.uniforms.uB = WAVES; sh.uniforms.uSnow = SNOW; sh.uniforms.uAlb = { value: tex.albedo }; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aW; attribute vec2 aK; varying vec4 vW4; flat varying vec2 vK; varying vec2 vXZ;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvW4=aW; vK=aK; vXZ=position.xz;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>
-        varying vec4 vW4; flat varying vec2 vK; varying vec2 vXZ; uniform vec2 uV; uniform float uSnow; uniform highp sampler2DArray uAlb; float gWin=0., gOn=0., gHue=0.;
+        varying vec4 vW4; flat varying vec2 vK; varying vec2 vXZ; uniform vec2 uV; uniform vec3 uB[6]; uniform float uSnow; uniform highp sampler2DArray uAlb; float gWin=0., gOn=0., gHue=0.;
         float h21(vec2 p){ p=fract(p*vec2(.1031,.1030)); p+=dot(p,p.yx+33.33); return fract((p.x+p.y)*p.x); }
         float slot(float x, float a, float b, float w){ return smoothstep(a-w,a+w,x)*(1.-smoothstep(b-w,b+w,x)); }`)
         .replace('#include <color_fragment>', `#include <color_fragment>
@@ -58,6 +61,7 @@ export class Around {
             float frame=slot(f.x,.5-ww-.025,.5+ww+.025,px.x)*slot(f.y,sill-.02,.82,px.y)*top*step(2.2,vW4.z)*(t>2.5?0.:1.)*(1.-balc); diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.62,.62,.58),frame*.8);
             win*=1.-.8*(1.-smoothstep(.008,.012+px.x,abs(f.x-.5)))*soft; diffuseColor.rgb=mix(diffuseColor.rgb,skin*mix(.8,1.1,dirt),bar);
             vec3 pane=mix(vec3(.02,.028,.036),vec3(.20,.18,.15),step(.55,h21(cell+s+9.))*step(f.x,.42+.3*rnd)); diffuseColor.rgb=mix(diffuseColor.rgb,pane,win); gWin=win; gHue=rnd; gOn=step(mix(.95,.64,uV.y),h21(cell*1.7+s+3.))*uV.x;
+            for (int i=0;i<6;i++) if (uB[i].z>1. && h21(cell*2.3+s+float(i)*5.)>pow(distance(vXZ,uB[i].xy)/uB[i].z,1.6)) { diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.006),win); gWin=0.; } // здесь волна выбила стёкла
             diffuseColor.rgb*=mix(1.,.62,(1.-smoothstep(0.,.5,uv.y)))*mix(.82,1.,smoothstep(0.,3.,uv.y));
           } else if (t<4.5) diffuseColor.rgb*=.8+.35*texture(uAlb,vec3(vXZ*.05,0.)).r; else diffuseColor.rgb*=mix(.82,1.12,step(.5,fract(vW4.y*3.6))*(1.-smoothstep(.2,.6,fwidth(vW4.y)*3.6))+.4*dirt);
           if (t>3.5) diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.80,.84,.90),uSnow*smoothstep(.35,.6,dirt*.5+.45));
@@ -67,6 +71,10 @@ export class Around {
     };
     return m;
   }
+
+  /** Запомнить волну: шейдер гасит окна, до которых она достала. Помнит шесть самых сильных. */
+  gust(p, r) { const B = WAVES.value; let k = 0; for (let i = 0; i < 6; i++) { if (Math.hypot(B[i].x - p.x, B[i].y - p.z) < 12 && B[i].z > 1) { B[i].z = Math.max(B[i].z, r); return; } if (B[i].z < B[k].z) k = i; } if (r > B[k].z) B[k].set(p.x, p.z, r); }
+  mend() { for (const b of WAVES.value) b.z = 0; }
 
   /** Ближайшая стена не дальше r от точки: { p, yaw } или null. */
   hit(p, r) {

@@ -85,9 +85,9 @@ export class Quarter {
   }
 
   light(k, lamp) { this.uV.value.set(k, lamp); this.signMat.emissiveIntensity = k * (0.1 + 1.25 * lamp); }
-  /** Тяжёлая бомба выбивает стёкла и здесь. */
-  shake(k, p) { const A = this.aG; let hit = false; this.win.forEach(([x, z], i) => { if (!A.getY(i) && Math.random() < clamp(1.25 - Math.hypot(x - p.x, z - p.z) / (82 * Math.sqrt(k)), 0, 0.85)) { A.setY(i, 1); hit = true; } }); if (hit) A.needsUpdate = true; }
-  reset() { const A = this.aG; for (let i = 0; i < A.count; i++) A.setY(i, 0); A.needsUpdate = true; this.nd = 0; this.dec.count = 0; this.mend(); for (const l of this.span) for (const w of l) w.visible = true; }
+  /** Волна выбивает стёкла и здесь: чем дальше, тем реже. */
+  shake(r, p) { const A = this.aG; let hit = false; this.win.forEach(([x, z], i) => { const d = Math.hypot(x - p.x, z - p.z); if (d < r && !A.getY(i) && Math.random() > (d / r) ** 1.6) { A.setY(i, 1); hit = true; } }); if (hit) A.needsUpdate = true; if (r > 60) this.around?.gust(p, r); }
+  reset() { const A = this.aG; for (let i = 0; i < A.count; i++) A.setY(i, 0); A.needsUpdate = true; this.around?.mend(); this.nd = 0; this.dec.count = 0; this.mend(); for (const l of this.span) for (const w of l) w.visible = true; }
 
   // ---------------------------------------------------------------- след попадания на доме, который не рушится
   decals() {

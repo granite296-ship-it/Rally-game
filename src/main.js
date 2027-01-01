@@ -15,6 +15,7 @@ import { LightVolume } from './render/LightVolume.js';
 import { Particles, bakePuffs } from './render/particles.js';
 import { Rubble } from './render/rubble.js';
 import { Post } from './render/post.js';
+import { Heap } from './world/heap.js';
 import { Environment } from './world/environment.js';
 import { DestructionWorld } from './destruction/DestructionWorld.js';
 import { Player } from './player/Player.js';
@@ -46,25 +47,27 @@ import { Aftermath } from './aftermath.js';
 const AIM_FOV = 14; // поле зрения ПГО-7 — 13°; у оружия со своим прицелом — gun.zoom
 
 // Что делает снаряд. R — дыра в бетоне, scar — сколько отделки отбито, rays — осколки, yard — волна по двору,
+// glass — докуда волна бьёт окна (не дальше 200 м), vent — какой кусок стены выносит, если рвануло внутри,
+// wave — докуда волна и осколки ломают стены внутри дома,
 // fire/fireR — шанс и радиус поджога; остальное см. DestructionWorld.explode
 const BLAST = {
-  frag: { R: 1.6, jet: 0.25, glass: 12, decor: 1.05, props: 2.3, push: 1, rays: 90, scar: 3.5, soot: 2.3, fire: 0.35, fireR: 3.4, yard: 1, fx: 1, pit: 1.05 },
-  heat: { R: 0.72, jet: 0.1, glass: 6, decor: 0.62, props: 1.2, push: 0.5, rays: 34, scar: 1.9, soot: 1.4, fire: 0.3, fireR: 2, yard: 0.65, fx: 0.62, pit: 0.6 },
-  tbg: { R: 2.2, jet: 0, glass: 24, decor: 1.75, props: 4.2, push: 2.4, bias: 0.25, panels: 4.4, rays: 26, scar: 4.8, soot: 4.4, fire: 1, fireR: 7, yard: 1.7, fx: 1, pit: 0.9 },
-  tank: { R: 0.8, jet: 0, glass: 9, decor: 0.9, props: 1.6, push: 0.9, rays: 20, scar: 2.4, soot: 2.2, fire: 0.9, fireR: 3.4, yard: 0.8, fx: 0.75, pit: 0.6 },
-  charge: { R: 1.45, jet: 0.15, glass: 11, decor: 1, props: 2, push: 0.9, rays: 44, scar: 2.9, soot: 1.9, fire: 0.15, fireR: 2.4, yard: 0.9, fx: 0.85, pit: 1.2 },
-  bit: { R: 0.85, jet: 0.15, glass: 7, decor: 0.8, props: 1.4, push: 0.6, rays: 12, scar: 2, soot: 1.3, fire: 0.1, fireR: 1.6, yard: 0.55, fx: 0.55, pit: 0.6 },
-  s8: { R: 1.15, jet: 0.3, glass: 9, decor: 0.9, props: 1.8, push: 0.8, rays: 18, scar: 2.4, soot: 1.7, fire: 0.2, fireR: 2, yard: 0.7, fx: 0.7, pit: 0.8 },
-  gsh: { R: 0.45, jet: 0.2, glass: 4, decor: 0.45, props: 0.8, push: 0.35, rays: 5, scar: 0.9, soot: 0.6, fire: 0.05, fireR: 1, yard: 0.3, fx: 0.32, pit: 0.35 },
+  frag: { R: 1.6, jet: 0.25, glass: 28, wave: 3.4, vent: 1.9, decor: 1.05, props: 2.3, push: 1, rays: 120, scar: 3.5, soot: 2.3, fire: 0.35, fireR: 3.4, yard: 1, fx: 1, pit: 1.05 },
+  heat: { R: 0.72, jet: 0.1, glass: 14, wave: 1.8, vent: 1.1, decor: 0.62, props: 1.2, push: 0.5, rays: 34, scar: 1.9, soot: 1.4, fire: 0.3, fireR: 2, yard: 0.65, fx: 0.62, pit: 0.6 },
+  tbg: { R: 2.2, jet: 0, glass: 60, wave: 5.6, vent: 2.9, decor: 1.75, props: 4.2, push: 2.4, bias: 0.25, panels: 4.4, rays: 26, scar: 4.8, soot: 4.4, fire: 1, fireR: 7, yard: 1.7, fx: 1, pit: 0.9 },
+  tank: { R: 0.8, jet: 0, glass: 22, wave: 2.6, vent: 1.7, decor: 0.9, props: 1.6, push: 0.9, rays: 20, scar: 2.4, soot: 2.2, fire: 0.9, fireR: 3.4, yard: 0.8, fx: 0.75, pit: 0.6 },
+  charge: { R: 1.45, jet: 0.15, glass: 40, wave: 3.3, vent: 2, decor: 1, props: 2, push: 0.9, rays: 44, scar: 2.9, soot: 1.9, fire: 0.15, fireR: 2.4, yard: 0.9, fx: 0.85, pit: 1.2 },
+  bit: { R: 0.85, jet: 0.15, glass: 16, wave: 1.6, vent: 1.2, decor: 0.8, props: 1.4, push: 0.6, rays: 12, scar: 2, soot: 1.3, fire: 0.1, fireR: 1.6, yard: 0.55, fx: 0.55, pit: 0.6 },
+  s8: { R: 1.15, jet: 0.3, glass: 34, wave: 2.7, vent: 1.7, decor: 0.9, props: 1.8, push: 0.8, rays: 18, scar: 2.4, soot: 1.7, fire: 0.2, fireR: 2, yard: 0.7, fx: 0.7, pit: 0.8 },
+  gsh: { R: 0.45, jet: 0.2, glass: 7, vent: 0, decor: 0.45, props: 0.8, push: 0.35, rays: 5, scar: 0.9, soot: 0.6, fire: 0.05, fireR: 1, yard: 0.3, fx: 0.32, pit: 0.35 },
   // стрелковое и ручное: подствольная граната, Ф-1, дрон с кумулятивной, снаряд до 122 мм
-  vog: { R: 0.72, jet: 0.1, glass: 7, decor: 0.75, props: 1.5, push: 0.6, rays: 40, scar: 2.1, soot: 1.2, fire: 0.08, fireR: 1.6, yard: 0.55, fx: 0.5, pit: 0.45 },
-  f1: { R: 0.55, jet: 0, glass: 9, decor: 0.7, props: 1.9, push: 0.7, rays: 110, scar: 2.4, soot: 1, fire: 0.05, fireR: 1.5, yard: 0.6, fx: 0.5, pit: 0.4 },
-  fpv: { R: 1.15, jet: 0.35, glass: 9, decor: 0.95, props: 2, push: 0.9, rays: 44, scar: 2.6, soot: 1.8, fire: 0.4, fireR: 2.4, yard: 0.9, fx: 0.85, pit: 0.8 },
-  tandem: { R: 1.15, jet: 0.3, glass: 10, decor: 1, props: 2.2, push: 1, rays: 50, scar: 2.8, soot: 1.9, fire: 0.3, fireR: 2.6, yard: 1, fx: 0.9, pit: 0.8 },
-  shell: { R: 1.75, jet: 0.2, glass: 17, decor: 1.2, props: 2.9, push: 1.3, rays: 60, scar: 3.9, soot: 2.6, fire: 0.25, fireR: 3.2, yard: 1.45, fx: 1.2, pit: 1.6 },
-  odab: { bomb: { core: 1.7, R: 6.6, panels: 12, glass: 85, decor: 5, props: 12, push: 7 }, rays: 24, scar: 13, soot: 9, fire: 1, fireR: 15, yard: 5, fx: 0 },
-  deep: { bomb: { core: 4.3, R: 5.8, panels: 7, glass: 45, decor: 2.6, props: 7, push: 5.5 }, rays: 70, scar: 8, soot: 6, fire: 0.3, fireR: 7, yard: 3.8, fx: 0 },
-  kab: { bomb: { core: 3.3, R: 5, panels: 8.5, glass: 62, decor: 3, props: 7.5, push: 5 }, rays: 120, scar: 9, soot: 6.5, fire: 0.5, fireR: 9, yard: 4.2, fx: 0 },
+  vog: { R: 0.72, jet: 0.1, glass: 15, wave: 1.7, vent: 1.1, decor: 0.75, props: 1.5, push: 0.6, rays: 40, scar: 2.1, soot: 1.2, fire: 0.08, fireR: 1.6, yard: 0.55, fx: 0.5, pit: 0.45 },
+  f1: { R: 0.55, jet: 0, glass: 14, wave: 1.7, vent: 0.8, decor: 0.7, props: 1.9, push: 0.7, rays: 110, scar: 2.4, soot: 1, fire: 0.05, fireR: 1.5, yard: 0.6, fx: 0.5, pit: 0.4 },
+  fpv: { R: 1.15, jet: 0.35, glass: 30, wave: 2.9, vent: 1.8, decor: 0.95, props: 2, push: 0.9, rays: 44, scar: 2.6, soot: 1.8, fire: 0.4, fireR: 2.4, yard: 0.9, fx: 0.85, pit: 0.8 },
+  tandem: { R: 1.15, jet: 0.3, glass: 28, wave: 3.1, vent: 1.8, decor: 1, props: 2.2, push: 1, rays: 50, scar: 2.8, soot: 1.9, fire: 0.3, fireR: 2.6, yard: 1, fx: 0.9, pit: 0.8 },
+  shell: { R: 1.75, jet: 0.2, glass: 75, wave: 5.2, vent: 2.5, decor: 1.2, props: 2.9, push: 1.3, rays: 110, scar: 3.9, soot: 2.6, fire: 0.25, fireR: 3.2, yard: 1.45, fx: 1.2, pit: 1.6 },
+  odab: { wave: 17, vent: 5, bomb: { core: 1.7, R: 6.6, panels: 12, glass: 200, decor: 5, props: 15, push: 7 }, rays: 24, scar: 13, soot: 9, fire: 1, fireR: 15, yard: 5, fx: 0 },
+  deep: { wave: 9, vent: 3.2, bomb: { core: 4.3, R: 5.8, panels: 7, glass: 110, decor: 2.6, props: 7, push: 5.5 }, rays: 120, scar: 8, soot: 6, fire: 0.3, fireR: 7, yard: 3.8, fx: 0 },
+  kab: { wave: 12.5, vent: 3.8, bomb: { core: 3.3, R: 5, panels: 8.5, glass: 175, decor: 3, props: 10, push: 5 }, rays: 210, scar: 9, soot: 6.5, fire: 0.5, fireR: 9, yard: 4.2, fx: 0 },
 };
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
 const CLOTHS = [0xe9e4d8, 0xd8c8a4, 0xb98d7a, 0x9db0a4, 0xe8e8ee, 0xc7a86a, 0xa44a3c];
@@ -143,7 +146,7 @@ class Game {
   }
 
   async build() {
-    if (!this.D) { this.views = new Map(); this.D = new DestructionWorld(RAPIER, this.world, this.hooks()); this.D.host = new SolveHost(); this.city = new City(this); }
+    if (!this.D) { this.views = new Map(); this.D = new DestructionWorld(RAPIER, this.world, this.hooks()); this.D.host = new SolveHost(); this.city = new City(this); this.pile(); }
     await this.city.build(say);
     this.fire.bind({ D: this.D, views: this.views, cars: this.env.cars }); this.leaks.length = this.edges.length = 0;
     this.shadowDirty = true;
@@ -166,6 +169,26 @@ class Game {
     this.hud.hint('Дома отстроены');
   }
 
+  /** Что взлетело, то и упадёт: через секунду-другую вокруг — на крышах, на дороге, во дворе — лежат обломки. */
+  litter(p, k) {
+    for (let i = Math.round(70 * k); i > 0; i--) {
+      const t = R1() * 6.283, d = (2 + 20 * R1() ** 1.4) * k ** 0.6, x = p.x + Math.cos(t) * d, z = p.z + Math.sin(t) * d, y = p.y + 15; if (this.D.buildings.some((b) => b.gap([x, y, z]) < 0.3)) continue;
+      this.D.after(0.7 + R1() * 1.8, () => this.heap.drop([x, y, z], [0, 0, 0], rr(0.02, 0.10) * (R1() < 0.15 ? 3 : 1), R1() < 0.5 ? 1 : 0, 0.5));
+    }
+  }
+
+  /** Завал: насыпь из того, что раскрошилось. Поверхность усыпана обломками плит, кирпичом и прутьями. */
+  pile() {
+    const H = this.heap = new Heap(this.env.land, { world: this.world, R: RAPIER, D: this.D }), { STEP, CELLS, TX, X0, Z0 } = this.env.land.grid, T = STEP * CELLS, top = (x, z) => this.env.height(x, z);
+    H.onPour = ({ x, z, vol, brick, r }) => { this.rubble.dress(x, z, r, vol, brick, top); if (!this.mowAt || this.time > this.mowAt) { this.mowAt = this.time + 0.25; if (!this.env.inHouse(x, z)) this.env.mow(x, z, 1.6); } };
+    H.onShelf = ({ x, y, z, vol, brick, r }) => this.rubble.dress(x, z, Math.min(r, 0.9), vol, brick, () => y); H.onCollapse = (el, s) => this.D.giveWay(el, [s.x, s.y, s.z]);
+    H.onSlide = (x, y, z, brick) => { if (this.time < (this.slideAt || 0)) return; this.slideAt = this.time + 0.035; this.rubble.burst({ pos: [x, y, z], vel: [0, -0.5, 0], spread: 0.9, count: 5, kind: brick > 0.5 ? 'brick' : 'concrete', size: 0.09, fan: 0.8 }); }; // ручей боя через край пролома
+    H.onGrow = (k) => { // квадрат подрос: мелочь выносим наверх, засыпанное забываем, игрока поднимаем
+      const x = X0 + ((k % TX) + 0.5) * T, z = Z0 + (Math.floor(k / TX) + 0.5) * T, P = this.player; this.D.ride(x, z, T / 2, (a, b) => this.env.land.lifted(k, a, b), top); this.rubble.float(x, z, T / 2, top); this.D.swallow(x, z, T / 2, top); this.shadowDirty = true;
+      if (P && Math.abs(P.pos.x - x) < T && Math.abs(P.pos.z - z) < T) { const y = top(P.pos.x, P.pos.z); if (P.pos.y < y && P.pos.y > y - 2.2) P.pos.y = y; }
+    };
+  }
+
   /** Связь разрушений с картинкой и звуком. */
   hooks() {
     const V = (b) => this.views.get(b);
@@ -177,7 +200,8 @@ class Game {
       propAdded: (p) => V(p.building).prop(p),
       propRemoved: (p) => V(p.building).remove(p),
       propRoused: (p) => V(p.building).loose.add(p),
-      shards: (o) => this.rubble.burst(o),
+      spill: ({ pos, vel, vol, brick, r }) => this.heap?.drop(pos, vel, vol * 1.25, brick, r), // раскрошенное ссыпается в завал
+      shards: (o) => this.rubble.burst(o), bricks: (o) => this.rubble.bricks(o),
       vacated: (p, r) => this.rubble.disturb(p[0], p[1], p[2], r),
       // когда рушится всё сразу, на каждый предмет тратим меньше кусков: общее число на экране то же
       shatter: (o) => this.rubble.shatter({ max: clamp(Math.round(70 / (1 + this.storm++ / 14)), 9, 70), ...o }),
@@ -188,7 +212,7 @@ class Game {
         if (vol > 0.05) { const a = clamp(Math.sqrt(J / 9000), 0.1, 2.6); this.fx.dust(...pos, 0, 0.4, 0, a, dustC[kind], J > 12000); if (pos[1] < 2.5) this.smudge(pos, 1.2 + a * 2, 0.1 * Math.min(1, a)); }
         if (vol > 0.12) this.rubble.burst({ pos, vel: [0, dv * 0.25, 0], spread: 0.35, count: clamp(Math.round(J / 4000), 2, 16), kind, size: 0.07 });
         const d = this.camera.position.distanceTo(this.v3.set(...pos));
-        if (J > 15000 && vol > 0.1 && this.time > (this.dentT || 0) && pos[1] < this.env.height(pos[0], pos[2]) + 0.5) { this.dentT = this.time + 0.14; this.env.dent(pos[0], pos[2], J); }
+        if (J > 15000 && vol > 0.1 && this.time > (this.dentT || 0) && pos[1] < this.env.height(pos[0], pos[2]) + 0.5) { this.dentT = this.time + 0.14; this.env.dent(pos[0], pos[2], J); this.D.unseat(pos[0], pos[2], 1.2, 1.5); }
         if (J > 9000) this.player?.shake(clamp((J / 90000) * (1 - d / 40), 0, 0.2), 0.45);
       },
       // плита разбилась о землю: облако, крошка, оголённая арматура
@@ -206,8 +230,8 @@ class Game {
       detach: (k) => { const p = k.toWorld(k.origin); this.fx.dust(...p, 0, -0.5, 0, clamp(k.vol * 0.35, 0.3, 2.2), dustC[k.cells.values().next().value.el.reinf ? 'concrete' : 'brick']); },
       // стекло сыплется в обе стороны: наружу кучей под окно, внутрь — по комнате
       glass: (g, b, w, jag, P) => {
-        V(b).breakGlass(g, jag); this.audio.glass(w); if (P) this.curtain(g, b);
-        const d = this.camera.position.distanceTo(this.v3.set(...w)), A = g.w * g.h, n = clamp(Math.round(A * (d < 30 ? 64 : 26) / (1 + this.storm++ / 10)), 5, 96);
+        const d = this.camera.position.distanceTo(this.v3.set(...w)); V(b).breakGlass(g, jag); this.audio.glass(w); if (d > 80) return; if (P) this.curtain(g, b); // далеко осколков не видно
+        const A = g.w * g.h, n = clamp(Math.round(A * (d < 30 ? 64 : 26) / (1 + this.storm++ / 10)), 5, 96);
         let v = [0, 0.2, 0]; if (P) { const x = w[0] - P[0], y = w[1] - P[1], z = w[2] - P[2], l = Math.max(1, Math.hypot(x, y, z)), q = clamp(16 / l, 0.5, 6); v = [(x / l) * q, (y / l) * q * 0.4 + 0.3, (z / l) * q]; }
         const back = v.map((c, i) => (i === 1 ? 0.3 : -c * 0.5));
         const sp = Math.max(g.w, g.h) * 0.42;
@@ -331,7 +355,7 @@ class Game {
       });
       const len = far.distanceTo(p); for (let s = 0; s < len; s += 0.35) this.fx.add(p.x + dir.x * s, p.y + dir.y * s, p.z + dir.z * s, dir.x * 6, dir.y * 6, dir.z * 6, { life: 0.22, s0: 0.10, s1: 0.28, c: [0.1, 0.09, 0.08], a: 0.9, t: 1.25, cool: 5, drag: 3 });
       if (path[1]) this.fire.blast(path[1].p.map((v, i) => v + d[i] * 0.8), 2.4 * k, 0.75);
-      if (round === 'heat') this.detonate(p, dir, n, 'heat'); else { this.detonate(p, dir, n, 'tandem', { hit: !!cell, size: jet * 0.86 }); if (path[1]) D.after(0.09, () => this.detonate(new V3(...path[1].p).addScaledVector(dir, -0.25), dir, { x: -dir.x, y: -dir.y, z: -dir.z }, 'vog', { size: jet })); }
+      if (round === 'heat') this.detonate(p, dir, n, 'heat'); else { this.detonate(p, dir, n, 'tandem', { hit: !!cell, size: jet * 0.86 }); if (path[1]) D.after(0.09, () => this.detonate(new V3(...path[1].p).addScaledVector(dir, -0.25), dir, { x: -dir.x, y: -dir.y, z: -dir.z }, 'vog', { size: jet, vent: 1.5 })); }
       return;
     }
     if (fog) {
@@ -367,21 +391,23 @@ class Game {
   }
 
   /** Взрыв с полным набором последствий. */
-  detonate(p, dir, n, id, { skip = null, hit = true, size = 1 } = {}) {
+  detonate(p, dir, n, id, { skip = null, hit = true, size = 1, vent = 1 } = {}) {
     const B = BLAST[id], k = size * (id === 'tank' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
     const earth = !B.bomb && n.y > 0.5 && p.y < 1 + this.env.height(p.x, p.z) && !this.env.inHouse(p.x, p.z), [sa, sc] = earth ? this.env.surface(p.x, p.z) : [0, 0], stony = sa > 90 || sc > 90;
     if (B.fx && id !== 'tbg' && id !== 'tank') { if (earth) this.fx.burst(p.x, p.y, p.z, 0.27 * B.fx * k, { hard: stony, snow: MOOD.season === 2 && !stony }); else this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8, [n.x, n.y, n.z]); }
-    const o = B.bomb ? Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'push' ? v * k * k : v * k])) : { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, props: B.props * k, panels: (B.panels || 0) * k };
-    const aim = [dir.x, dir.y, dir.z], burst = (only) => (B.bomb ? D.bomb(P, aim, o, only) : D.explode(P, aim, o, only)), burn = (b, v) => { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, 0.95, 0], [B.scar * k, 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m)); };
+    const o = B.bomb ? Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'push' ? v * k * k : v * k])) : { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, props: B.props * k, panels: (B.panels || 0) * k }; o.glass = Math.min(200, o.glass);
+    const aim = [dir.x, dir.y, dir.z], burst = (only) => { if (B.bomb) D.bomb(P, aim, o, only); else D.explode(P, aim, o, only); const force = Math.min(3, o.push ** 0.5); if (B.vent) D.vent(P, aim, B.vent * k * vent, force, only); if (B.wave) D.wave(P, aim, B.wave * k, force, only, B.bomb ? o.core : 0); }, burn = (b, v) => { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, !B.bomb ? 0.95 : id === 'odab' ? 0.8 : 0.5, 0], [B.scar * k * (B.bomb ? 1.35 : 1), B.bomb ? 0.5 : 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m)); };
     for (const [b, v] of this.city.near(P, B.soot * k + 1)) burn(b, v);
     this.chores.push(() => Q.scorch(...P, B.soot * k * 1.1, 0.25 + B.fire * 0.7));
     burst(null);
-    const wall = this.city.blast(P, Math.max(o.R + 0.5, o.panels, Math.min(12, o.decor * 5)), o.glass, (b) => { burst(b); burn(b, this.views.get(b)); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); }, B.bomb ? 2.2 : 1.6);
+    const wall = this.city.blast(P, Math.max(o.R + 0.5, o.panels, Math.min(12, o.decor * 5)), o.glass, (b) => { burst(b); burn(b, this.views.get(b)); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); }, 1.6);
+    if (o.glass > 12) this.env.quarter.shake(o.glass, p);
     if (!B.bomb && B.fx >= 0.5 && B.rays >= 30 && this.strike.comets.length < 20) for (let i = 0, m = Math.round(3 * k); i < m; i++) this.strike.comet(this.v3.set(p.x + n.x * 0.3, Math.max(0.3, p.y + n.y * 0.3), p.z + n.z * 0.3), 0.55, rr(7, 17), n); // дымящие куски летят по дугам
     const rays = Math.round(B.rays * Math.min(2, k) * (earth ? 1.5 : 1)), at = p.clone(), N = { x: n.x, y: n.y, z: n.z }; if (earth) at.y += 0.5; for (let left = rays; left > 0; left -= 24) this.chores.push(() => this.shrapnel(at, N, Math.min(24, left), (earth || B.bomb ? 20 : 11) * k));
     const far = this.env.quarter.scar(p, (B.bomb ? 4.2 : B.R) * k) || (wall && Math.hypot(n.x, n.z) > 0.5 ? { p: P, n: [n.x, 0, n.z] } : null); // соседний дом стоит, но стену выщербило
     if (far) for (let i = Math.round(clamp(26 * B.R * k, 14, 90)); i > 0; i--) { const s = rr(0.03, 0.16), v = rr(2, 8), q = rr(0.35, 0.6); Q.emit('concrete', far.p[0] + far.n[0] * 0.2, far.p[1] + rr(-0.5, 0.5), far.p[2] + far.n[2] * 0.2, far.n[0] * v + rr(-2.5, 2.5), rr(-1, 4), far.n[2] * v + rr(-2.5, 2.5), s, s * rr(0.5, 1), s, [q, q * 0.96, q * 0.9]); }
-    this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
+    if (B.bomb) this.litter(p, k);
+    const stir = () => this.heap.stir(p.x, p.z, 9 * Math.max(1, k)); stir(); for (const t of [1.1, 3, 7]) D.after(t, stir); if (p.y < 4) this.heap.dig(p.x, p.z, 1.1 * B.yard ** 0.6 * k, 0.6 * B.yard ** 0.6 * k); this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
     Q.unsettle(p.x, p.y, p.z, 4.5 * k, 5 * k);
     this.audio.explosion(P, B.yard * k);
     this.fire.blast(P, B.fireR * k, B.fire);
@@ -574,7 +600,7 @@ class Game {
   }
 
   /** Плотность картинки внутри и на самом экране: внутренняя плавает, экранная постоянна. */
-  get ratio() { return Math.max(0.25, (devicePixelRatio || 1) * this.settings.v.res / 100 * this.gov.scale); }
+  get ratio() { const full = (devicePixelRatio || 1) * this.settings.v.res / 100; return Math.max(0.25, Math.min(full, 1.3), full * this.gov.scale); } // мельче 1,3 точки на пиксель страницы картинка превращается в кашу
   resText() { const k = (devicePixelRatio || 1) * this.settings.v.res / 100; return `${Math.round(innerHeight * k)}p`; }
 
   /**
@@ -646,7 +672,7 @@ class Game {
       if (was.distanceToSquared(P.pos) > 1e-5) { if (was.distanceToSquared(P.pos) < 4) this.throughGlass({ x: was.x, y: was.y + up, z: was.z }, { x: P.pos.x, y: P.pos.y + up, z: P.pos.z }, 0.2); was.copy(P.pos); }
     }
     for (const t = performance.now(); this.chores.length && performance.now() - t < (this.chores.length > 60 ? 3.5 : 2);) this.chores.shift()(); // мелкие последствия взрыва разносим по кадрам
-    if (sim > 0) { this.after.update(sim); this.storm *= Math.exp(-sim * 3); if (this.env.land.update()) this.shadowDirty = true; }
+    if (sim > 0) { this.after.update(sim); this.storm *= Math.exp(-sim * 3); if (this.env.land.update()) this.shadowDirty = true; this.heap.update(sim); }
     this.drone.update(dt, sim); this.strike.update(sim, this.playing && rpg.tool === 'laser'); this.charges.update(sim); this.guns.update(sim); this.peels.update(sim); this.wells.update(sim); this.strands.update(this.D.hangs);
     if (this.intro && !this.demo) this.fly(now);
     rpg.aim = lerp(rpg.aim, this.aimHeld && this.playing && rpg.tool !== 'fpv' && !(rpg.weapon.gun && rpg.refilling) ? 1 : 0, 1 - Math.exp(-dt * 13));
@@ -660,7 +686,7 @@ class Game {
     if ((this.playing || this.demo) && !this.busy && !this.bag) this.city.update(dt, rpg.aim > 0.5 || this.fireHeld || !rpg.weapon.gun); this.city.breathe(sim || (this.playing ? 0 : dt));
     this.env.cars.eye = cam.position; const busy = this.rubble.update(sim, this.spent);
     let moved = this.env.sync() || busy;
-    for (const [, v] of this.city.live) { if (v.sync()) moved = true; v.volume.update(dt); }
+    if (!this.busy) for (const [, v] of this.city.live) { if (v.sync()) moved = true; v.volume.update(dt); } // пока дома отстраиваются, старые модели уже разобраны
     this.flash.intensity *= Math.exp(-sim * this.flashK); if (this.flash.intensity < 0.5) this.flash.intensity = 0;
     this.hurt = (this.hurt || 0) * Math.exp(-dt * 0.9);
     const U = this.post.grade.uniforms; U.uHurt.value = this.hurt;

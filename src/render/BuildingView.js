@@ -75,7 +75,8 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         vec3 tint = vTint; float lip = 1., raw = 0.;
         bool inner = li >= 5 && li <= 8, outer = li == 2 || li == 3 || li == 0, wood = li == 12 || li == 9;
         // у кромки излома отделка отбита — видно тело стены
-        if (vKind > 2.5 && vEdge < .012 + .10*max(0., fine - .42)) { lay = uBrick > .5 && li != 0 ? 19. : 1.; li = int(lay); tint = vec3(1.); }
+        if (vKind > 3.4) { if (li != 3 && li != 4 && vEdge < .016 + .22*max(0., fine - .42)) { lay = 4.; li = 4; tint = vec3(.95,.88,.82); } } // под отбитой штукатуркой кладка
+        else if (vKind > 2.5 && vEdge < .012 + .10*max(0., fine - .42)) { lay = 1.; li = 1; tint = vec3(1.); }
         else if (dmg.g > .015 && (inner || outer || wood || li == 10 || li == 4)) {
           float q = chips(vTuv, dmg.g), fq = fwidth(q) + 1e-5;
           raw = smoothstep(-fq, fq, q);
@@ -123,6 +124,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
             float st = (1. - smoothstep(.45, .8, d1))*step(.30, id)*gf, hole = (1. - smoothstep(.4, .7, d1))*(1. - step(.16, id))*gf;
             vec3 gc = id < .5 ? vec3(.30,.285,.27) : id < .68 ? vec3(.42,.34,.285) : id < .86 ? vec3(.24,.25,.27) : vec3(.50,.48,.45);
             col = mix(col, gc*mix(.75, 1.15, fract(id*57.)), st*.85); col *= 1. - .55*hole; gPit += (st*.35 - hole*.6)*.012*max(0., 1. - d1); } }
+        if (li == 10) { float du = smoothstep(.03, .34, dmg.g + (fine-.5)*.35 + (mac-.66)*.5)*step(.004, dmg.g); col = mix(col, vec3(.235,.225,.205)*mix(.55, 1.3, n2(vTuv*9.)), du*.72*(1.-raw)); }
         if (li == 2 && raw < .5) { // выпавшие плитки: случайные по всему фасаду, а не повтор текстуры
           vec2 tq = vTuv*20., tf = abs(fract(tq) - .5); float patchy = n2(vTuv*.9);
           float gone = step(.9975 - .03*smoothstep(.62, .9, patchy), h2(floor(tq) + 3.)) * step(max(tf.x, tf.y), .47) * (1. - smoothstep(.5, 1.1, max(fwidth(tq.x), fwidth(tq.y))));
