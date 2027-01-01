@@ -27,7 +27,7 @@ export class Aftermath {
       g.env.havoc(Math.min(1.5, k / 4), p); const P = [p.x, p.y, p.z]; for (let i = 0; i < 9; i++) this.later(rr(4, 11) + i * rr(3, 9), () => { const w = g.D.weaken(P, 11); if (w) { g.audio.creak(w, 1); g.fx.dust(...w, 0, -0.6, 0, 0.6); } });
       if (!this.called) { this.called = true; this.later(rr(8, 14), () => { g.audio.siren(); this.later(rr(70, 120), () => (this.called = false)); }); } // воет раз в пару минут
     }
-    if (k > 1.5) { this.haze = Math.min(1, this.haze + 0.3 * k); this.ash = Math.max(this.ash, 16); this.stun(clamp(1.15 - c.distanceTo(p) / (11 * k), 0, 1)); }
+    if (k > 1.5) { this.haze = Math.min(1, this.haze + 0.12 * k * clamp(1.35 - c.distanceTo(p) / 95, 0.2, 1)); /* вдали воздух остаётся чистым: виден сам столб */ this.ash = Math.max(this.ash, 16); this.stun(clamp(1.15 - c.distanceTo(p) / (11 * k), 0, 1)); }
   }
 
   /** Дом вздрагивает: из швов и окон вышибает пыль, и видно, как по фасаду идёт волна. */
@@ -66,7 +66,7 @@ export class Aftermath {
       }
     }
     // пелена: воздух мутнеет, солнце тускнеет, потом всё медленно оседает
-    this.haze = Math.max(0, this.haze - dt * (0.012 + this.haze * 0.03)); this.seen = lerp(this.seen || 0, this.haze, 1 - Math.exp(-dt * 0.9));
+    this.haze = Math.max(0, this.haze - dt * (0.012 + this.haze * 0.03)); this.seen = lerp(this.seen || 0, this.haze, 1 - Math.exp(-dt * 0.32));
     const h = this.seen, f = g.scene.fog, U = fx.uniforms; f.density = MOOD.mist + 0.0125 * h; f.color.copy(VEIL).multiplyScalar(MOOD.light).lerp(FOG_COLOR, 1 - Math.min(0.85, h * 0.9)); U.uFog.value.copy(f.color); U.uFogD.value = f.density; g.sun.intensity = this.sun0 * (1 - 0.38 * Math.min(1, h)); U.uSunC.value.copy(g.sun.color).lerp(WHITE, 0.3).multiplyScalar(0.5 * MOOD.k * (1 - 0.3 * Math.min(1, h)));
     // контузия
     this.daze = Math.max(0, this.daze - dt * (0.05 + 0.1 * this.daze)); const q = this.daze, t = performance.now() * 0.001, D2 = g.post.grade.uniforms.uDaze.value;

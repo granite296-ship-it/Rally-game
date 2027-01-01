@@ -102,7 +102,8 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
     for (let i = 0; i < n && this.shells.length < 200; i++) { const a = i * 2.4 + rr(-0.5, 0.5), q = Math.sqrt((i + 0.5) / n) * r; this.shells.push(burn ? { kind: 'star', p: o.clone(), v: new THREE.Vector3(Math.cos(a) * q * 0.55 + dir.x * 2, rr(-9, -5), Math.sin(a) * q * 0.55 + dir.z * 2), t: 0, next: 0 } : { kind: 'bit', p: o.clone(), v: dir.clone().multiplyScalar(120 * rr(0.7, 1.1)).add(this.v.set(Math.cos(a) * q * 2.4, 0, Math.sin(a) * q * 2.4)), t: 0 }); }
   }
 
-  comet(p, k, s) { if (this.comets.length >= 60) return; const t = R1() * 6.28, up = rr(0.5, 1.25); this.comets.push({ p: p.clone(), v: new THREE.Vector3(Math.cos(t) * Math.cos(up) * s, Math.sin(up) * s, Math.sin(t) * Math.cos(up) * s), t: 0, next: 0, hot: R1() < 0.5 ? 0.95 : 0.3, s: rr(0.05, 0.14) * k }); }
+  /** Дымящий кусок по дуге. n — от какой стены он отлетает. */
+  comet(p, k, s, n = null) { if (this.comets.length >= 60) return; const t = n && Math.hypot(n.x, n.z) > 0.4 ? Math.atan2(n.z, n.x) + rr(-1.1, 1.1) : R1() * 6.28, up = rr(n ? 0.15 : 0.5, 1.25); this.comets.push({ p: p.clone(), v: new THREE.Vector3(Math.cos(t) * Math.cos(up) * s, Math.sin(up) * s, Math.sin(t) * Math.cos(up) * s), t: 0, next: 0, hot: R1() < 0.5 ? 0.95 : 0.3, s: rr(0.05, 0.14) * k }); }
 
   get eta() { return this.list.length ? Math.max(0, Math.min(...this.list.map((b) => b.t))) : 0; }
 

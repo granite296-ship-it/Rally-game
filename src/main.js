@@ -352,7 +352,7 @@ class Game {
 
   /** Грунт из воронки: комья летят во все стороны и остаются лежать, дёрн и асфальт — пластами. r — радиус воронки. */
   soil(x, z, r) {
-    const Q = this.rubble, [a, c] = this.env.surface(x, z), hard = a > 90 || c > 90, snow = MOOD.season === 2, n = Math.round(clamp(r * r * 46, 70, 520) * clamp(this.rubble.maxLive / 1600, 0.45, 1)), V = 5.2 + 2.6 * Math.sqrt(r);
+    const Q = this.rubble, [a, c] = this.env.surface(x, z), hard = a > 90 || c > 90, snow = MOOD.season === 2, n = Math.round(clamp(r * r * 64, 90, 720) * clamp(this.rubble.maxLive / 1600, 0.45, 1)), V = 5.2 + 2.6 * Math.sqrt(r);
     const jets = Array.from({ length: 11 }, () => [R1() * 6.28, rr(0.55, 1.25)]); // выброс идёт лучами
     for (let i = 0; i < n; i++) {
       const J = jets[i % 11], t = R1() < 0.6 ? J[0] + rr(-0.16, 0.16) : R1() * 6.28, up = R1() < 0.6 ? J[1] + rr(-0.12, 0.12) : rr(0.5, 1.35), v = V * rr(0.45, 1.25), q = r * Math.sqrt(R1()) * 0.75, e = (0.035 + R1() ** 3.2 * 0.2) * (0.75 + 0.12 * r), k = rr(0.6, 1.15), clay = R1() < 0.3;
@@ -362,21 +362,23 @@ class Game {
       const t = R1() * 6.28, v = V * rr(0.35, 0.8), up = rr(0.6, 1.25), s = rr(0.14, 0.42) * (0.7 + r * 0.12), k = rr(0.7, 1.1), co = snow && !hard ? [0.8 * k, 0.84 * k, 0.9 * k] : hard ? [0.5 * k, 0.5 * k, 0.5 * k] : MOOD.season === 1 ? [0.42 * k, 0.62 * k, 0.28 * k] : [0.8 * k, 0.78 * k, 0.6 * k];
       Q.emit('piece', x + Math.cos(t) * r * 0.85, 0.35, z + Math.sin(t) * r * 0.85, Math.cos(t) * Math.cos(up) * v, Math.sin(up) * v, Math.sin(t) * Math.cos(up) * v, s, hard ? rr(0.05, 0.1) : rr(0.06, 0.12), s * rr(0.6, 1.1), co, hard ? L.ASPHALT : snow ? L.WHITEWASH : L.GRASS, null, 9);
     }
-    const w = MOOD.light, d = hard ? [0.20, 0.185, 0.165] : [0.155, 0.115, 0.078]; void w; // земляные струи веером
-    for (const [t, up] of jets) for (let i = Math.round(5 * this.fx.mult + 1); i > 0; i--) { const v = V * rr(0.5, 1.5), k = rr(0.8, 1.25); this.fx.add(x + Math.cos(t) * r * 0.4, 0.3, z + Math.sin(t) * r * 0.4, Math.cos(t) * Math.cos(up) * v, Math.sin(up) * v, Math.sin(t) * Math.cos(up) * v, { life: rr(1.1, 2.4), s0: 0.16 * r, s1: rr(0.45, 0.85) * r, c: d.map((q) => q * k), a: rr(0.6, 0.9), drag: 1.1, lift: -7.5, swirl: 0.4 }); }
+    const d = hard ? [0.20, 0.185, 0.165] : [0.155, 0.115, 0.078]; // крупные струи даёт сам взрыв, здесь — земля между ними
+    for (const [t, up] of jets) for (let i = Math.round(2 * this.fx.mult + 1); i > 0; i--) { const v = V * rr(0.5, 1.5), k = rr(0.8, 1.25); this.fx.add(x + Math.cos(t) * r * 0.4, 0.3, z + Math.sin(t) * r * 0.4, Math.cos(t) * Math.cos(up) * v, Math.sin(up) * v, Math.sin(t) * Math.cos(up) * v, { life: rr(1.1, 2.4), s0: 0.16 * r, s1: rr(0.45, 0.85) * r, c: d.map((q) => q * k), a: rr(0.6, 0.9), drag: 1.1, lift: -7.5, swirl: 0.4 }); }
   }
 
   /** Взрыв с полным набором последствий. */
   detonate(p, dir, n, id, { skip = null, hit = true, size = 1 } = {}) {
     const B = BLAST[id], k = size * (id === 'tank' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
-    if (B.fx && id !== 'tbg' && id !== 'tank') this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8);
+    const earth = !B.bomb && n.y > 0.5 && p.y < 1 + this.env.height(p.x, p.z) && !this.env.inHouse(p.x, p.z), [sa, sc] = earth ? this.env.surface(p.x, p.z) : [0, 0], stony = sa > 90 || sc > 90;
+    if (B.fx && id !== 'tbg' && id !== 'tank') { if (earth) this.fx.burst(p.x, p.y, p.z, 0.27 * B.fx * k, { hard: stony, snow: MOOD.season === 2 && !stony }); else this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8, [n.x, n.y, n.z]); }
     const o = B.bomb ? Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'push' ? v * k * k : v * k])) : { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, props: B.props * k, panels: (B.panels || 0) * k };
     const aim = [dir.x, dir.y, dir.z], burst = (only) => (B.bomb ? D.bomb(P, aim, o, only) : D.explode(P, aim, o, only)), burn = (b, v) => { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, 0.95, 0], [B.scar * k, 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m)); };
     for (const [b, v] of this.city.near(P, B.soot * k + 1)) burn(b, v);
     this.chores.push(() => Q.scorch(...P, B.soot * k * 1.1, 0.25 + B.fire * 0.7));
     burst(null);
     const wall = this.city.blast(P, Math.max(o.R + 0.5, o.panels, Math.min(12, o.decor * 5)), o.glass, (b) => { burst(b); burn(b, this.views.get(b)); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); }, B.bomb ? 2.2 : 1.6);
-    const rays = Math.round(B.rays * Math.min(2, k)), at = p.clone(), N = { x: n.x, y: n.y, z: n.z }; for (let left = rays; left > 0; left -= 24) this.chores.push(() => this.shrapnel(at, N, Math.min(24, left), 9 * k));
+    if (!B.bomb && B.fx >= 0.5 && B.rays >= 30 && this.strike.comets.length < 20) for (let i = 0, m = Math.round(3 * k); i < m; i++) this.strike.comet(this.v3.set(p.x + n.x * 0.3, Math.max(0.3, p.y + n.y * 0.3), p.z + n.z * 0.3), 0.55, rr(7, 17), n); // дымящие куски летят по дугам
+    const rays = Math.round(B.rays * Math.min(2, k) * (earth ? 1.5 : 1)), at = p.clone(), N = { x: n.x, y: n.y, z: n.z }; if (earth) at.y += 0.5; for (let left = rays; left > 0; left -= 24) this.chores.push(() => this.shrapnel(at, N, Math.min(24, left), (earth || B.bomb ? 20 : 11) * k));
     const far = this.env.quarter.scar(p, (B.bomb ? 4.2 : B.R) * k) || (wall && Math.hypot(n.x, n.z) > 0.5 ? { p: P, n: [n.x, 0, n.z] } : null); // соседний дом стоит, но стену выщербило
     if (far) for (let i = Math.round(clamp(26 * B.R * k, 14, 90)); i > 0; i--) { const s = rr(0.03, 0.16), v = rr(2, 8), q = rr(0.35, 0.6); Q.emit('concrete', far.p[0] + far.n[0] * 0.2, far.p[1] + rr(-0.5, 0.5), far.p[2] + far.n[2] * 0.2, far.n[0] * v + rr(-2.5, 2.5), rr(-1, 4), far.n[2] * v + rr(-2.5, 2.5), s, s * rr(0.5, 1), s, [q, q * 0.96, q * 0.9]); }
     this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
@@ -421,10 +423,13 @@ class Game {
       Object.assign(ray.origin, o); Object.assign(ray.dir, { x, y, z });
       const h = this.world.castRayAndGetNormal(ray, range, true, undefined, undefined, undefined, this.player.body); if (!h || h.timeOfImpact < 0.05) continue;
       const t = h.timeOfImpact, w = [o.x + x * t, o.y + y * t, o.z + z * t], N = [h.normal.x, h.normal.y, h.normal.z], c = D.byCollider.get(h.collider.handle);
+      if (!c && w[1] < 0.3 && N[1] > 0.7) { const [sa, sc] = this.env.surface(w[0], w[2]), stony = sa > 90 || sc > 90; fx.kick(w[0], w[1], w[2], stony, rr(0.8, 1.6)); for (let j = 0; j < 2; j++) { const s = rr(0.012, 0.04), q = stony ? rr(0.18, 0.32) : rr(0.09, 0.16); Q.emit('concrete', w[0], w[1] + 0.05, w[2], x * 2 + rr(-1.5, 1.5), rr(1.5, 5), z * 2 + rr(-1.5, 1.5), s, s * 0.8, s, [q, q * (stony ? 0.96 : 0.76), q * (stony ? 0.9 : 0.55)]); } continue; }
       if (c?.el) {
         const el = c.el, b = el.building, q = c.cluster ? c.cluster.toRest(w) : b.toRest(w), front = el.toLocal(q)[2] > 0;
         this.views.get(b).volume.burn(q, rr(0.28, 0.5), 1, 1);
-        Q.flakes({ pos: w, vel: N.map((v) => v * 2.5), spread: 0.05, count: 3, layer: front ? el.front : el.back, tint: (front ? el.tint : el.tint2) ?? 0xffffff, size: 0.045, fan: 1.6 });
+        Q.flakes({ pos: w, vel: N.map((v) => v * 2.5), spread: 0.05, count: 4, layer: front ? el.front : el.back, tint: (front ? el.tint : el.tint2) ?? 0xffffff, size: 0.045, fan: 1.6 });
+        Q.burst({ pos: w, vel: N.map((v) => v * 4.5), spread: 0.04, count: 3, kind: el.reinf ? 'concrete' : 'brick', size: 0.035, fan: 2.4 }); // осколок выкрошил сам бетон
+        if (R1() < 0.3) fx.add(w[0] + N[0] * 0.05, w[1], w[2] + N[2] * 0.05, N[0] * 2.4, N[1] * 2 + 0.3, N[2] * 2.4, { life: rr(0.7, 1.6), s0: 0.06, s1: rr(0.35, 0.8), c: [0.36, 0.34, 0.30], a: 0.5, drag: 3, lift: -0.4 });
         if (R1() < 0.45) Q.flakes({ pos: w, vel: N.map((v) => v * 1.3), spread: 0.16, count: 5, layer: L.WHITEWASH, tint: 0xd9d4c8, size: 0.085, fan: 1, thick: 0.22 }); // отвалился пласт штукатурки
       } else if (c?.isProp && !c.metal) Q.flakes({ pos: w, vel: N.map((v) => v * 2), spread: 0.04, count: 2, layer: L.WOOD, tint: 0xc9a274, size: 0.04, fan: 1.5 });
       if (R1() < 0.35) fx.sparks(...w, 4, { dir: N.map((v) => v * 0.6), speed: 5, size: 0.011, life: 0.5 });

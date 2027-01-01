@@ -463,7 +463,7 @@ export class DestructionWorld {
   pulverize(b, cells, from, vel) {
     for (const c of cells) {
       const w = (from || b).toWorld(c.pos);
-      this.hooks.shards({ pos: w, vel, spread: c.rad * 0.7, count: clamp(Math.round(c.vol * 420), 3, 18), kind: c.el.reinf ? 'concrete' : 'brick', size: clamp(Math.cbrt(c.vol) * 0.42, 0.03, 0.24) });
+      this.hooks.shards({ pos: w, vel, spread: c.rad * 0.7, count: clamp(Math.round(c.vol * 620), 5, 28), kind: c.el.reinf ? 'concrete' : 'brick', size: clamp(Math.cbrt(c.vol) * 0.42, 0.03, 0.24) });
       this.hooks.vacated(w, c.rad + 0.35);
       this.dropCollider(c);
       if (c.cluster) { c.cluster.cells.delete(c); c.cluster.dirtyMesh = true; } else this.stain(c.el);
