@@ -36,7 +36,7 @@ export class City {
   /** Собрать ещё один целый дом чертежа K в стороне от города. */
   *make(K) {
     const { s } = K, b = yield* (K.own ? planCivic(s) : planPanelka({ type: s.type, seed: s.seed, name: s.name, sections: s.n, floors: s.floors, pos: s.pos, yaw: s.yaw })), { g } = this, v = new BuildingView(b, g.tex, g.scene, true); v.show(false); yield* v.raising;
-    g.views.set(b, v); yield* g.D.raise(b, false); b.site = null; b.kin = K; K.copies.push(b); this.stats.made++; return b;
+    g.views.set(b, v); yield* g.D.raise(b, false); yield; v.batch.seal(); yield; b.site = null; b.kin = K; K.copies.push(b); this.stats.made++; return b;
   }
 
   /** Поставить дом b на участок q. */
@@ -74,7 +74,7 @@ export class City {
     for (const b of [...D.buildings]) if (b.scarred) { D.removeBuilding(b); g.views.get(b).dispose(g.scene); g.views.delete(b); if (b.site) { b.site.b = null; b.site = null; } if (b.kin) b.kin.copies = b.kin.copies.filter((c) => c !== b); }
     for (const q of this.sites) { q.calls.length = 0; q.broke.clear(); q.aim = 0; q.stand?.heal(); if (!q.b && q.stand) { q.stand.shade(true); q.stand.show(true, q.d); q.hull.setEnabled(true); } }
     await say('Строю магазины и частные дома'); this.halls ??= HALLS.map(() => null);
-    for (let i = 0; i < HALLS.length; i++) { const old = this.halls[i]; if (old && !old.gone) continue; const b = this.halls[i] = HALLS[i](), v = new BuildingView(b, g.tex, g.scene); g.views.set(b, v); D.addBuilding(b); this.label(b); if (i % 5 === 4) await say('Строю магазины и частные дома'); }
+    for (let i = 0; i < HALLS.length; i++) { const old = this.halls[i]; if (old && !old.gone) continue; const b = this.halls[i] = HALLS[i](), v = new BuildingView(b, g.tex, g.scene); g.views.set(b, v); D.addBuilding(b); v.batch.seal(); this.label(b); if (i % 5 === 4) await say('Строю магазины и частные дома'); }
     let n = 0;
     for (const K of this.kinds.values()) {
       n++; if (!K.copies.some((b) => !b.scarred)) { await say(`Возвожу дома: чертёж ${n} из ${this.kinds.size}`); const m = K.making || this.make(K); K.making = null; while (!spin(m, 200)) await say(`Возвожу дома: чертёж ${n} из ${this.kinds.size}`); }

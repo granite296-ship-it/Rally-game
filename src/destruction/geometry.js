@@ -55,9 +55,9 @@ export function buildCells(cells, same, origin) {
   const a = [0, 0, 0], b = [0, 0, 0];
   for (const c of cells) {
     const el = c.el, h = el.t / 2, ne = c.poly.length / 2, tint = el.tint, tint2 = el.tint2 ?? 0xffffff;
-    const fresh = !el.pristine;
+    const spans = exposedSpans(c, same), plain = COARSE && el.bond && c.z1 - c.z0 > el.t - 1e-3 && spans.every((s) => c.ext[s[2]]), fresh = !el.pristine && !plain; // plain — кусок со всех сторон в стене, зубчатого края у него нет
+    if (fresh) for (const s of spans) if (!c.ext[s[2]]) { const [x0, y0, x1, y1] = edgeOf(c, s[2]), l = Math.hypot(x1 - x0, y1 - y0); if (l > 1e-4) utility(el, origin, lerp(x0, x1, s[0]), lerp(y0, y1, s[0]), lerp(x0, x1, s[1]), lerp(y0, y1, s[1]), (y1 - y0) / l, (x0 - x1) / l); }
     if (fresh && el.bond) { brickwork(el, c, same, origin); continue; }
-    const spans = exposedSpans(c, same);
     const open = new Map();
     for (const s of spans) { let q = open.get(s[2]); if (!q) open.set(s[2], q = []); q.push(s); }
     const cw = fresh ? warp(el, c.cx, c.cy, P) : [c.cx, c.cy, 1];
@@ -69,7 +69,7 @@ export function buildCells(cells, same, origin) {
       const nx = ey / len, ny = -ex / len, ext = c.ext[i];
       // точки вдоль ребра: концы + границы открытых участков + шаг ~12 см на изломе
       const ts = [0, 1], op = open.get(i) || [];
-      for (const s of op) { ts.push(s[0], s[1]); if (!ext) { const k = Math.ceil(((s[1] - s[0]) * len) / 0.13); for (let q = 1; q < k; q++) ts.push(lerp(s[0], s[1], q / k)); } }
+      for (const s of op) { ts.push(s[0], s[1]); if (!ext) { const k = Math.ceil(((s[1] - s[0]) * len) / (COARSE ? 0.5 : 0.13)); for (let q = 1; q < k; q++) ts.push(lerp(s[0], s[1], q / k)); } }
       ts.sort((p, q) => p - q);
       let t0 = ts[0];
       if (fresh) warp(el, x0, y0, a); else { a[0] = x0; a[1] = y0; }
@@ -100,13 +100,14 @@ export function buildCells(cells, same, origin) {
         a[0] = b[0]; a[1] = b[1]; a[2] = b[2];
         t0 = t1;
       }
-      if (!ext && el.reinf) for (const s of op) rebar(el, origin, lerp(x0, x1, s[0]), lerp(y0, y1, s[0]), lerp(x0, x1, s[1]), lerp(y0, y1, s[1]), nx, ny, c.vol < 0.05 ? 0.35 : 0.8);
+      if (!ext && el.reinf && !COARSE) for (const s of op) rebar(el, origin, lerp(x0, x1, s[0]), lerp(y0, y1, s[0]), lerp(x0, x1, s[1]), lerp(y0, y1, s[1]), nx, ny, c.vol < 0.05 ? 0.35 : 0.8);
     }
   }
 }
 
 // ---------------------------------------------------------------- кирпичная кладка
 const SIDE = [[0, 0], [0, 0]];
+let COARSE = false; // стена для взгляда издали, тени и отражения: трещины идут прямо, а не по швам, и ряды между ними слиты
 /** Кирпич ряда r в слое l: какое место фотографии натянуть на его торец. Возвращает [u посередине, полуширина, ряд на фото]. */
 function pickBrick(lay, r, l, id) {
   const G = BOND[lay], k = hash(r, l, id), t = ((r + l) % 2) + 2 * Math.floor(k * 8), J = G.j[((t % 2) + 2) % 2], i = Math.floor(hash(r + 5, l, id) * J.length), a = J[i], b = J[i + 1] ?? J[0] + 1;
@@ -138,12 +139,15 @@ function brickwork(el, c, same, org) {
     const a = Y[k - 1], b = Y[k]; if (b - a < 2e-3) { Y[k] = a; continue; } const m = (a + b) / 2, r = rowAt(el, m), S = { a, b, r, L: null, R: null };
     for (const [i, ax, ay, bx, by, inner] of sides) {
       if ((m - ay) * (m - by) > 0) continue; const at = (y) => lerp(ax, bx, (y - ay) / (by - ay)), edge = !inner || el.distToOutline(at(m), m) < 2e-3, o = open(i, (m - ay) / (by - ay)), right = by > ay, X = [];
-      for (let l = l0; l < l1; l++) { let x = edge ? 0 : snapX(el, ax, r + l); if (!edge && o) x -= (right ? 1 : -1) * 0.026 * hash(r, l, Math.round(ax * 50)) ** 2; X.push(x); }
-      S[right ? 'R' : 'L'] = { edge, open: o, X, x0: at(a), x1: at(b) };
+      const flat = COARSE && !o && !edge; for (let l = l0; l < l1; l++) { let x = edge ? 0 : flat ? ax : snapX(el, ax, r + l); if (!edge && o) x -= (right ? 1 : -1) * 0.026 * hash(r, l, Math.round(ax * 50)) ** 2; X.push(x); }
+      S[right ? 'R' : 'L'] = { edge, open: o, X, x0: at(a), x1: at(b), side: i, soft: COARSE && (edge || !o) };
     }
-    if (!S.L || !S.R) continue; rows.push(S); if (!S.L.edge && !S.R.edge) S.L.X.forEach((x, l) => { if (S.R.X[l] < x) S.L.X[l] = S.R.X[l] = (x + S.R.X[l]) / 2; }); // в ряду не осталось ни одного кирпича
+    if (!S.L || !S.R) continue; const W = rows[rows.length - 1];
+    if (COARSE && W && W.b === a && S.L.soft && S.R.soft && W.L.soft && W.R.soft && ['L', 'R'].every((q) => W[q].side === S[q].side && W[q].edge === S[q].edge && W[q].open === S[q].open) && l0 === 0 && l1 === n) { W.b = b; W.L.x1 = S.L.x1; W.R.x1 = S.R.x1; continue; }
+    rows.push(S); if (!S.L.edge && !S.R.edge) S.L.X.forEach((x, l) => { if (S.R.X[l] < x) S.L.X[l] = S.R.X[l] = (x + S.R.X[l]) / 2; }); // в ряду не осталось ни одного кирпича
   }
   if (!rows.length) return;
+  if (rows.length === 1 && COARSE && rows[0].b - rows[0].a > 0.05) { const S = rows[0], m = (S.a + S.b) / 2, half = (e, lo) => { const x = (e.x0 + e.x1) / 2; return lo ? { ...e, x1: x } : { ...e, x0: x }; }; rows.splice(0, 1, { ...S, b: m, L: half(S.L, true), R: half(S.R, true) }, { ...S, a: m, L: half(S.L, false), R: half(S.R, false) }); } // верхняя и нижняя трещины рисуются каждая в своём ряду
   const xa = (s, l) => (s.edge ? s.x0 : s.X[l - l0]), xb = (s, l) => (s.edge ? s.x1 : s.X[l - l0]); // край внизу и вверху ряда
   const top = [], bot = []; // открытые участки верхнего и нижнего рёбер: [от, до, край ли стены, упирается ли в угол слева, справа]
   for (const s of spans) {
@@ -299,7 +303,7 @@ function quad(el, org, a, b, z0, z1, nx, ny, u0, u1, layer, tint) {
 // Рваный торец: по толщине три полосы со случайными выступами.
 const A0 = [0, 0], B0 = [0, 0], A1 = [0, 0], B1 = [0, 0];
 function rough(el, org, a, b, h, nx, ny, u0, u1) {
-  const rows = el.t > 0.12 ? 3 : 2, s = el.id * 13 + 5;
+  const rows = COARSE ? 1 : el.t > 0.12 ? 3 : 2, s = el.id * 13 + 5;
   const off = (p, r, out) => {
     const k = r === 0 || r === rows ? 0 : 0.055 * (p[2] ?? 1);
     out[0] = p[0] + k * noise2(p[0] * 7 + r * 9.3, p[1] * 7, s); out[1] = p[1] + k * noise2(p[0] * 7, p[1] * 7 + r * 9.3, s + 1);
@@ -349,6 +353,51 @@ function rebar(el, org, x0, y0, x1, y1, nx, ny, keep) {
   };
   go(true); go(false);
 }
+let HANG = false; // деталь стоит в доме: провода свисают вниз. У летящего куска они торчат как попало
+/** Что замуровано в детали: провода и трубы. Линии постоянные, поэтому торчат там, где излом их пересёк, — так же, как арматура. */
+function lines(el) {
+  if (el.util) return el.util; const out = el.util = [], R = (k) => hash(el.id, k, 77), wall = el.kind === 'wall', w = el.w, h = el.h; if ((!wall && el.kind !== 'slab') || el.t < 0.07 || w < 0.8 || h < 0.8) return out;
+  const wire = (flat, c, k) => out.push({ flat, c, k, pipe: false, z: (R(k + 1) - 0.5) * el.t * 0.6 });
+  if (wall) { if (R(1) < 0.6) wire(true, h - 0.28 - 0.1 * R(2), 10); if (R(3) < 0.35) wire(true, 0.32, 20); for (let i = 0; i < w / 1.3; i++) if (R(30 + i) < 0.42) wire(false, (i + 0.2 + 0.6 * R(50 + i)) * 1.3, 70 + i * 2); }
+  else for (const flat of [true, false]) for (let i = 0; i < (flat ? h : w) / 1.7; i++) if (R((flat ? 100 : 140) + i) < 0.4) wire(flat, (i + 0.2 + 0.6 * R(180 + i)) * 1.7, (flat ? 220 : 260) + i * 2);
+  if (R(5) < (wall ? 0.16 : 0.22)) { const flat = R(6) < 0.4, c = (0.15 + 0.7 * R(7)) * (flat ? h : w); for (let i = R(8) < 0.45 ? 2 : 1; i > 0; i--) out.push({ flat, c: c + i * 0.11, k: 300 + i * 9, pipe: true, z: (R(300 + i) - 0.5) * el.t * 0.3 }); }
+  return out;
+}
+/** Излом пересёк провод или трубу: провод повисает, иногда с куском бетона на конце, труба торчит погнутая. */
+function utility(el, org, x0, y0, x1, y1, nx, ny) {
+  for (const q of lines(el)) {
+    const face = q.flat ? nx : ny; if (Math.abs(face) < 0.3) continue; const a = q.flat ? y0 : x0, b = q.flat ? y1 : x1; if ((q.c - a) * (q.c - b) > 0 || Math.abs(b - a) < 1e-4) continue;
+    const t = (q.c - a) / (b - a), x = lerp(x0, x1, t), y = lerp(y0, y1, t), id = Math.round((q.flat ? x : y) * 9), R = (k) => hash(id, q.k + k, el.id), s = Math.sign(face), dx = q.flat ? s : 0, dy = q.flat ? 0 : s;
+    if (R(1) > (q.pipe ? 0.7 : 0.8) || (COARSE && !q.pipe)) continue; const g = HANG ? [-el.u[1], -el.v[1], -el.n[1]] : [R(2) - 0.5, R(3) - 0.5, R(4) - 0.5];
+    if (q.pipe) { const len = 0.25 + 0.85 * R(5), r = 0.016 + 0.012 * R(6), turn = 0.5 + 1.7 * R(7), sx = R(8) - 0.5, sz = R(9) - 0.5, old = R(10), P = [[x - dx * 0.05, y - dy * 0.05, q.z]]; let d = [dx, dy, 0];
+      for (let i = 0; i < 5; i++) { const p = P[i], k = i ? (turn * (i === 1 + Math.floor(R(11) * 3) ? 1.5 : 0.25)) / 2 : 0; d = [d[0] + (g[0] * 0.6 + sx * (dy ? 1 : 0)) * k, d[1] + (g[1] * 0.6 + sx * (dx ? 1 : 0)) * k, d[2] + (g[2] * 0.6 + sz) * k]; const l = Math.hypot(...d); d = d.map((v) => v / l); P.push(p.map((v, j) => v + (d[j] * len) / 5)); }
+      tube(el, org, P, r, 5, old < 0.5 ? 0x7a5a42 : old < 0.8 ? 0x8d9088 : 0xb9bfae); continue; }
+    for (let n = 1 + (R(12) < 0.35 ? 1 + Math.floor(R(13) * 2) : 0), w = 0; w < n; w++) {
+      const Q = (k) => hash(id + w * 5, q.k + k, el.id + 3), len = 0.18 + 1.25 * Q(1) ** 1.6, out = 0.05 + 0.13 * Q(2), up = -(dx * g[0] + dy * g[1]), lean = up > 0.5 ? (Q(3) < 0.5 ? -1 : 1) * (el.t / 2 + 0.03 + 0.05 * Q(4)) : 0, P = [[x - dx * 0.03, y - dy * 0.03, q.z]], sway = (Q(5) - 0.5) * 0.35, curl = (Q(6) - 0.5) * 0.3, N = 6; // над обломанным верхом стены провод перегибается через край
+      for (let i = 1; i <= N; i++) { const f = i / N, o = out * Math.min(1, f * 3) * (1 - 0.25 * f), h = len * Math.max(0, f - 0.12), bend = Math.sin(f * 5 + Q(7) * 6) * 0.03, side = sway * f * f * len + bend; P.push([x + dx * o + g[0] * h + (dy ? side : 0), y + dy * o + g[1] * h + (dx ? 0 : 0), q.z + lean * Math.min(1, f * 2.6) + g[2] * h + curl * f * f * len]); }
+      const col = [0x1d1d1f, 0xc9c6bd, 0x2c3e66, 0x6d2f22][Math.floor(Q(8) * 4)]; tube(el, org, P, 0.0045 + 0.0035 * Q(9), 3, col);
+      if (Q(10) < 0.42) crumb(el, org, P[N], 0.022 + 0.05 * Q(11) ** 1.5, id + w); if (Q(12) < 0.16) crumb(el, org, P[3], 0.018 + 0.02 * Q(13), id + w + 9);
+    }
+  }
+}
+/** Труба или провод по точкам. */
+function tube(el, org, P, r, sides, tint) {
+  let A = null, bx = 0, by = 0, bz = 0; const n = P.length;
+  for (let i = 0; i < n; i++) {
+    const a = P[Math.max(0, i - 1)], b = P[Math.min(n - 1, i + 1)]; let x = b[0] - a[0], y = b[1] - a[1], z = b[2] - a[2], l = Math.hypot(x, y, z) || 1; x /= l; y /= l; z /= l;
+    if (!i) { if (Math.abs(z) < 0.8) { bx = y; by = -x; bz = 0; } else { bx = 0; by = z; bz = -y; } } const k = bx * x + by * y + bz * z; bx -= k * x; by -= k * y; bz -= k * z; l = Math.hypot(bx, by, bz) || 1; bx /= l; by /= l; bz /= l;
+    const cx = y * bz - z * by, cy = z * bx - x * bz, cz = x * by - y * bx, B = []; for (let s = 0; s <= sides; s++) { const t = (s / sides) * 6.2832, c = Math.cos(t), q = Math.sin(t); B.push([bx * c + cx * q, by * c + cy * q, bz * c + cz * q]); }
+    if (A) for (let s = 0; s < sides; s++) { const p = P[i - 1], q = P[i], v = (o, m, u, w) => put(el, org, o[0] + m[0] * r, o[1] + m[1] * r, o[2] + m[2] * r, m[0], m[1], m[2], u, w, L.METAL, 9, 0, tint); v(p, A[s], 0, 0); v(q, B[s + 1], 0.03, 0.1); v(p, A[s + 1], 0.03, 0); v(p, A[s], 0, 0); v(q, B[s], 0, 0.1); v(q, B[s + 1], 0.03, 0.1); }
+    A = B;
+  }
+}
+/** Обломок, застрявший на проводе. */
+function crumb(el, org, p, r, id) {
+  const V = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]].map((v, i) => v.map((q, j) => p[j] + q * r * (0.6 + 0.8 * hash(id, i, 5)) + (hash(id, i * 3 + j, 9) - 0.5) * r * 0.5)), k = Math.round(150 + 80 * hash(id, 3, 3)), tint = el.bond && hash(id, 4, 4) < 0.6 ? 0xb5543a : (k << 16) | (k << 8) | (k - 8);
+  for (const a of [0, 1]) for (const b of [2, 3]) for (const c of [4, 5]) { const q = (a + b + c) % 2 ? [a, b, c] : [a, c, b], A = V[q[0]], B = V[q[1]], C = V[q[2]], ux = B[0] - A[0], uy = B[1] - A[1], uz = B[2] - A[2], vx = C[0] - A[0], vy = C[1] - A[1], vz = C[2] - A[2]; let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx; const l = Math.hypot(nx, ny, nz) || 1, f = nx * (A[0] - p[0]) + ny * (A[1] - p[1]) + nz * (A[2] - p[2]) < 0; if (f) { nx = -nx; ny = -ny; nz = -nz; }
+    for (const P of f ? [A, C, B] : [A, B, C]) put(el, org, P[0], P[1], P[2], nx / l, ny / l, nz / l, P[0] + P[2], P[1], L.CONCRETE, 9, 0, tint); }
+}
+
 const ring = [[1, 0], [-0.5, 0.866], [-0.5, -0.866]];
 function rod(el, org, x, y, z, dx, dy, len, side, bz) {
   const r = 0.0065, px = -dy, py = dx; // базис сечения: (p, n)
@@ -385,17 +434,30 @@ export function buildBox(q, org) {
 }
 
 /** Меш стоящего элемента вместе с закреплённым на нём декором. */
-export function elementMesh(el) {
+export function elementMesh(el, coarse = false) {
   const cells = [...el.cells].filter((c) => !c.cluster), O = [0, 0, 0];
-  buildCells(cells, (c) => !c.cluster, O);
+  COARSE = coarse; HANG = true; buildCells(cells, (c) => !c.cluster, O); COARSE = HANG = false;
   for (const d of el.decor) if (!d.gone && !d.host) for (const q of d.boxes) buildBox(q, O);
   return W.take();
 }
 
-export function clusterMesh(k) {
+export function clusterMesh(k, coarse = false) {
+  COARSE = coarse; const d = clusterModel(k); COARSE = false; return d;
+}
+/** Обломок кладки издали: те же очертания и цвет, но без отдельных кирпичей. */
+function lumpLite(el, cells, same, org) {
+  const n = el.bond.n, dz = el.t / n, H = el.t / 2;
+  for (const c of cells) {
+    const P = c.poly, ne = P.length / 2, l0 = Math.round((H - c.z1) / dz), l1 = Math.round((H - c.z0) / dz), id = Math.round(c.cx * 40), r = rowAt(el, c.cy), mid = el.bond.lays[Math.min(n - 1, (l0 + l1) >> 1)];
+    for (const [z, sg, skin, layer, tint, l] of [[c.z1, 1, l0 === 0, el.front, el.tint, l0], [c.z0, -1, l1 === n, el.back, el.tint2 ?? 0xffffff, l1 - 1]])
+      for (let i = 1; i < ne - 1; i++) for (const j of sg > 0 ? [0, i, i + 1] : [0, i + 1, i]) put(el, org, P[j * 2], P[j * 2 + 1], z, 0, 0, sg, sg * P[j * 2] + el.uo, P[j * 2 + 1] + el.vo, skin ? layer : el.bond.lays[clamp(l, 0, n - 1)], 9, 0, skin ? tint : hue(el, l, r, id));
+    for (const [a, b, i] of exposedSpans(c, same)) { const [x0, y0, x1, y1] = edgeOf(c, i), l = Math.hypot(x1 - x0, y1 - y0); if (l < 1e-4) continue; SIDE[0][0] = lerp(x0, x1, a); SIDE[0][1] = lerp(y0, y1, a); SIDE[1][0] = lerp(x0, x1, b); SIDE[1][1] = lerp(y0, y1, b); quad(el, org, SIDE[0], SIDE[1], c.z1, c.z0, (y1 - y0) / l, (x0 - x1) / l, a * l, b * l, mid, hue(el, 1, r + i, id)); }
+  }
+}
+function clusterModel(k) {
   const mine = (c) => c.cluster === k, rest = [], lumps = new Map();
   for (const c of k.cells) if (c.el.bond) { const L = lumps.get(c.el); if (L) L.push(c); else lumps.set(c.el, [c]); } else rest.push(c);
-  buildCells(rest, mine, k.origin); for (const [el, L] of lumps) lump(el, L, mine, k.origin);
+  buildCells(rest, mine, k.origin); for (const [el, L] of lumps) (COARSE ? lumpLite : lump)(el, L, mine, k.origin);
   for (const d of k.decor) for (const q of d.boxes) buildBox(q, k.origin);
   return W.take();
 }

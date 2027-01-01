@@ -200,7 +200,7 @@ export class BuildingView {
     this.material = makeBuildingMaterial(tex, this.volume, this.matrix.clone().invert(), building.brick); if (building.small) this.material.userData.uniforms.uRoom.value = 0.85; // в магазине перегородок почти нет
     // отсеки: по шесть метров в длину, по два этажа, фасады отдельно от середины. Стены одного отсека лежат в буфере рядом и рисуются одним вызовом
     const S = building.size, sec = (el) => { const p = el.pos, z = p[2] > S.depth - 0.7 ? 2 : p[2] < 0.7 - S.depth ? 0 : 1; return (Math.max(0, Math.floor(p[1] / 5.4)) * 16 + clamp(Math.floor(p[0] / 6.2), 0, 15)) * 3 + z; };
-    for (const el of building.elements) el.sec = sec(el);
+    for (const el of building.elements) el.sec = sec(el) * 2; this.secOf = (p) => sec(p) * 2 + 1; // мебель отсека — отдельным отрезком: издали и в тени её не рисуем
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.one = new THREE.Vector3(1, 1, 1);
     this.elIds = new Map(); this.bodyIds = new Map(); this.loose = new Set(); // loose — то, что может двигаться
     this.raising = this.raise(scene); if (!lazy) for (const _ of this.raising);
@@ -209,7 +209,8 @@ export class BuildingView {
   *raise(scene) {
     const { b } = this, first = []; let n = 0; yield* this.volume.fill();
     for (const el of [...b.elements].sort((p, q) => p.sec - q.sec)) { first.push([el, elementMesh(el)]); if (++n % 24 === 0) yield; }
-    const box = (s, d) => s + d.boxes.length * 36, want = Math.round((first.reduce((s, [, d]) => s + d.count, 0) + b.props.reduce(box, 0)) * 1.2); this.batch = new Batch(scene, this.material, want, b.small ? 24000 : Math.max(48000, Math.round(want * 0.2)), first.length + b.props.length); this.batch.show(this.on); yield;
+    let want = first.reduce((s, [, d]) => s + d.count, 0); for (const p of b.props) { p.mesh = boxesMesh(p.boxes); want += p.mesh.count; if (++n % 60 === 0) yield; } // модели мебели готовим заранее: так известно точное место, и весь дом ложится в одну-две страницы
+    this.batch = new Batch(scene, this.material, Math.round(want * 1.01) + 2000, b.small ? 24000 : undefined, first.length + b.props.length); this.batch.show(this.on); yield;
     for (const [el, d] of first) { this.element(el, d); if (++n % 24 === 0) yield; }
     this.volume.dirty.clear(); this.buildGlass(scene);
   }
@@ -220,12 +221,12 @@ export class BuildingView {
   /** Дом переехал: всё, что посчитано в координатах мира, — заново. */
   move() {
     const { b } = this, V = this.volume; V.cs = V.sn2 = undefined; this.matrix.makeRotationY(b.yaw).setPosition(...b.pos); this.material.userData.uniforms.uInvB.value.copy(this.matrix).invert(); this.material.userData.uniforms.uHome.value.copy(this.matrix);
-    for (const h of this.elIds.values()) this.batch.matrix(h, this.matrix); for (const { m } of this.batch.pages) m.stale = true;
+    for (const h of this.elIds.values()) this.batch.matrix(h, this.matrix); for (const m of this.batch.pages) m.stale = true;
     for (const [o, h] of this.bodyIds) this.place(o, h);
     for (let i = 0; i < this.glass.count; i++) this.glass.setMatrixAt(i, this.m4.fromArray(this.rest, i * 16).premultiply(this.matrix)); this.glass.instanceMatrix.needsUpdate = true; this.glass.computeBoundingSphere();
   }
   /** Тень: своя или, пока дом цел и далеко, от оболочки. */
-  shade(on) { if (on === this.casts) return false; this.casts = on; for (const { m } of this.batch.pages) m.castShadow = on; return true; }
+  shade(on) { if (on === this.casts) return false; this.casts = on; for (const m of this.batch.pages) m.castShadow = on; return true; }
   casts = true;
 
   upload(data, prev, origin, char, chunk, see) {
@@ -233,19 +234,25 @@ export class BuildingView {
     return data.count ? this.batch.add(data, origin, char, chunk, see) : null;
   }
 
+  /** Битое — в двух моделях: подробная для взгляда вблизи, лёгкая издали, для тени и для отражений. */
+  pair(data, lite, origin, chunk) {
+    if (!data.count) return null; const two = this.batch.sealed && data.count > 420, h = this.batch.add(data, origin, 0, chunk, 1e9, two ? 1 : 0);
+    if (two) h.mate = this.batch.add(lite(), origin, 0, chunk, 1e9, 2); return h;
+  }
   element(el, data = elementMesh(el)) {
-    const h = this.upload(data, this.elIds.get(el), [0, 0, 0], 0, el.sec);
+    if (!el.pristine && !el._seen) { el._seen = true; const c = Math.floor(el.sec / 6); for (let f = -16; f <= 16; f += 16) for (let x = -1; x <= 1; x++) for (let z = 0; z < 3; z++) this.batch.unveil(((c + f + x) * 3 + z) * 2 + 1); }
+    const old = this.elIds.get(el); if (old) this.batch.drop(old); const h = el.pristine ? this.upload(data, null, [0, 0, 0], 0, el.sec) : this.pair(data, () => elementMesh(el, true), [0, 0, 0], el.sec);
     if (h) { this.batch.matrix(h, this.matrix); this.elIds.set(el, h); } else this.elIds.delete(el);
     this.volume.changed(el);
   }
 
   cluster(k) {
-    const h = this.upload(clusterMesh(k), this.bodyIds.get(k), k.origin);
-    if (h) { this.bodyIds.set(k, h); this.loose.add(k); this.place(k, h); } else this.bodyIds.delete(k);
+    const old = this.bodyIds.get(k); if (old) this.batch.drop(old); const h = this.pair(clusterMesh(k), () => clusterMesh(k, true), k.origin);
+    k._still = false; if (h) { this.bodyIds.set(k, h); this.loose.add(k); this.place(k, h); } else this.bodyIds.delete(k);
   }
 
   prop(p) {
-    const h = this.upload(boxesMesh(p.boxes), this.bodyIds.get(p), [-50, 0, 0], p.char || 0, -1, p.dormant ? 42 + Math.cbrt(p.size[0] * p.size[1] * p.size[2]) * 26 : 1e9); // мебель в целой квартире издали всё равно не разглядеть
+    const d = p.mesh || boxesMesh(p.boxes); p.mesh = null; const h = this.upload(d, this.bodyIds.get(p), [-50, 0, 0], p.char || 0, p.dormant ? this.secOf(p) : -1, p.dormant ? 42 + Math.cbrt(p.size[0] * p.size[1] * p.size[2]) * 26 : 1e9); // мебель в целой квартире издали всё равно не разглядеть
     this.bodyIds.set(p, h); if (!p.dormant) this.loose.add(p);
     this.place(p, h);
   }
@@ -269,8 +276,8 @@ export class BuildingView {
     let moved = false;
     for (const o of this.loose) {
       const h = this.bodyIds.get(o); if (!h) { this.loose.delete(o); continue; }
-      if (o.ghost || o.frozen || o.body.isSleeping()) { if (o._still) continue; o._still = true; } else { if (o.isProp && o._still !== false) this.batch.reach(h, 1e9); o._still = false; }
-      this.place(o, h);
+      if (o.ghost || o.frozen || o.body.isSleeping()) { if (o._still) continue; o._still = true; } else { if (o._still !== false) { if (o.isProp) this.batch.reach(h, 1e9); this.batch.stir(h); } o._still = false; }
+      this.place(o, h); if (o._still) this.batch.still(h);
       moved = true;
     }
     return moved;

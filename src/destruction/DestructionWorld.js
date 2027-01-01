@@ -77,6 +77,7 @@ export class Cluster {
  *  Мы и так знаем, какие исчезли: свои у этого тела. */
 function lean(world) {
   const C = world.colliders, drop = world.removeRigidBody.bind(world); if (!C?.unmap || world.lean) return; world.lean = true; C.unmapRemovedColliders = () => {};
+  world.mapNewSoftBodies = () => world.impulseJoints.unmapRemovedJoints(); // после каждого шага библиотека перебирала все тела и коллайдеры, искала новые от рвущихся мягких тел. Мягких тел у нас нет, а перебор съедал до половины шага
   world.removeRigidBody = (rb) => { const H = []; for (let i = rb.numColliders(); i-- > 0;) { const c = rb.collider(i); if (c) H.push(c.handle); } drop(rb); for (const h of H) C.unmap(h); };
 }
 
@@ -371,6 +372,7 @@ export class DestructionWorld {
 
   /** Завал вырос выше куска: тот остаётся внутри кучи, считать и рисовать его незачем. */
   swallow(x, z, r, top) {
+    if (LIMITS.ghosts === Infinity) return; // без лимита не убираем даже засыпанное
     const deep = (k, t, h) => Math.abs(t.x - x) <= r && Math.abs(t.z - z) <= r && t.y < 5 && t.y + h < top(t.x, t.z) - 0.04;
     this.ghosts = this.ghosts.filter((k) => { if (!deep(k, k.body.translation(), k.flat ? k.half + 0.05 : k.half ?? 0.15)) return true; k.gone = true; this.unpin(k); this.hooks.clusterRemoved(k); return false; });
     for (const k of this.clusters) if (k.frozen && k.vol < 0.6 && !k.decor.length && deep(k, k.body.translation(), Math.cbrt(k.vol) * 0.75)) { k.building.destroy([...k.cells]); this.removeCluster(k); }
@@ -864,6 +866,14 @@ export class DestructionWorld {
   /** Есть ли над точкой перекрытие дома b: у дома буквой Г двор попадает в его габариты. */
   roofed(b, P) { const r = this.ray; Object.assign(r.origin, { x: P[0], y: P[1], z: P[2] }); Object.assign(r.dir, { x: 0, y: 1, z: 0 }); const h = this.world.castRay(r, 9, true), o = h && this.byCollider.get(h.collider.handle); return !!o?.el && o.el.building === b; }
 
+  /** Стоит ли стена на краю дома. */
+  edgeOf(b, el) { const { len, depth } = b.size; return el.kind === 'wall' && !el.soft && (el.outer === 'wall' || !b.outer && (Math.abs(el.pos[2]) > depth - 0.2 || el.pos[0] < 0.2 || el.pos[0] > len - 0.2)); }
+  /** С какой стороны от стены улица, если взрыв был на улице: 1 — с лица, −1 — с изнанки, 0 — взрыв внутри. */
+outside(b, el, P) {
+    const z = el.toLocal(b.toRest(P))[2], s = z >= 0 ? 1 : -1; if (Math.abs(z) < el.t / 2 - 0.12) return 0;
+    const v = b.outer ? 1 : Math.abs(el.pos[2]) > b.size.depth - 0.2 ? el.n[2] * el.pos[2] : el.n[0] * (el.pos[0] < 0.2 ? -1 : 1); return v * s > 0 ? s : 0;
+  }
+
   /** Наружная стена, через которую влетели: ищем назад по полёту, а если прилетело сверху — ближайшую. */
   entry(b, p, d, reach) {
     const { len, depth } = b.size, edge = (el) => el.outer === 'wall' || Math.abs(el.pos[2]) > depth - 0.2 || el.pos[0] < 0.2 || el.pos[0] > len - 0.2; let best = null, flat = null;
@@ -1065,7 +1075,10 @@ export class DestructionWorld {
       const roomy = this.clusters.size < LIMITS.bodies && this.stats.awake < LIMITS.awake * 1.3;
       if (c.vol > 0.0045 && roomy && this.rng() < (d < 0.45 ? 0.25 : el.bond ? 0.85 : 0.7) * (1 - 0.75 * this.hasty)) solo.push(c); else dust.push(c);
     }
+    const spit = cluster || !this.edgeOf(b, el) ? 0 : this.outside(b, el, P); // рвануло снаружи об стену: большая часть выбитого летит обратно на улицу, внутрь — отколовшееся с изнанки
+    const face = spit && quatRotate(mulQuat(b.quat, el.q), 0, 0, spit, [0, 0, 0]);
     const kick = (c) => {
+      if (face && this.rng() < 0.84) { const v = (2.6 + 5.2 * this.rng()) * Math.min(1.5, push ** 0.4), u = () => (this.rng() - 0.5) * 3.4; return [face[0] * v + u(), face[1] * v + 2.2 * this.rng(), face[2] * v + u()]; }
       const w = src.toWorld(c.pos), dx = w[0] - P[0], dy = w[1] - P[1], dz = w[2] - P[2], d = Math.max(0.3, Math.hypot(dx, dy, dz));
       const s = (6.5 * push * (0.4 + this.rng())) / (0.6 + d), back = this.rng() < 0.3 ? -0.55 : 1;
       return [(dx / d) * s + dir[0] * s * bias * back + (this.rng() - 0.5) * 2, (dy / d) * s + 1.2 * this.rng() + dir[1] * s * back, (dz / d) * s + dir[2] * s * bias * back + (this.rng() - 0.5) * 2];
@@ -1081,7 +1094,7 @@ export class DestructionWorld {
     const w = src.toWorld(el.toRest(l[0], l[1])), n = quatRotate(cluster ? mulQuat(cluster.body.rotation(), el.q) : mulQuat(b.quat, el.q), 0, 0, 1, [0, 0, 0]);
     jobs.push({ dist: 0, run: () => {
       this.hooks.dust({ pos: w, amount: r * (el.t / 0.2), vel: [dir[0] * 2, 0.4, dir[2] * 2], kind: el.reinf ? 'concrete' : 'brick', burst: true });
-      this.hooks.hole({ el, b, pos: w, r, n, dir, cluster: cluster && this.clusters.has(cluster) ? cluster : null, P });
+      this.hooks.hole({ el, b, pos: w, r, n, dir, cluster: cluster && this.clusters.has(cluster) ? cluster : null, P, spit: this.hasty > 0.5 ? 0 : spit });
       if (!cluster) { this.stain(el); b.dirty = true; this.due(b, 0.12); } else if (here()) { cluster.dirtyMesh = true; this.resplit(cluster, { spin: 3, fresh: true }); }
       this.fixDecor([el]);
     } });

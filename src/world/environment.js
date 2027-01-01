@@ -18,7 +18,7 @@ import { surge } from '../blast.js';
 import { Vehicles } from './vehicles.js';
 
 const TALL = Math.sqrt(MAP.band / 290); // полоса леса на горизонте тем выше, чем она дальше
-const SPAN = MAP.span, [HX, HZ] = MAP.half, ROOMY = (HX * HZ) / 21500, LAWN = 76; // размер карты города и сторона коврика травы вокруг игрока, м
+const SPAN = MAP.span, [HX, HZ] = MAP.half, ROOMY = (HX * HZ) / 21500, LAWN = 76, CUT = 0.5; // размер карты города и сторона коврика травы вокруг игрока, м
 // поваленное дерево: ветки ложатся на землю, а не протыкают её
 const LIE = `#include <project_vertex>
   #ifndef USE_INSTANCING
@@ -341,7 +341,7 @@ export class Environment {
   }
 
   setGrass(count) {
-    this.mown = false; const H = this.mirror.hide;
+    this.lawnMap(); const H = this.mirror.hide;
     if (this.grassMesh) { H.splice(H.indexOf(this.grassMesh), 1); this.scene.remove(this.grassMesh); this.grassMesh.geometry.dispose(); this.grassMesh.material.dispose(); this.grassMesh.dispose(); this.grassMesh = null; }
     this.grassCount = count; if (!count) return; const sea = MOOD.season; if (sea === 2) count = Math.round(count * 0.4);
     const blades = [], R = makeRng(41), tall = [1, 1.55, 0.85][sea];
@@ -354,9 +354,9 @@ export class Environment {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(blades.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide });
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uT = this.time; sh.uniforms.uWave = WAVE; sh.uniforms.uDusty = DUSTY; sh.uniforms.uLawn = this.lawn; sh.uniforms.uSplat = { value: this.splatTex };
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nuniform float uT; uniform vec2 uLawn; uniform sampler2D uSplat; varying float vH; ${GUST}`).replace('#include <project_vertex>', '#include <project_vertex>\nif (gone > .5) gl_Position=vec4(0.,0.,-2.,1.);')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\n vH=position.y/.2; vec3 ip=instanceMatrix[3].xyz; vec2 hop=floor((uLawn-ip.xz)/${LAWN}.+.5)*${LAWN}.; ip.xz+=hop; vec3 on=textureLod(uSplat,ip.xz/${SPAN}.+.5,0.).rgb; float edge=length(ip.xz-uLawn)/${LAWN / 2}.; float gone=step(.24,on.r)+step(.24,on.g)+step(.36,on.b)+step(1.,edge)+step(instanceMatrix[1].y,0.); transformed*=1.-smoothstep(.72,1.,edge); transformed.xz+=vec2(dot(hop,instanceMatrix[0].xz)/max(1e-4,dot(instanceMatrix[0].xz,instanceMatrix[0].xz)),dot(hop,instanceMatrix[2].xz)/max(1e-4,dot(instanceMatrix[2].xz,instanceMatrix[2].xz))); transformed.x+=sin(uT*1.9+ip.x*.6+ip.z*.4)*.035*vH; transformed.z+=cos(uT*1.5+ip.z*.7)*.025*vH; vec2 gw=gust(ip.xz); gw*=vH*.06/(1.+length(gw)*.35); vec3 gx=vec3(gw.x,0.,gw.y); transformed.x+=dot(gx,instanceMatrix[0].xyz); transformed.z+=dot(gx,instanceMatrix[2].xyz); transformed.y*=1.-min(.75,length(gw)*5.);`);
+      sh.uniforms.uT = this.time; sh.uniforms.uWave = WAVE; sh.uniforms.uDusty = DUSTY; sh.uniforms.uLawn = this.lawn; sh.uniforms.uSplat = { value: this.splatTex }; sh.uniforms.uCut = { value: this.cutTex };
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nuniform float uT; uniform vec2 uLawn; uniform sampler2D uSplat; uniform highp sampler2D uCut; varying float vH; ${GUST}`).replace('#include <project_vertex>', '#include <project_vertex>\nif (gone > .5) gl_Position=vec4(0.,0.,-2.,1.);')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n vH=position.y/.2; vec3 ip=instanceMatrix[3].xyz; vec2 hop=floor((uLawn-ip.xz)/${LAWN}.+.5)*${LAWN}.; ip.xz+=hop; vec3 on=textureLod(uSplat,ip.xz/${SPAN}.+.5,0.).rgb; float edge=length(ip.xz-uLawn)/${LAWN / 2}.; float gone=step(.24,on.r)+step(.24,on.g)+step(.36,on.b)+step(1.,edge)+step(instanceMatrix[1].y,0.); transformed*=1.-smoothstep(.72,1.,edge); transformed.xz+=vec2(dot(hop,instanceMatrix[0].xz)/max(1e-4,dot(instanceMatrix[0].xz,instanceMatrix[0].xz)),dot(hop,instanceMatrix[2].xz)/max(1e-4,dot(instanceMatrix[2].xz,instanceMatrix[2].xz))); transformed.x+=sin(uT*1.9+ip.x*.6+ip.z*.4)*.035*vH; transformed.z+=cos(uT*1.5+ip.z*.7)*.025*vH; vec2 gw=gust(ip.xz); gw*=vH*.06/(1.+length(gw)*.35); vec3 gx=vec3(gw.x,0.,gw.y); transformed.x+=dot(gx,instanceMatrix[0].xyz); transformed.z+=dot(gx,instanceMatrix[2].xyz); transformed.y*=1.-min(.75,length(gw)*5.); { ivec2 cu=ivec2(floor((ip.xz-vec2(${Terrain.AREA[0]}.,${Terrain.AREA[1]}.))/${CUT})); ivec2 cs=textureSize(uCut,0); if(cu.x>=0&&cu.y>=0&&cu.x<cs.x*4&&cu.y<cs.y){ float cv=floor(texelFetch(uCut,ivec2(cu.x>>2,cu.y),0)[cu.x&3]*255.+.5); if(cv>254.) gone=1.; else if(cv>0.) transformed.y+=((cv-1.)/253.*6.-4.5)/max(.1,instanceMatrix[1].y); } }`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH; uniform float uDusty;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb*mix(.35,1.15,vH),vec3(.26,.24,.20)*mix(.5,1.1,vH),uDusty*.7);');
     };
     const im = new THREE.InstancedMesh(g, mat, count), m = new THREE.Matrix4(), c = new THREE.Color(), s = new THREE.Vector3(); this.lawn ??= { value: new THREE.Vector2() };
@@ -368,8 +368,7 @@ export class Environment {
       const q = R(); if (sea === 1) { if (R() < 0.02) c.setRGB(0.95, 0.68, 0.02); else c.setRGB(lerp(0.05, 0.17, q), lerp(0.16, 0.34, q), lerp(0.015, 0.06, q)); } else if (sea === 2) c.setRGB(lerp(0.30, 0.55, q), lerp(0.27, 0.48, q), lerp(0.17, 0.36, q)); else c.setRGB(lerp(0.13, 0.36, q), lerp(0.15, 0.30, q), lerp(0.05, 0.12, q)); im.setColorAt(n, c);
       n++;
     }
-    im.count = n; im.receiveShadow = true; this.blades = new Map(); // трава по квадратам 4 м, чтобы быстро находить её у ямы
-    for (let i = 0; i < n; i++) { const k = Math.floor(im.instanceMatrix.array[i * 16 + 12] / 4) * 1000 + Math.floor(im.instanceMatrix.array[i * 16 + 14] / 4); let q = this.blades.get(k); if (!q) this.blades.set(k, q = []); q.push(i); }
+    im.count = n; im.receiveShadow = true;
     im.frustumCulled = false;
     this.scene.add(im); this.grassMesh = im; H.push(im);
   }
@@ -422,15 +421,21 @@ export class Environment {
     if (this.inHouse(x, z)) return; const [a, c] = this.surface(x, z), k = clamp(Math.sqrt(J / 90000), 0, 1.2) * (a > 90 || c > 90 ? 0.45 : 1); if (k < 0.16) return;
     const r = 0.45 + 0.6 * k; this.land.dent(x, z, r, 0.05 + 0.24 * k); this.mow(x, z, r * 0.6);
   }
-  /** Траву в яме срезает, вокруг — садит на новую высоту. */
+  /** Карта покоса: четыре клетки в точке, в каждой 0 — не тронуто, 255 — срезано, между ними — новая высота земли. */
+  lawnMap() {
+    if (this.cutTex) return; const [, , w, h] = Terrain.AREA, W = Math.ceil(w / CUT / 4), H = Math.ceil(h / CUT); this.cuts = new Uint8Array(W * 4 * H);
+    const t = this.cutTex = new THREE.DataTexture(this.cuts, W, H); t.onUpdate = () => { t.sent = true; }; t.needsUpdate = true;
+  }
+  /** Траву в яме срезает, вокруг — садит на новую высоту. Место запоминается в карте, поэтому трава не вернётся со сменой погоды. */
   mow(x, z, r) {
-    const g = this.grassMesh; if (!g) return; const A = g.instanceMatrix.array, G = this.blades; this.mown = true;
-    const M = (v) => ((v % LAWN) + LAWN) % LAWN, Q = LAWN / 4, seen = new Set(), R2 = r * 2.1;
-    for (let i = Math.floor((x - R2) / 4); i <= Math.floor((x + R2) / 4); i++) for (let j = Math.floor((z - R2) / 4); j <= Math.floor((z + R2) / 4); j++) { const key = (((i % Q) + Q) % Q) * 1000 + (((j % Q) + Q) % Q); if (seen.has(key)) continue; seen.add(key); for (const n of G.get(key) || []) {
-      const o = n * 16; let dx = M(A[o + 12] - x), dz = M(A[o + 14] - z); if (dx > LAWN / 2) dx -= LAWN; if (dz > LAWN / 2) dz -= LAWN; const d = Math.hypot(dx, dz), y = d < R2 ? this.land.height(x + dx, z + dz) : 0;
-      if (d < r * 1.3 || Math.abs(y) > 0.3) A[o + 5] = 0; else if (d < R2) A[o + 13] = y - 0.01;
-    } }
-    g.instanceMatrix.needsUpdate = true;
+    if (!this.cutTex) return; const [X, Z] = Terrain.AREA, T = this.cutTex, { width: w, height: H } = T.image, W = w * 4, R2 = r * 2.1, A = this.cuts, c = (v, o) => Math.floor((v - o) / CUT); this.mown = true;
+    for (let j = Math.max(0, c(z - R2, Z)); j <= Math.min(H - 1, c(z + R2, Z)); j++) {
+      let a = W, b = -1; for (let i = Math.max(0, c(x - R2, X)); i <= Math.min(W - 1, c(x + R2, X)); i++) {
+        const px = X + (i + 0.5) * CUT, pz = Z + (j + 0.5) * CUT, d = Math.hypot(px - x, pz - z), o = j * W + i; if (d > R2 || A[o] === 255) continue;
+        const y = this.land.height(px, pz), v = d < r * 1.3 || Math.abs(y) > 0.3 ? 255 : Math.abs(y) < 0.015 && !A[o] ? 0 : Math.round(((y - 0.01 + 4.5) / 6) * 253) + 1; if (v !== A[o]) { A[o] = v; if (i < a) a = i; if (i > b) b = i; }
+      }
+      if (b >= a) { if (T.sent) { a &= ~3; T.addUpdateRange(j * W + a, (b | 3) + 1 - a); } T.needsUpdate = true; }
+    }
   }
 
   /** Ударная волна по двору. k — масштаб боеприпаса. */
@@ -448,7 +453,7 @@ export class Environment {
   /** На что-то во дворе упал обломок. */
   struck(handle, J, p) { return this.cars.struck(handle, J, p) || this.street.struck(handle, J, p); }
   reset() { this.surf.length = 0; this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); for (const h of this.copses) { h.extra.fill(0); h.touch(); }
-    this.land.clear(); if (this.mown) this.setGrass(this.grassCount); this.marks.fill(0); this.markDirty = true; this.cars.reset(); this.street.reset(); }
+    this.land.clear(); if (this.mown) { this.mown = false; this.cuts.fill(0); this.cutTex.clearUpdateRanges(); this.cutTex.needsUpdate = true; } this.marks.fill(0); this.markDirty = true; this.cars.reset(); this.street.reset(); }
   sync() { const a = this.cars.sync(), b = this.street.sync(); return a || b; }
 
   update(dt) {

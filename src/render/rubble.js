@@ -120,7 +120,7 @@ export class Rubble {
     for (const m of [stone, skin, rag, glass]) airborne(m);
     for (const k in KINDS) {
       const d = KINDS[k], [geo, mat] = defs[k];
-      const P = this.pools[k] = { k, geo, mat, shadow: d.shadow, lays: mat === skin || mat === rag, drag: Math.round(d.drag * 8) / 8, pages: [], head: 0, items: [], flat: k === 'glass' || k === 'flake' || k === 'paper' || k === 'curl', flutter: d.flutter || 0, grip: d.grip ?? 0.62, life: d.life || 11 };
+      const P = this.pools[k] = { k, geo, mat, shadow: d.shadow, lays: mat === skin || mat === rag, drag: Math.round(d.drag * 8) / 8, pages: [], calm: 0, nth: Object.keys(this.pools).length, items: [], flat: k === 'glass' || k === 'flake' || k === 'paper' || k === 'curl', flutter: d.flutter || 0, grip: d.grip ?? 0.62, life: d.life || 11 };
       this.page(P); // первая страница сразу, чтобы шейдер собрался до игры
     }
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.dq = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.s = new THREE.Vector3(); this.c = new THREE.Color(); this.e = new THREE.Euler();
@@ -142,8 +142,8 @@ export class Rubble {
   setLimit(n, live) {
     if (live) this.maxLive = live; this.max = n; if (this.total <= n) return;
     for (const k in KINDS) { // урезали на ходу: оставляем самое свежее
-      const P = this.pools[k], keep = Math.floor(P.items.length * n / this.total), items = [...P.items.slice(P.head), ...P.items.slice(0, P.head)].slice(-keep || P.items.length), cut = new Set(P.items); items.forEach((it) => cut.delete(it)); if (!keep) { items.length = 0; }
-      for (const it of cut) if (it.rest) this.unfile(it); this.live = this.live.filter((it) => !cut.has(it)); P.items = items; P.head = 0;
+      const P = this.pools[k], keep = Math.floor(P.items.length * n / this.total), items = keep ? P.items.slice(-keep) : [], cut = new Set(P.items); items.forEach((it) => cut.delete(it));
+      for (const it of cut) if (it.rest) this.unfile(it); this.live = this.live.filter((it) => !cut.has(it)); P.items = items; P.calm = items.filter((it) => it.rest).length;
       for (const G of P.pages) { G.n = 0; G.im.count = 0; } items.forEach((it, i) => { it.i = i; this.store(it); this.paint(it); });
     }
     this.total = Object.values(this.pools).reduce((a, P) => a + P.items.length, 0); this.prune();
@@ -157,6 +157,9 @@ export class Rubble {
     const A = G.fly.array, o = i * 8; if (it.rest) A[o + 3] = -1; else { A[o] = it.v[0]; A[o + 1] = it.v[1]; A[o + 2] = it.v[2]; A[o + 3] = it.at; A[o + 4] = it.w.x; A[o + 5] = it.w.y; A[o + 6] = it.w.z; A[o + 7] = Math.round(it.P.drag * 8) * 2 + it.end; }
     this.touched.add(G); G.moved = 1;
   }
+  /** В начале списка лежит улёгшееся, в конце — летящее. Поэтому пока мелочь летит, видеочипу уходят только последние страницы, а старые кучи он не трогает. */
+  swap(P, i, j) { if (i === j) return; const a = P.items[i], b = P.items[j]; P.items[i] = b; b.i = i; P.items[j] = a; a.i = j; this.store(a); this.store(b); this.paint(a); this.paint(b); }
+  settle(it) { it.rest = true; this.file(it); this.swap(it.P, it.i, it.P.calm++); this.store(it); }
   paint(it) { const G = it.P.pages[it.i >> S], i = it.i & MASK; G.im.setColorAt(i, this.c.setRGB(it.c[0], it.c[1], it.c[2])); G.im.instanceColor.needsUpdate = true; if (G.lay) { G.lay.array[i * 2] = it.la + clamp(it.bu, 0, 1) * 0.9; G.lay.array[i * 2 + 1] = it.sky; G.lay.needsUpdate = true; } }
 
   // улёгшееся лежит в ячейках 2×2 м: при взрыве перебираем соседей, а не весь двор
@@ -164,18 +167,22 @@ export class Rubble {
   unfile(it) { const c = it.cell; if (!c) return; const l = c.pop(); if (l !== it) { c[it.ci] = l; l.ci = it.ci; } it.cell = null; }
   near(x, z, r, fn) { for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++) for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) { const c = this.cells.get(i * 4096 + j); if (c) for (let n = c.length - 1; n >= 0; n--) fn(c[n]); } }
 
-  /** Место кончилось: забираем кусок из самой плотной и далёкой кучи. Кучи редеют поровну, и ни одна не исчезает целиком. */
+  /**
+   * Место кончилось: забираем кусок из самой плотной и далёкой кучи. Кучи редеют поровну, и ни одна не исчезает целиком.
+   * За один кадр берём с одной страницы, чтобы не пересылать видеочипу все сразу.
+   */
   spare(P) {
-    const N = P.items.length, c = this.cam; let best = 0, top = -1;
-    for (let k = 0; k < 9; k++) { const i = (R1() * N) | 0, it = P.items[i], d = c ? Math.hypot(it.p[0] - c.x, it.p[2] - c.z) : 0, q = (it.rest ? 1 + (it.cell ? it.cell.length : 0) : 0.5) * (1 + d / 30); if (q > top) { top = q; best = i; } }
-    return best;
+    const N = P.calm, c = this.cam; if (!N) return (R1() * P.items.length) | 0; let best = 0, top = -1;
+    const look = (i) => { const it = P.items[i], d = c ? Math.hypot(it.p[0] - c.x, it.p[2] - c.z) : 0, q = (1 + (it.cell ? it.cell.length : 0)) * (1 + d / 30); if (q > top) { top = q; best = i; } };
+    if (P.vicAt !== this.clock || P.vic >= N) { for (let k = 0; k < 6; k++) look((R1() * N) | 0); P.vicAt = this.clock; P.vic = best & ~MASK; top = -1; }
+    const room = Math.min(PAGE, N - P.vic); for (let k = 0; k < 9; k++) look(P.vic + ((R1() * room) | 0)); return best;
   }
 
   /** Низкоуровневый выпуск: размеры sx,sy,sz, цвет [r,g,b] линейный, слой текстуры. */
   emit(kind, x, y, z, vx, vy, vz, sx, sy, sz, col, layer = 0, q = null, spin = 24, burn = 0) {
     const P = this.pools[kind], room = this.total < this.max || P.items.length < 64, i = room ? P.items.length : this.spare(P);
     let it = P.items[i];
-    if (!it) { it = P.items[i] = { P, i, p: [0, 0, 0], v: [0, 0, 0], c: [0, 0, 0], la: 0, q: new THREE.Quaternion(), w: new THREE.Vector3(), sx, sy, sz, rest: true, cell: null, ci: 0, at: 0, end: 0, due: 0 }; this.total++; }
+    if (!it) { it = P.items[i] = { P, i, p: [0, 0, 0], v: [0, 0, 0], c: [0, 0, 0], la: 0, q: new THREE.Quaternion(), w: new THREE.Vector3(), sx, sy, sz, rest: false, cell: null, ci: 0, at: 0, end: 0, due: 0 }; this.total++; this.live.push(it); }
     it.p[0] = x; it.p[1] = y; it.p[2] = z; it.v[0] = vx; it.v[1] = vy; it.v[2] = vz; it.c[0] = col[0]; it.c[1] = col[1]; it.c[2] = col[2]; it.la = layer; it.bu = burn; it.sky = P.lays ? this.sky(x, y, z) : 1;
     if (q) it.q.set(q.x, q.y, q.z, q.w); else it.q.set(R1() - 0.5, R1() - 0.5, R1() - 0.5, R1() - 0.5).normalize();
     it.w.set(R1() - 0.5, R1() - 0.5, R1() - 0.5).multiplyScalar(spin);
@@ -308,10 +315,10 @@ export class Rubble {
     const t0 = performance.now(), cap = Math.max(1.5, 3.5 - spent * 0.15); let n = this.from ?? 0, done = 0;
     for (let c = all.length; c > 0 && all.length; c--, n--) {
       if (n < 0 || n >= all.length) n = all.length - 1;
-      const it = all[n]; if (it.due > now || (it.due > late && (it.i >> S) % 3 !== this.turn)) continue;
+      const it = all[n]; if (it.due > now || (it.due > late && (it.P.nth + (it.i >> S)) % 3 !== this.turn)) continue;
       if ((++done & 15) === 0 && performance.now() - t0 > cap) break;
       this.lag += (Math.min(2, now - (it.due || it.at)) - this.lag) * 0.004; // насколько опаздываем с проверкой
-      if (this.step(it)) { it.rest = true; this.file(it); all[n] = all[all.length - 1]; all.pop(); } this.store(it);
+      if (this.step(it)) { all[n] = all[all.length - 1]; all.pop(); this.settle(it); } else this.store(it);
     }
     this.from = n;
     if (this.cols.size > 9000) this.cols.clear(); const moved = touched.size > 0; for (const G of touched) { G.im.instanceMatrix.needsUpdate = true; G.fly.needsUpdate = true; } touched.clear();
@@ -389,12 +396,12 @@ export class Rubble {
     if (this.zones.length < 40) this.zones.push({ x, y, z, r: r + 0.3, t: 0.06, n: 3 });
   }
 
-  rouse(it) { this.unfile(it); it.rest = false; this.live.push(it); this.launch(it); }
+  rouse(it) { this.unfile(it); it.rest = false; this.live.push(it); this.launch(it); this.swap(it.P, it.i, --it.P.calm); }
   /** Отпустить кусок. Скорость и место могут задать сразу после этого, поэтому путь считаем в ближайшем обходе. */
   launch(it) { it.hit = it.stuck = it.ground = false; it.age = it.end = it.due = 0; it.at = this.clock; }
 
   /** Сразу положить кусок на место: q — как лежит. */
-  rest(kind, x, y, z, sx, sy, sz, col, layer, q) { const it = this.emit(kind, x, y, z, 0, 0, 0, sx, sy, sz, col, layer, q, 0); if (this.live[this.live.length - 1] === it) { this.live.pop(); it.rest = true; this.file(it); } return it; }
+  rest(kind, x, y, z, sx, sy, sz, col, layer, q) { const it = this.emit(kind, x, y, z, 0, 0, 0, sx, sy, sz, col, layer, q, 0); if (this.live[this.live.length - 1] === it) { this.live.pop(); this.settle(it); } return it; }
 
   /**
    * Поверхность свежего завала: обломки плит торчат под углами, между ними камни, кирпичи и прутья.
@@ -465,6 +472,6 @@ export class Rubble {
   get count() { return this.total; }
   clear() {
     this.live.length = this.zones.length = this.total = this.flow = 0; this.cells.clear(); this.scan.k = this.scan.i = 0;
-    for (const k in KINDS) { const P = this.pools[k]; P.items.length = 0; P.head = 0; for (const G of P.pages) { G.n = 0; G.im.count = 0; G.moved = 1; } } this.prune();
+    for (const k in KINDS) { const P = this.pools[k]; P.items.length = P.calm = 0; for (const G of P.pages) { G.n = 0; G.im.count = 0; G.moved = 1; } } this.prune();
   }
 }
