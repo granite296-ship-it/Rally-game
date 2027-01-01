@@ -7,7 +7,7 @@
 ```bash
 npm install
 npm run dev      # http://localhost:5173
-npm run build    # готовая статика в dist/
+npm run build    # готовая статика в docs/
 npm test         # проверки разрушаемости без браузера
 ```
 
