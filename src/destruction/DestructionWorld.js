@@ -721,7 +721,7 @@ export class DestructionWorld {
    * без взрыва — это выталкивание из пересечения, и лишнюю энергию гасим.
    */
   tame(k, v, p) {
-    const up = Math.max(p.y, 0) + 0.35, h0 = Math.hypot(p.x, p.z), h1 = Math.hypot(v.x, v.z), lim = Math.max(h0, Math.abs(p.y) * 0.5) + 0.5;
+    const up = p.y > 0.5 ? p.y + 0.03 : Math.max(p.y, 0) + 0.35, h0 = Math.hypot(p.x, p.z), h1 = Math.hypot(v.x, v.z), lim = Math.max(h0, Math.abs(p.y) * 0.5) + 0.5;
     const y = Math.min(v.y, up), s = h1 > lim ? lim / h1 : 1, w = k.body.angvel(), wl = Math.hypot(w.x, w.y, w.z);
     if (wl > 9) { const q = 9 / wl; k.body.setAngvel({ x: w.x * q, y: w.y * q, z: w.z * q }, true); }
     if (y === v.y && s === 1) return v;
@@ -875,24 +875,35 @@ export class DestructionWorld {
     }
     if (b.prep) {
       const t0 = performance.now(); let s; do s = b.prep.next(); while (!s.done && performance.now() - t0 < budget);
-      if (!s.done) return; b.prep = null; b.solving = s.value; return;
+      if (!s.done) return; b.prep = null; const g = b.solving = s.value; b.answer = null;
+      if (!this.host?.ready) { b.local = b.solver.buildSteps(g.nodes, g.bonds); return; }
+      this.host.run(g.nodes, g.bonds, (a) => { // считает отдельный поток; если он умер — досчитаем сами
+        if (b.solving !== g) return; if (!a) { b.local = b.solver.buildSteps(g.nodes, g.bonds); return; }
+        g.nodes.forEach((n, i) => { n.sol = a.sol.slice(i * 6, i * 6 + 6); }); b.answer = a;
+      });
+      return;
     }
     if (b.solving) {
-      if (!b.solver.iterate(budget)) return;
-      const u = b.solver.utilization(), fail = b.solver.failing(u), bonds = b.solving.bonds;
-      b.solving = null;
-      for (const i of fail) {
+      if (b.local) { const t0 = performance.now(); let s; do s = b.local.next(); while (!s.done && performance.now() - t0 < budget); if (s.done) { b.local = null; b.counting = true; } return; }
+      if (b.counting) { if (!b.solver.iterate(budget)) return; const u = b.solver.utilization(); b.answer = { u, fail: b.solver.failing(u), seat: b.solver.seat, iter: b.solver.iter }; b.counting = false; }
+      if (!b.answer) return;
+      const { u, fail, seat } = b.answer, bonds = b.solving.bonds; b.iters = b.answer.iter;
+      b.solving = b.answer = null;
+      // сильно перегруженное рвётся сразу; слегка перегруженное — только если соседи не разгрузили его к следующему расчёту
+      const turn = b.turn = (b.turn || 0) + 1, mark = (i) => (bonds[i].joint ? bonds[i].ref[0] : bonds[i].ref), hard = fail.filter((i) => u[i] > 1.7 || mark(i).over === turn - 1);
+      for (const i of fail) mark(i).over = turn;
+      for (const i of hard.length ? hard : fail) {
         const B = bonds[i];
         if (B.joint ? !B.ref.some((w) => w.ok) : B.ref.broken) continue;
-        Building.breakBond(B);
+        Building.breakBond(B, seat[i] === 1);
         if (B.A > 0.08) this.hooks.crack({ pos: b.toWorld(B.c), area: B.A });
       }
       for (const el of b.elements) { el.extra *= 0.35; if (!el.pristine) for (const c of el.cells) c.extra *= 0.35; }
       b.peak = u.length ? u.reduce((a, c) => Math.max(a, c), 0) : 0;
       if (fail.length) { b.dirty = true; b.nextSolve = this.time + 0.05; }
       else if (b.peak > 0.9) { // ползучесть: почти предельные швы постепенно сдают
-        bonds.forEach((B, i) => { if (u[i] > 0.85) { if (B.joint) B.joint.health = (B.joint.health ?? 1) * 0.93; else B.ref.health *= 0.93; } });
-        b.needSolve = true; b.nextSolve = this.time + 0.5 + this.rng() * 0.6;
+        bonds.forEach((B, i) => { if (u[i] > 0.85) { const q = B.joint || B.ref, h = q.health ?? 1; if (h > 0.8) { q.health = h * 0.93; b.needSolve = true; } } });
+        if (b.needSolve) b.nextSolve = this.time + 0.5 + this.rng() * 0.6;
       }
       return;
     }
@@ -947,7 +958,7 @@ export class DestructionWorld {
   get busy() { return this.stats.awake > 0 || this.queue.length > 0 || this.buildings.some((b) => b.dirty || b.prep || b.solving || b.needSolve); }
 }
 
-function* prepare(b) { const g = yield* b.graphSteps(); yield* b.solver.buildSteps(g.nodes, g.bonds); return g; }
+function* prepare(b) { return yield* b.graphSteps(); }
 
 // на каком расстоянии предмет разносит в щепки
 const BREAK = { window: 3.1, door: 3.2, cloth: 3.0, rail: 2.1, box: 1.9 };

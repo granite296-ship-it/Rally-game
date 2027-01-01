@@ -36,6 +36,10 @@ export class StressSolver {
     const G = this.g = new Float64Array(m * 21);
     this.bi = new Int32Array(m); this.bj = new Int32Array(m);
     const K = this.inv;
+    // часть, которая ни на чём не стоит, в систему не берём: решения у неё нет
+    const par = new Int32Array(n + 1); for (let i = 0; i <= n; i++) par[i] = i;
+    const find = (a) => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
+    for (const B of bonds) { const a = find(B.i + 1), c = find(B.j + 1); if (a !== c) par[Math.max(a, c)] = Math.min(a, c); }
 
     for (let b = 0; b < m; b++) {
       if ((b & 127) === 127) yield;
@@ -52,6 +56,7 @@ export class StressSolver {
       G[o + 6] = nx; G[o + 7] = ny; G[o + 8] = nz;
       G[o + 9] = tx; G[o + 10] = ty; G[o + 11] = tz;
       G[o + 12] = sx; G[o + 13] = sy; G[o + 14] = sz;
+      if (find(B.i + 1)) continue;
       G[o + 15] = KN * B.A;            // вдоль нормали
       G[o + 16] = KS * B.A;            // сдвиг
       G[o + 17] = KN * B.I1;           // изгиб вокруг линии шва
@@ -84,23 +89,98 @@ export class StressSolver {
       f2 += nd.load * nd.load * K[i * 36 + 7];
       if (nd.sol) for (let k = 0; k < 6; k++) this.x[q + k] = nd.sol[k];
     }
+    yield* this.coarse();
     // невязка с учётом тёплого старта
     this.mul(this.x, this.ap);
     for (let i = 0; i < N; i++) this.r[i] -= this.ap[i];
     const rz = this.precond();
     this.p.set(this.z);
     this.rz = rz; this.tol = f2 * 1e-7;
-    this.iter = 0; this.maxIter = 900;
+    this.iter = 0; this.maxIter = 900; this.was = null;
     this.done = n === 0 || rz <= this.tol;
   }
 
-  /** z = M⁻¹·r поблочно, возвращает r·z. */
+  /**
+   * Грубый уровень: узлы собраны в жёсткие блоки по несколько штук, для блоков система решается точно (Холецкий по профилю).
+   * Он сразу передаёт нагрузку через весь дом, поэтому итераций нужны десятки, а не тысячи.
+   */
+  *coarse() {
+    const { n, m, bi, bj, g: G, nodes } = this, deg = new Int32Array(n + 1);
+    for (let b = 0; b < m; b++) if (bj[b] >= 0) { deg[bi[b] + 1]++; deg[bj[b] + 1]++; }
+    for (let i = 0; i < n; i++) deg[i + 1] += deg[i];
+    const at = deg.slice(), nb = new Int32Array(deg[n]); for (let b = 0; b < m; b++) if (bj[b] >= 0) { nb[at[bi[b]]++] = b; nb[at[bj[b]]++] = b; }
+    const order = Array.from({ length: n }, (_, i) => i).sort((a, b) => nodes[a].pos[0] - nodes[b].pos[0]), grp = new Int32Array(n).fill(-1), other = (b, i) => (bi[b] === i ? bj[b] : bi[b]), sets = [];
+    for (const i of order) { // блок растёт от соседа к соседу, сначала по самым жёстким стыкам
+      if (grp[i] >= 0) continue; const id = sets.length, set = [i], edge = []; grp[i] = id; sets.push(set);
+      for (let c = i; set.length < 9;) {
+        for (let k = deg[c]; k < deg[c + 1]; k++) if (grp[other(nb[k], c)] < 0 && nodes[other(nb[k], c)].g === nodes[i].g) edge.push([G[nb[k] * 21 + 15], other(nb[k], c)]);
+        let best = -1; for (let k = 0; k < edge.length; k++) if (grp[edge[k][1]] < 0 && (best < 0 || edge[k][0] > edge[best][0])) best = k;
+        if (best < 0) break; c = edge[best][1]; edge.splice(best, 1); grp[c] = id; set.push(c);
+      }
+    }
+    yield;
+    for (const set of sets) if (set.length < 3 && nodes[set[0]].g < 0) { // одиночек — к самому жёсткому соседу
+      let best = -1, w = 0; for (const i of set) for (let k = deg[i]; k < deg[i + 1]; k++) { const g = grp[other(nb[k], i)]; if (g !== grp[i] && sets[g].length >= 3 && nodes[sets[g][0]].g < 0 && G[nb[k] * 21 + 15] > w) { w = G[nb[k] * 21 + 15]; best = g; } }
+      if (best >= 0) { for (const i of set) { grp[i] = best; sets[best].push(i); } set.length = 0; }
+    }
+    const mid = (set) => { const c = [0, 0, 0]; for (const i of set) for (let k = 0; k < 3; k++) c[k] += nodes[i].pos[k] / set.length; return c; };
+    const list = sets.filter((q) => q.length).map((set) => ({ set, c: mid(set) })).sort((a, b) => a.c[0] - b.c[0]), ng = this.ng = list.length, M = ng * 6;
+    const C = new Float64Array(ng * 3), first = new Int32Array(ng); list.forEach(({ set, c }, g) => { C.set(c, g * 3); first[g] = g; for (const i of set) grp[i] = g; });
+    for (let b = 0; b < m; b++) if (bj[b] >= 0) { const a = grp[bi[b]], c = grp[bj[b]]; if (a > c) first[a] = Math.min(first[a], c); else first[c] = Math.min(first[c], a); }
+    const row = new Int32Array(M + 1), lo = new Int32Array(M); // строка i хранит столбцы lo[i]..i
+    for (let i = 0, o = 0; i < M; i++) { lo[i] = first[(i / 6) | 0] * 6; row[i] = o - lo[i]; o += i - lo[i] + 1; row[M] = o; }
+    const A = new Float64Array(row[M]), K3 = new Float64Array(9), M3 = new Float64Array(9), R = [new Float64Array(9), new Float64Array(9)], KR = [new Float64Array(9), new Float64Array(9)];
+    yield;
+    for (let b = 0; b < m; b++) {
+      if ((b & 255) === 255) yield;
+      const ga = grp[bi[b]], gb = bj[b] >= 0 ? grp[bj[b]] : -1; if (ga === gb) continue; const o = b * 21, ks = G[o + 16], kn = G[o + 15] - ks, c = this.bonds[b].c;
+      for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+        K3[i * 3 + j] = (i === j ? ks : 0) + kn * G[o + 6 + i] * G[o + 6 + j];
+        M3[i * 3 + j] = G[o + 17] * G[o + 9 + i] * G[o + 9 + j] + G[o + 18] * G[o + 12 + i] * G[o + 12 + j] + G[o + 19] * G[o + 6 + i] * G[o + 6 + j];
+      }
+      const ids = gb < 0 ? [ga] : [ga, gb];
+      ids.forEach((g, q) => { const x = c[0] - C[g * 3], y = c[1] - C[g * 3 + 1], z = c[2] - C[g * 3 + 2], r = R[q], k = KR[q]; r[1] = z; r[2] = -y; r[3] = -z; r[5] = x; r[6] = y; r[7] = -x; for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) k[i * 3 + j] = K3[i * 3] * r[j] + K3[i * 3 + 1] * r[3 + j] + K3[i * 3 + 2] * r[6 + j]; });
+      for (let p = 0; p < ids.length; p++) for (let q = 0; q < ids.length; q++) {
+        if (ids[q] > ids[p]) continue; const sg = p === q ? 1 : -1, P = ids[p] * 6, Q = ids[q] * 6, rp = R[p], kq = KR[q], kp = KR[p];
+        for (let i = 0; i < 3; i++) for (let j = 0; j < 3; j++) {
+          if (P + i >= Q + j) A[row[P + i] + Q + j] += sg * K3[i * 3 + j];
+          if (P + i >= Q + 3 + j) A[row[P + i] + Q + 3 + j] += sg * kq[i * 3 + j];
+          A[row[P + 3 + i] + Q + j] += sg * kp[j * 3 + i];
+          if (P + 3 + i >= Q + 3 + j) A[row[P + 3 + i] + Q + 3 + j] += sg * (M3[i * 3 + j] + rp[i] * kq[j] + rp[3 + i] * kq[3 + j] + rp[6 + i] * kq[6 + j]);
+        }
+      }
+    }
+    for (let i = 0; i < M; i++) { // разложение на месте
+      if (i % 24 === 23) yield; const ri = row[i], li = lo[i], d0 = A[ri + i];
+      for (let j = li; j < i; j++) { const rj = row[j]; let v = A[ri + j]; for (let k = Math.max(li, lo[j]); k < j; k++) v -= A[ri + k] * A[rj + k]; A[ri + j] = v * A[rj + j]; }
+      let d = d0; for (let k = li; k < i; k++) d -= A[ri + k] * A[ri + k]; A[ri + i] = d > d0 * 1e-9 && d > 0 ? 1 / Math.sqrt(d) : 0; // на диагонали сразу обратное
+    }
+    this.co = { A, row, lo, grp, C, M, y: new Float64Array(M) };
+  }
+
+  /** z += P·Kc⁻¹·Pᵀ·r — поправка от грубого уровня. */
+  lift() {
+    const { A, row, lo, grp, C, M, y } = this.co, { r, z, n, nodes } = this; y.fill(0);
+    for (let i = 0, q = 0; i < n; i++, q += 6) {
+      const g = grp[i], o = g * 6, P = nodes[i].pos, a = P[0] - C[g * 3], b = P[1] - C[g * 3 + 1], c = P[2] - C[g * 3 + 2], fx = r[q], fy = r[q + 1], fz = r[q + 2];
+      y[o] += fx; y[o + 1] += fy; y[o + 2] += fz; y[o + 3] += r[q + 3] + b * fz - c * fy; y[o + 4] += r[q + 4] + c * fx - a * fz; y[o + 5] += r[q + 5] + a * fy - b * fx;
+    }
+    for (let i = 0; i < M; i++) { const R = row[i]; let v = y[i]; for (let k = lo[i]; k < i; k++) v -= A[R + k] * y[k]; y[i] = v * A[R + i]; }
+    for (let i = M - 1; i >= 0; i--) { const R = row[i], v = y[i] *= A[R + i]; if (v) for (let k = lo[i]; k < i; k++) y[k] -= A[R + k] * v; }
+    for (let i = 0, q = 0; i < n; i++, q += 6) {
+      const g = grp[i], o = g * 6, P = nodes[i].pos, a = P[0] - C[g * 3], b = P[1] - C[g * 3 + 1], c = P[2] - C[g * 3 + 2], wx = y[o + 3], wy = y[o + 4], wz = y[o + 5];
+      z[q] += y[o] + wy * c - wz * b; z[q + 1] += y[o + 1] + wz * a - wx * c; z[q + 2] += y[o + 2] + wx * b - wy * a; z[q + 3] += wx; z[q + 4] += wy; z[q + 5] += wz;
+    }
+  }
+
+  /** z = M⁻¹·r: поблочно в каждом узле плюс грубый уровень. Возвращает r·z. */
   precond() {
-    const { inv: K, r, z, n } = this; let s = 0;
+    const { inv: K, r, z, n } = this; 
     for (let i = 0, q = 0, e = 0; i < n; i++, q += 6, e += 36) {
       const a = r[q], b = r[q + 1], c = r[q + 2], d = r[q + 3], f = r[q + 4], g = r[q + 5];
-      for (let k = 0, o = e; k < 6; k++, o += 6) { const v = z[q + k] = K[o] * a + K[o + 1] * b + K[o + 2] * c + K[o + 3] * d + K[o + 4] * f + K[o + 5] * g; s += v * r[q + k]; }
+      for (let k = 0, o = e; k < 6; k++, o += 6) { z[q + k] = K[o] * a + K[o + 1] * b + K[o + 2] * c + K[o + 3] * d + K[o + 4] * f + K[o + 5] * g; }
     }
+    this.lift(); let s = 0; for (let i = 0, N = n * 6; i < N; i++) s += r[i] * z[i];
     return s;
   }
 
@@ -136,6 +216,13 @@ export class StressSolver {
     }
   }
 
+  /** Список рвущихся связей перестал меняться — дальше уточнять незачем, дом всё равно сейчас изменится. */
+  settled() {
+    const u = this.utilization(), f = this.failing(u).filter((b) => u[b] > 1.5), old = this.was; this.was = new Set(f);
+    if (!old || this.iter < 80 || f.length < 12) return false; let same = 0; for (const b of f) if (old.has(b)) same++;
+    return same >= 0.94 * Math.max(f.length, old.size);
+  }
+
   /** Крутит итерации, пока не сойдётся или не кончится бюджет (мс). Возвращает true, когда решение готово. */
   iterate(budgetMs) {
     const t0 = performance.now(), N = this.n * 6;
@@ -151,7 +238,7 @@ export class StressSolver {
       const be = rz / this.rz;
       this.rz = rz;
       for (let i = 0; i < N; i++) p[i] = z[i] + be * p[i];
-      if (++this.iter >= this.maxIter || rz <= this.tol) this.done = true;
+      if (++this.iter >= this.maxIter || rz <= this.tol || (this.iter % 40 === 0 && this.settled())) this.done = true;
       if ((this.iter & 1) === 0 && performance.now() - t0 > budgetMs) break;
     }
     if (this.done) {
@@ -166,15 +253,19 @@ export class StressSolver {
 
   /** Какие связи рвутся сейчас: перегруженные и при этом самые нагруженные в своей окрестности. */
   failing(u) {
-    const mx = new Float32Array(this.n);
+    const mx = new Float32Array(this.n), torn = new Uint8Array(this.n); // torn — у узла рвутся связи с соседом
     for (let b = 0; b < this.m; b++) {
       const i = this.bi[b], j = this.bj[b];
       if (u[b] > mx[i]) mx[i] = u[b];
       if (j >= 0 && u[b] > mx[j]) mx[j] = u[b];
+      if (u[b] > 1 && this.bonds[b].tie) { torn[i] = 1; if (j >= 0) torn[j] = 1; }
     }
     const out = [];
     for (let b = 0; b < this.m; b++) {
       const j = this.bj[b];
+      if (u[b] > 15) { out.push(b); continue; } // висит ни на чём
+      // сварные связи между панелями слабее опор и рвутся первыми: падающая часть отрывается, а не тянет соседей
+      if (!this.bonds[b].tie && (torn[this.bi[b]] || (j >= 0 && torn[j]))) continue;
       if (u[b] > 1 && u[b] >= 0.6 * Math.max(mx[this.bi[b]], j >= 0 ? mx[j] : 0)) out.push(b);
     }
     return out;
@@ -183,7 +274,7 @@ export class StressSolver {
   /** Коэффициент использования каждой связи (1 = предел прочности). */
   utilization() {
     const { x, g: G, bi, bj, bonds } = this;
-    const res = new Float32Array(this.m);
+    const res = new Float32Array(this.m), seat = this.seat = new Uint8Array(this.m); // seat — стык сжат и раздавить его нечему
     for (let b = 0; b < this.m; b++) {
       const o = b * 21, i = bi[b] * 6, j = bj[b] * 6, B = bonds[b];
       const ax = G[o], ay = G[o + 1], az = G[o + 2];
@@ -205,7 +296,7 @@ export class StressSolver {
       const S = B.S, h = B.health;
       const ut = (sig + bend) / (S.t * h), uc = (bend - sig) / (S.c * h);
       const us = tau / (S.s * h + 0.6 * Math.max(0, -sig));
-      res[b] = Math.max(ut, uc, us);
+      res[b] = Math.max(ut, uc, us); seat[b] = sig < 0 && uc < 1 && us < 1 ? 1 : 0;
     }
     return res;
   }

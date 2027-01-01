@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import RAPIER from '@dimforge/rapier3d-simd-compat';
-import { buildKhrushchevka } from '../src/world/khrushchevka.js';
+import { buildPanelka } from '../src/world/panelka.js';
 import { DestructionWorld } from '../src/destruction/DestructionWorld.js';
 import { voronoiSplit, polyArea, rectWithHoles } from '../src/destruction/poly.js';
 import { StressSolver } from '../src/destruction/StressSolver.js';
@@ -13,7 +13,7 @@ function scene(type) {
   const world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
   world.createCollider(RAPIER.ColliderDesc.cuboid(200, 1, 200).setTranslation(0, -1, 0));
   const D = new DestructionWorld(RAPIER, world);
-  const B = buildKhrushchevka({ type, seed: 3 });
+  const B = buildPanelka({ type, seed: 3 });
   D.addBuilding(B);
   const run = (sec) => { for (let i = 0; i < sec * 60; i++) { world.step(); D.afterStep(1 / 60); D.update(1e3); } };
   return { world, D, B, run, total: mass(B.standing()) };
@@ -32,7 +32,7 @@ test('панель с проёмом раскладывается без пот�
 
 for (const type of ['panel', 'brick']) {
   test(`${type}: целый дом стоит с запасом и без висящих деталей`, () => {
-    const B = buildKhrushchevka({ type, seed: 3 });
+    const B = buildPanelka({ type, seed: 3 });
     const comps = B.components(B.standing(), true);
     assert.equal(comps.length, 1);
     assert.ok(comps[0].grounded);

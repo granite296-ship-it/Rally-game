@@ -3,7 +3,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import RAPIER from '@dimforge/rapier3d-simd-compat';
-import { buildKhrushchevka } from '../src/world/khrushchevka.js';
+import { buildPanelka } from '../src/world/panelka.js';
 import { DestructionWorld, LIMITS } from '../src/destruction/DestructionWorld.js';
 import { Rubble } from '../src/render/rubble.js';
 import { LAYERS } from '../src/world/layers.js';
@@ -16,7 +16,7 @@ test('обвал лестницы: ничего не висит в воздух�
   world.createCollider(RAPIER.ColliderDesc.cuboid(200, 20, 200).setTranslation(0, -20, 0).setFriction(0.9));
   const rubble = new Rubble(new THREE.Scene(), world, RAPIER, { scale: LAYERS.map(() => new THREE.Vector2(1, 1)) }); rubble.setLimit(900, 1200);
   const D = new DestructionWorld(RAPIER, world, { shards: (o) => rubble.burst(o), shatter: (o) => rubble.shatter(o), vacated: (p, r) => rubble.disturb(...p, r) });
-  const B = buildKhrushchevka({ type: 'panel', seed: 3 }); D.addBuilding(B);
+  const B = buildPanelka({ type: 'panel', seed: 3 }); D.addBuilding(B);
   const h = 1 / 60; let t = 0, rise = 0; const low = new Map();
   const run = (sec) => { for (let i = 0; i < sec * 60; i++, t += h) {
     world.timestep = h; world.step(); D.afterStep(h); D.update(1e3); rubble.update(h);

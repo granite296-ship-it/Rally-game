@@ -14,7 +14,7 @@ import { Particles, bakePuffs } from './render/particles.js';
 import { Rubble } from './render/rubble.js';
 import { Post } from './render/post.js';
 import { Environment } from './world/environment.js';
-import { buildKhrushchevka } from './world/khrushchevka.js';
+import { buildPanelka } from './world/panelka.js';
 import { DestructionWorld } from './destruction/DestructionWorld.js';
 import { Player } from './player/Player.js';
 import { INDEX, slots } from './arsenal.js';
@@ -29,6 +29,7 @@ import { Menu } from './ui/menu.js';
 import { Touch } from './ui/touch.js';
 import { Settings, SHADOW, SMOKE, DEBRIS, LITTER, DUST, GRASS, TEX, REFLECT, isTouch, alive } from './settings.js';
 import { LIMITS } from './destruction/DestructionWorld.js';
+import { SolveHost } from './destruction/SolveHost.js';
 import { clamp, lerp } from './core/math.js';
 import { Governor } from './governor.js';
 import { warmup } from './warmup.js';
@@ -133,10 +134,10 @@ class Game {
   async build() {
     this.views = new Map();
     const hooks = this.hooks();
-    this.D = new DestructionWorld(RAPIER, this.world, hooks);
+    this.D = new DestructionWorld(RAPIER, this.world, hooks); this.D.host = this.host ??= new SolveHost();
     for (const s of SITES) {
-      await say(`Возвожу дом: ${s.name} пятиэтажка`);
-      const b = buildKhrushchevka(s);
+      await say(`Возвожу дом: ${s.name} девятиэтажка`);
+      const b = buildPanelka(s);
       const v = new BuildingView(b, this.tex, this.scene);
       this.views.set(b, v);
       this.D.addBuilding(b);
