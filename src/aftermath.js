@@ -29,7 +29,7 @@ export class Aftermath {
     for (const q of this.gas) if (Math.hypot(q.p[0] - p.x, q.p[1] - p.y, q.p[2] - p.z) < 5 * k) q.wait = Math.min(q.wait, rr(0.2, 0.7));
     if (k > 2.2) { // тяжёлая бомба: дом ещё долго доламывается сам, в квартале гаснет свет, где-то едут пожарные
       g.env.havoc(Math.min(1.5, k / 4)); const P = [p.x, p.y, p.z]; for (let i = 0; i < 9; i++) this.later(rr(4, 11) + i * rr(3, 9), () => { const w = g.D.weaken(P, 11); if (w) { g.audio.creak(w, 1); g.fx.dust(...w, 0, -0.6, 0, 0.6); } });
-      if (!this.called) { this.called = true; this.later(rr(20, 30), () => g.audio.siren(26)); }
+      if (!this.called) { this.called = true; this.later(rr(8, 14), () => { g.audio.siren(); this.later(rr(70, 120), () => (this.called = false)); }); } // воет раз в пару минут
     }
     if (k > 1.5) { this.haze = Math.min(1, this.haze + 0.3 * k); this.ash = Math.max(this.ash, 16); this.stun(clamp(1.15 - c.distanceTo(p) / (11 * k), 0, 1)); }
   }

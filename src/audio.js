@@ -2,7 +2,7 @@
 
 import { clamp, lerp } from './core/math.js';
 
-const SND = { boom: 3, crack: 3, far: 2, glass: 5, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0 }; // сколько вариантов, 0 — один файл
+const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, horn: 0, gas: 0, spark: 2, reload: 2, click: 5 }; // сколько вариантов, 0 — один файл
 
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.85; this.amb = 0.6; this.voices = 0; this.pos = { x: 0, y: 0, z: 0 }; this.right = { x: 1, z: 0 }; this.last = {}; }
@@ -28,7 +28,8 @@ export class Audio {
   async load() {
     this.bank = {}; const c = this.ctx, one = async (key, f) => { try { const r = await fetch(`./snd/${f}.mp3`); if (!r.ok) throw new Error(r.status); (this.bank[key] ||= []).push(await c.decodeAudioData(await r.arrayBuffer())); } catch (e) { console.warn('звук', f, e.message); } };
     await Promise.all(Object.entries(SND).flatMap(([k, n]) => (n ? Array.from({ length: n }, (_, i) => one(k, k + (i + 1))) : [one(k, k)])));
-    const f = this.bank.fire?.[0]; if (f) { const s = c.createBufferSource(), g = c.createGain(); s.buffer = f; s.loop = true; s.loopStart = 0.3; s.loopEnd = f.duration - 0.3; g.gain.value = 0; s.connect(g); g.connect(this.master); s.start(); this.hearth = g; }
+    const loop = (key) => { const f = this.bank[key]?.[0]; if (!f) return null; const s = c.createBufferSource(), g = c.createGain(); s.buffer = f; s.loop = true; s.loopStart = 0.3; s.loopEnd = f.duration - 0.3; g.gain.value = 0; s.connect(g); g.connect(this.master); s.start(0, 0.3); return g; };
+    this.hearth = loop('fire'); this.wind = loop('wind');
     this.loaded = Object.values(this.bank).reduce((a, b) => a + b.length, 0);
   }
 
@@ -42,8 +43,8 @@ export class Audio {
     this.voices++; s.onended = () => this.voices--; return true;
   }
 
-  setVolume(vol, amb) {
-    this.vol = vol; this.amb = amb; if (!this.ctx) return;
+  setVolume(vol, amb, far) {
+    this.vol = vol; this.amb = amb; this.far = far; if (!this.ctx) return;
     const t = this.ctx.currentTime; this.master.gain.setTargetAtTime(vol, t, 0.03);
   }
   sleep() { this.ctx?.suspend(); }
@@ -61,7 +62,7 @@ export class Audio {
     if (!this.ctx) return; const { d, t, pan, att } = this.at(p), far = clamp(d / 70, 0, 1), A = Math.min(1.25, att * 1.9 * clamp(k, 0.6, 1.5)), cut = lerp(15000, 900, far ** 0.6);
     this.play('boom', t, { g: 1.5 * A, rate: lerp(1.12, 0.72, clamp((k - 0.6) / 3, 0, 1)), pan, wet: 0.7, cut });
     if (far < 0.75) this.play('crack', t, { g: 1.25 * A * (1 - far), pan, wet: 0.6, rate: k > 2 ? 0.7 : 1 }); if (far > 0.25) this.play('far', t + 0.03, { g: 1.3 * A * far, pan, wet: 0.9 });
-    if (k > 2) this.play('big', t + 0.02, { g: 0.95 * A, pan, wet: 0.5, rate: 0.85, cut: cut * 0.8 });
+    if (k > 2) { this.play('big', t + 0.02, { g: 0.95 * A, pan, wet: 0.5, rate: 0.85, cut: cut * 0.8 }); this.play('fall', t + 1.1, { g: 0.6 * A, pan, wet: 0.5 }); }
     const near = 9 * Math.max(1, k) ** 1.1;
     if (d < near) { // контузия: слух на пару секунд глохнет
       const long = Math.max(1, Math.min(2.6, near / 11)), q = 1 - d / near, n = this.ctx.currentTime, f = this.ear.frequency; f.cancelScheduledValues(n); f.setValueAtTime(lerp(9000, 420, q), n + 0.05); f.exponentialRampToValueAtTime(20000, n + (1.5 + 3 * q) * long);
@@ -74,13 +75,40 @@ export class Audio {
   caw(p) { if (!this.ctx) return; const { t, pan, att } = this.at(p); for (let i = 0; i < 1 + Math.random() * 2; i++) this.play('crow', t + i * 0.55, { g: 0.92 * this.amb * att, pan, rate: 0.9 + Math.random() * 0.25, wet: 0.5 }); }
   /** Стена, которая вот-вот сдастся. */
   creak(p, k) { if (!this.ctx || this.voices > 40) return; const { t, pan, att } = this.at(p); this.play('creak', t, { g: 0.75 * att * k, pan, rate: 0.55 + Math.random() * 0.25, from: Math.random(), d: 1 + Math.random() * 1.1, fade: 0.25, wet: 0.5 }); }
+  /** Удар обломка: вес слышен по высоте и по тому, глухо ли бухнуло. */
+  impact(p, J, kind) {
+    if (!this.ctx || this.voices > 40 || !this.gate('imp', 0.045)) return; const { t, pan, att } = this.at(p), k = clamp(Math.log10(J / 60) / 3.4, 0, 1); if (k <= 0.05) return;
+    const g = (0.05 + 0.8 * k * k) * att * 1.3, own = { wood: 'wood', metal: 'metal', glass: 'glass' }[kind] || 'rock'; this.play(own, t, { g, rate: lerp(1.15, 0.75, k), pan }); if (k > 0.45) this.play('thud', t, { g: g * 1.1, rate: lerp(1, 0.7, k), pan });
+  }
+  crack(p, area) { if (!this.ctx || this.voices > 36 || !this.gate('cr', 0.08)) return; const { t, pan, att } = this.at(p), k = clamp(area / 0.8, 0.1, 1); this.play('rock', t, { g: 0.6 * att * k, rate: lerp(1.15, 0.75, k), pan, wet: 0.4 }); }
+  /** Сигнализация: настоящий гудок в такт фарам, у каждой машины свой тон. */
+  beep(p, voice = 0) { if (!this.ctx || this.voices > 40) return; const { t, pan, att } = this.at(p); this.play('horn', t, { g: 0.32 * att, pan, rate: 0.88 + 0.05 * (voice % 5), wet: 0.4, cut: lerp(1600, 9000, att) }); }
+  /** Сирена за кварталом: только если включена в настройках. */
+  siren() { if (this.ctx && this.far) this.play('siren', this.ctx.currentTime, { g: 0.34, pan: -0.5, wet: 0.9 }); }
+  /** Самолёт в вышине, потом бомба: гул рвущегося воздуха нарастает к удару, свист едва слышен. lead — сколько секунд до удара. */
+  jet(p, lead) { if (!this.ctx) return; const { pan } = this.at([p.x, p.y, p.z]); this.play('jet', this.ctx.currentTime, { g: 0.30, pan, d: lead + 1.5, fade: 2, wet: 0.5, cut: 900 }); }
+  howl(p, lead) {
+    if (!this.ctx) return; const t = this.ctx.currentTime, { att, pan } = this.at([p.x, p.y, p.z]), g = 0.45 + 0.75 * att;
+    this.swell('tear', t, lead, { g: 1.1 * g, pan, r0: 0.72, r1: 0.98 }); this.swell('whistle', t, lead, { g: 0.10 * g, pan, r0: 1.12, r1: 0.9 });
+  }
+  /** Запись, которая растёт до удара и обрывается вместе с ним; r0, r1 — как меняется высота. */
+  swell(key, t, lead, { g, pan, r0, r1 }) {
+    const b = this.bank?.[key]?.[0]; if (!b) return; const c = this.ctx, s = c.createBufferSource(), e = c.createGain(), w = c.createStereoPanner(); s.buffer = b; s.loop = true; w.pan.value = pan;
+    s.playbackRate.setValueAtTime(r0, t); s.playbackRate.linearRampToValueAtTime(r1, t + lead); e.gain.setValueAtTime(0.004, t); e.gain.exponentialRampToValueAtTime(g, t + lead); e.gain.linearRampToValueAtTime(0, t + lead + 0.05);
+    s.connect(e); e.connect(w); w.connect(this.master); w.connect(this.verb); s.start(t, 0.3); s.stop(t + lead + 0.08);
+  }
+  zap(p) { if (!this.ctx || !this.gate('zap', 0.07)) return; const { t, pan, att } = this.at(p); this.play('spark', t, { g: 0.35 * att, pan, rate: 0.9 + Math.random() * 0.4, wet: 0.1 }); }
+  hiss(p, sec) { if (!this.ctx) return; const { t, pan, att } = this.at(p); this.play('gas', t, { g: 0.22 * att, pan, d: sec, fade: 0.4, wet: 0.1 }); }
+  reload() { if (this.ctx) this.play('reload', this.ctx.currentTime, { g: 0.4, wet: 0.1 }); }
+  /** Мелкая механика в руках: отметка цели, бросок заряда, подрывная кнопка, заряд прилип. */
+  lock() { this.tick(1.25); } click() { this.tick(1); } toss() { this.tick(0.8); }
+  tick(rate) { if (this.ctx) this.play('click', this.ctx.currentTime, { g: 0.28, rate, wet: 0.05 }); }
+  stick(p) { if (!this.ctx) return; const { t, pan, att } = this.at(p); this.play('click', t, { g: 0.5 * att, rate: 0.75, pan, wet: 0.1 }); }
   step(k, on = 'step') { if (this.ctx) this.play(on, this.ctx.currentTime, { g: 0.34 * k, rate: 0.9 + Math.random() * 0.2, wet: 0.08 }); }
 
   update(cam, energy, blaze = 0) {
     if (!this.ctx) return;
     const e = cam.matrixWorld.elements; this.pos = { x: e[12], y: e[13], z: e[14] }; this.right = { x: e[0], z: e[2] };
-    this.blaze = lerp(this.blaze, Math.min(1, blaze * 0.12), 0.05); this.hearth?.gain.setTargetAtTime(Math.min(1.2, this.blaze * 1.6), this.ctx.currentTime, 0.15);
+    this.blaze = lerp(this.blaze, Math.min(1, blaze * 0.12), 0.05); this.hearth?.gain.setTargetAtTime(Math.min(1.2, this.blaze * 1.6), this.ctx.currentTime, 0.15); this.wind?.gain.setTargetAtTime(this.amb * 0.55, this.ctx.currentTime, 0.6);
   }
 }
-// Записей для этого нет, а синтез убран: игра вызывает, но звучит тишина. Появится запись — метод переедет в класс.
-for (const k of ['impact', 'crack', 'zap', 'splash', 'siren', 'beep', 'lock', 'jet', 'howl', 'toss', 'click', 'stick', 'hiss', 'reload']) Audio.prototype[k] = () => {};

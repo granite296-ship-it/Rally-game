@@ -528,7 +528,7 @@ class Game {
     this.post.grade.uniforms.uFilm.value = v.film ? 1 : 0;
     this.player.shakeK = v.shake / 100; this.player.invert = v.invert;
     this.hud.perf = v.perf;
-    this.audio.setVolume(v.vol / 100, v.amb / 100);
+    this.audio.setVolume(v.vol / 100, v.amb / 100, v.siren);
     this.touch?.applySettings(v);
   }
 

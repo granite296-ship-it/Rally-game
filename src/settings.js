@@ -102,14 +102,15 @@ export const SCHEMA = [
   ] },
   { id: 'snd', title: 'Звук', items: [
     { k: 'vol', label: 'Громкость', type: 'range', min: 0, max: 100, step: 5, fmt: pct },
-    { k: 'amb', label: 'Ветер', type: 'range', min: 0, max: 100, step: 5, fmt: pct },
+    { k: 'amb', label: 'Ветер и вороны', type: 'range', min: 0, max: 100, step: 5, fmt: pct },
+    { k: 'siren', label: 'Сирена вдалеке', hint: 'После тяжёлой бомбы где-то за кварталом воет сирена', type: 'switch' },
   ] },
 ];
 
 const COMMON = {
   autoRes: 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
-  vol: 85, amb: 60, dust: 1,
+  vol: 85, amb: 60, siren: false, dust: 1,
   kabSize: 500, fuse: 1, daze: true, season: 0, time: 0, fall: true,
   round: 0, power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
 };

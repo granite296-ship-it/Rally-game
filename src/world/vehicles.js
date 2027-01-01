@@ -180,8 +180,7 @@ export class Vehicles {
       }
       if (!(c.alarm > 0)) continue;
       c.alarm -= dt; if (c.ash || c.hp < -0.6) c.alarm = 0;
-      const on = c.alarm > 0 && c.alarm % 0.8 < 0.4; if (on === c.lit) continue; c.lit = on; this.park(c, false); c.mesh.amber.material = c.ash ? this.M.char : on ? this.M.amberOn : this.M.amber;
-      if (on) { const t = c.rb.translation(); this.hooks.beep([t.x, t.y, t.z], c.voice); }
+      const on = c.alarm > 0 && c.alarm % 0.8 < 0.4; if (on === c.lit) continue; c.lit = on; this.park(c, false); if (on) { const t = c.rb.translation(); this.hooks.beep([t.x, t.y, t.z], c.voice); } c.mesh.amber.material = c.ash ? this.M.char : on ? this.M.amberOn : this.M.amber;
     }
   }
   /** Сигнализация: срабатывает не у всех и орёт, пока не надоест. */
