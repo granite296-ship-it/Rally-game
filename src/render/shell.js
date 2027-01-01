@@ -8,7 +8,8 @@ import { makeBuildingMaterial, softSun } from './BuildingView.js';
 import { share } from './herd.js';
 import { LAMP } from './mood.js';
 
-const FAR = 85, FINE = 0.05; // с какого расстояния хватает упрощённой оболочки; мельче скольких м² грани в ней нет
+const SHADE = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+const FAR = 65, FINE = 0.05; // с какого расстояния хватает упрощённой оболочки; мельче скольких м² грани в ней нет
 
 /** Вырезать оболочку из целого дома. Порциями, вернёт { near, far, panes }. */
 export function* carve(b) {
@@ -54,7 +55,7 @@ function windowMaterial(brick) {
         float gone = vB*step(.13 + .2*h2(floor(vQ*9.) + un), min(side, min(vQ.y, 1. - vQ.y))*2.); // выбито: в раме остались зубья
         vec3 inn = mix(room, cloth*.34, veil*(1. - vB*.6)); diffuseColor.rgb = inn;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 1., gone);')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += (inn*1.5 + .12)*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*1.1;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += (inn*1.5 + .12)*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*.72;')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular *= 1. - gone; reflectedLight.indirectSpecular *= 1. - gone;');
   };
   return mat;
@@ -75,15 +76,17 @@ export class Shell {
   /** Поставить оболочку на место. */
   spawn(scene, pos, yaw) {
     const M = new THREE.Matrix4().makeRotationY(yaw).setPosition(...pos), put = (m) => { m.matrixAutoUpdate = false; m.matrix.copy(M); m.matrixWorld.copy(M); m.matrixWorldAutoUpdate = false; scene.add(m); return m; };
-    const near = put(new THREE.Mesh(this.geo.near, this.mat)), far = put(new THREE.Mesh(this.geo.far, this.mat)); for (const m of [near, far]) m.castShadow = m.receiveShadow = true;
+    const near = put(new THREE.Mesh(this.geo.near, this.mat)), far = put(new THREE.Mesh(this.geo.far, this.mat)); near.receiveShadow = far.receiveShadow = true;
+    // тень всегда от упрощённой модели: она рисуется только в карту теней, в кадре — ничего
+    const sg = share(this.geo.far), dark = put(new THREE.Mesh(sg, SHADE)); dark.castShadow = true; dark.onBeforeRender = () => { sg.drawRange.count = 0; }; dark.onBeforeShadow = () => { sg.drawRange.count = Infinity; };
     const g = share(this.pane), br = new THREE.InstancedBufferAttribute(new Float32Array(this.panes.length), 1); g.setAttribute('aBroke', br); const win = new THREE.InstancedMesh(g, this.glass, 0); win.instanceMatrix = this.at; win.count = this.panes.length; put(win);
-    return new Stand(near, far, win, br);
+    return new Stand(near, far, win, br, dark);
   }
 }
 
 /** Оболочка на участке. */
 class Stand {
-  constructor(near, far, win, broke) { Object.assign(this, { near, far, win, broke, on: true }); this.look(0); }
+  constructor(near, far, win, broke, dark) { Object.assign(this, { near, far, win, broke, dark, on: true }); this.look(0); }
   /** d — метров до камеры. */
   look(d) { const q = d > FAR; this.near.visible = this.on && !q; this.far.visible = this.on && q; this.win.visible = this.on; }
   show(on, d = 0) { this.on = on; this.look(d); }

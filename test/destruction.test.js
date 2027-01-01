@@ -15,7 +15,7 @@ function scene(type) {
   const D = new DestructionWorld(RAPIER, world);
   const B = buildPanelka({ type, seed: 3 });
   D.addBuilding(B);
-  const run = (sec) => { for (let i = 0; i < sec * 60; i++) { world.step(); D.afterStep(1 / 60); D.update(1e3); } };
+  const run = (sec) => { for (let i = 0; i < sec * 60; i++) { D.step(); D.afterStep(1 / 60); D.update(1e3); } };
   return { world, D, B, run, total: mass(B.standing()) };
 }
 

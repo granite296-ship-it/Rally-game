@@ -37,7 +37,7 @@ export class Rubble {
       for (let i = 0; i < n; i++) {
         const p = a[i], q = a[(i + 1) % n];
         pos.push(0, 0.5, 0, q[0], 0.5, q[1], p[0], 0.5, p[1]);
-        if (!flat) pos.push(0, -0.5, 0, p[0], -0.5, p[1], q[0], -0.5, q[1], p[0], 0.5, p[1], q[0], 0.5, q[1], q[0], -0.5, q[1], p[0], 0.5, p[1], q[0], -0.5, q[1], p[0], -0.5, p[1]);
+        if (!flat) pos.push(p[0], 0.5, p[1], q[0], 0.5, q[1], q[0], -0.5, q[1], p[0], 0.5, p[1], q[0], -0.5, q[1], p[0], -0.5, p[1]);
       }
       const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
     };
@@ -75,7 +75,7 @@ export class Rubble {
           if(vS.w>.01){ float q=eaten(m,vS.z,vS.w,.12-d*.7); if(q>0.) discard; diffuseColor.rgb=charred(diffuseColor.rgb,q,vS.w); }`);
       sh.fragmentShader = shade(sh.fragmentShader, 'vSky');
     };
-    const glass = new THREE.MeshStandardMaterial({ roughness: 0.04, metalness: 0.1, envMapIntensity: 2.4, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
+    const glass = new THREE.MeshStandardMaterial({ roughness: 0.04, metalness: 0.1, envMapIntensity: 2.4, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
     // клок минваты: рыхлый ком с торчащими прядями; он же, белый, — крошка пенопласта
     const tuft = () => {
       const g = rock(0.55), a = [...g.attributes.position.array].map((v) => v * 0.5);
@@ -97,6 +97,7 @@ export class Rubble {
   page(P) {
     let g = P.geo; if (P.lays) { g = new THREE.BufferGeometry(); for (const n in P.geo.attributes) g.setAttribute(n, P.geo.attributes[n]); if (P.geo.index) g.setIndex(P.geo.index); g.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(PAGE * 2), 2)); }
     const im = new THREE.InstancedMesh(g, P.mat, PAGE); im.castShadow = P.shadow; im.receiveShadow = true; im.count = 0; if (P.k === 'glass') im.renderOrder = 1;
+    if (P.k !== 'concrete' && P.k !== 'brick') im.layers.set(1); // слой 1 виден глазом, но не рисуется в отражениях луж
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.setColorAt(0, new THREE.Color(1, 1, 1)); im.frustumCulled = false; im.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
     this.scene.add(im); const G = { im, P, n: 0, moved: 1, lay: g.attributes.aLayer }; im.userData.page = G; P.pages.push(G); return G;
   }
@@ -191,7 +192,7 @@ export class Rubble {
   /** Огонь или вспышка рядом: бумага и ткань на полу обугливаются. */
   scorch(x, y, z, r, k) {
     this.near(x, z, r, (it) => {
-      if (!it.P.lays || it.la === L.METAL) return; const d = Math.hypot(it.p[0] - x, it.p[1] - y, it.p[2] - z); if (d > r) return;
+      if (!it.P.lays || Math.abs(it.p[1] - y) > r || it.la === L.METAL) return; const d = Math.hypot(it.p[0] - x, it.p[1] - y, it.p[2] - z); if (d > r) return;
       const b = Math.min(0.97, it.bu + k * (1 - d / r) * rr(0.6, 1.4)); if (b - it.bu > 0.02) { it.bu = b; this.paint(it); }
     });
   }

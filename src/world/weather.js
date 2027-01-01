@@ -10,7 +10,7 @@ export class Weather {
     const g = new THREE.InstancedBufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
     g.setAttribute('aS', new THREE.InstancedBufferAttribute(new Float32Array(N * 4).map(Math.random), 4)); this.g = g;
     this.U = { uT: time, uWave: WAVE, uCam: { value: new THREE.Vector3() }, uK: { value: new THREE.Vector4() }, uC: { value: new THREE.Vector4() }, uL: { value: new THREE.Color() }, uBox: { value: SHELTERS.map((h) => new THREE.Vector4(h[0], h[1], h[2], h[3])) }, uTurn: { value: SHELTERS.map((h) => new THREE.Vector2(Math.cos(h[4]), Math.sin(h[4]))) } };
-    const mat = new THREE.ShaderMaterial({ uniforms: this.U, transparent: true, depthWrite: false, side: THREE.DoubleSide,
+    const mat = new THREE.ShaderMaterial({ uniforms: this.U, transparent: true, depthWrite: false, side: THREE.DoubleSide, forceSinglePass: true,
       vertexShader: /* glsl */`attribute vec4 aS; uniform float uT; uniform vec3 uCam; uniform vec4 uK, uBox[${SHELTERS.length}]; uniform vec2 uTurn[${SHELTERS.length}]; varying vec2 q; varying float vA; ${GUST}
         void main(){ q=position.xy; vec3 S=vec3(44.,18.,44.); float t=uT, k=.7+aS.w*.6;
           vec3 p=aS.xyz*S+vec3(t*.75+sin(t*.7*k+aS.w*40.)*uK.z*.6,-t*uK.y*k,t*.35+cos(t*.6*k+aS.x*50.)*uK.z*.6); vec3 o=uCam-S*.5+vec3(0.,3.,0.); p=mod(p-o,S)+o; p.xz+=gust(p.xz)*.7;

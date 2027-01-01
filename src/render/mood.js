@@ -19,10 +19,10 @@ const GREY = { dir: [-0.42, 0.78, 0.46], sun: [0.90, 0.95, 1], k: 1.15, zen: [0.
 const MIST = { dir: [-0.66, 0.25, 0.62], sun: [1, 0.79, 0.57], k: 2.5, zen: [0.40, 0.47, 0.57], hor: [0.80, 0.755, 0.70], glow: [1.0, 0.66, 0.40], c0: [0.52, 0.53, 0.57], c1: [0.98, 0.90, 0.82], cov: -0.10, fog: [0.735, 0.715, 0.69], expo: 1.08, light: 0.92, lamp: 0.35, mist: 0.0165 };
 
 /** Состояние мира. season: 0 осень, 1 лето, 2 зима. time: 0 ясно, 1 закат, 2 ночь, 3 пасмурно, 4 туман. */
-export const MOOD = { season: 0, time: 0, expo: 1, light: 1, lamp: 0, star: 0, mist: 0.0042 }; // mist — густота воздуха
+export const MOOD = { season: 0, time: 0, expo: 1, light: 1, lamp: 0, star: 0, mist: 0.0034 }; // mist — густота воздуха
 
 export function setMood(season, time) {
-  const m = { expo: 1, light: 1, lamp: 0, star: 0, mist: 0.0042, ...[DAY[season], DUSK, NIGHT, GREY, MIST][time], season, time };
+  const m = { expo: 1, light: 1, lamp: 0, star: 0, mist: 0.0034, ...[DAY[season], DUSK, NIGHT, GREY, MIST][time], season, time };
   if ((time === 1 || time === 2) && season === 2) { m.light *= 1.3; if (time === 1) { m.hor = [0.74, 0.52, 0.46]; m.zen = [0.16, 0.19, 0.32]; } }
   Object.assign(MOOD, m); SUN_DIR.set(...m.dir).normalize(); SUN_COLOR.setRGB(...m.sun); FOG_COLOR.setRGB(...m.fog);
   SNOW.value = season === 2 ? 1 : 0; GREEN.value = season === 1 ? 1 : 0; LAMP.value = m.lamp; BOUNCE.value.copy(SUN_COLOR).multiplyScalar(m.k * 0.16);

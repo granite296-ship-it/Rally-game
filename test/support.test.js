@@ -19,7 +19,7 @@ test('обвал лестницы: ничего не висит в воздух�
   const B = buildPanelka({ type: 'panel', seed: 3 }); D.addBuilding(B);
   const h = 1 / 60; let t = 0, rise = 0; const low = new Map();
   const run = (sec) => { for (let i = 0; i < sec * 60; i++, t += h) {
-    world.timestep = h; world.step(); D.afterStep(h); D.update(1e3); rubble.update(h);
+    world.timestep = h; D.step(); D.afterStep(h); D.update(1e3); rubble.update(h);
     if (t > 7) for (const k of D.clusters) { const y = k.body.translation().y, l = Math.min(low.get(k) ?? 1e9, y); low.set(k, l); rise = Math.max(rise, y - l); }
   } };
   // засыпать лестницу крошкой, потом выбить её

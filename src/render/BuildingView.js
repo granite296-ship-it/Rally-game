@@ -211,8 +211,11 @@ export class BuildingView {
     const { b } = this, V = this.volume; V.cs = V.sn2 = undefined; this.matrix.makeRotationY(b.yaw).setPosition(...b.pos); this.material.userData.uniforms.uInvB.value.copy(this.matrix).invert();
     for (const h of this.elIds.values()) this.batch.matrix(h, this.matrix); for (const { m } of this.batch.pages) m.stale = true;
     for (const [o, h] of this.bodyIds) this.place(o, h);
-    for (let i = 0; i < this.glass.count; i++) this.glass.setMatrixAt(i, this.m4.fromArray(this.rest, i * 16).premultiply(this.matrix)); this.glass.instanceMatrix.needsUpdate = true;
+    for (let i = 0; i < this.glass.count; i++) this.glass.setMatrixAt(i, this.m4.fromArray(this.rest, i * 16).premultiply(this.matrix)); this.glass.instanceMatrix.needsUpdate = true; this.glass.computeBoundingSphere();
   }
+  /** Тень: своя или, пока дом цел и далеко, от оболочки. */
+  shade(on) { if (on === this.casts) return false; this.casts = on; for (const { m } of this.batch.pages) m.castShadow = on; return true; }
+  casts = true;
 
   upload(data, prev, origin, char, chunk, see) {
     if (prev != null) this.batch.drop(prev);
@@ -267,7 +270,7 @@ export class BuildingView {
     for (const el of this.b.elements) for (const g of el.glass) panes.push(g);
     // отражение складывается со сценой (One), а сама плёнка стекла лишь чуть глушит то, что за ней;
     // ior завышен намеренно: двойная рама отражает примерно вчетверо сильнее одной поверхности
-    const mat = new THREE.MeshPhysicalMaterial({ color: 0x0d1412, roughness: 0.03, metalness: 0, ior: 2.1, transparent: true, envMapIntensity: 1.1, side: THREE.DoubleSide, depthWrite: false,
+    const mat = new THREE.MeshPhysicalMaterial({ color: 0x0d1412, roughness: 0.03, metalness: 0, ior: 2.1, transparent: true, envMapIntensity: 1.1, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, // иначе каждое стекло рисуется дважды
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     mat.onBeforeCompile = (sh) => {
       sh.fragmentShader = softSun(sh.fragmentShader).replace('#include <opaque_fragment>', `
@@ -285,7 +288,7 @@ export class BuildingView {
       m.compose(new THREE.Vector3(...g.c), q.setFromEuler(e), new THREE.Vector3(g.w, g.h, 1));
       m.toArray(this.rest, i * 16); mesh.setMatrixAt(i, m.premultiply(this.matrix));
     });
-    mesh.visible = this.on && panes.length > 0; for (const o of [mesh, ...this.teeth]) { o.frustumCulled = false; o.renderOrder = 2; scene.add(o); }
+    mesh.visible = this.on && panes.length > 0; if (panes.length) mesh.computeBoundingSphere(); for (const o of [mesh, ...this.teeth]) { o.frustumCulled = o === mesh && panes.length > 0; o.renderOrder = 2; scene.add(o); }
   }
 
   /** Разбить стекло. jag — оставить в раме зубья. */

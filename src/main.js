@@ -88,7 +88,7 @@ class Game {
     r.shadowMap.enabled = true; r.shadowMap.type = THREE.PCFShadowMap; r.shadowMap.autoUpdate = false;
     r.info.autoReset = false;
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(70, 1, 0.045, 1200);
+    this.camera = new THREE.PerspectiveCamera(70, 1, 0.045, 1200); this.camera.layers.enable(1);
     this.scene.add(this.camera);
 
     await say('Мешаю бетон и клею обои');
@@ -618,7 +618,7 @@ class Game {
     const n = this.cost.phys > 6 ? 1 : clamp(Math.ceil(this.acc / (1 / 48)), 1, 2), h = Math.min(this.acc / n, 1 / 45);
     this.acc = 0;
     this.world.timestep = h;
-    for (let i = 0; i < n; i++) { this.world.step(); this.D.afterStep(h); }
+    for (let i = 0; i < n; i++) { this.D.step(); this.D.afterStep(h); }
     const t1 = performance.now();
     this.D.update(clamp(this.budget + 5 - (t1 - t0), 1.2, this.budget)); // физика съела кадр — разрушение подождёт до следующего
     const t2 = performance.now();
@@ -651,8 +651,8 @@ class Game {
     this.env.update(sim || (this.playing ? 0 : dt)); // в меню трава и рябь живут
     this.fire.update(sim, cam); this.fx.update(sim, cam);
     if (this.fire.hurt > 0 && !P.fly) { this.hurt = Math.max(this.hurt || 0, Math.min(0.6, this.fire.hurt)); }
-    if (this.playing && !this.busy && !this.bag) this.city.update(dt, rpg.aim > 0.5 || this.fireHeld || !rpg.weapon.gun); this.city.breathe(sim || (this.playing ? 0 : dt));
-    const busy = this.rubble.update(sim, this.spent);
+    if ((this.playing || this.demo) && !this.busy && !this.bag) this.city.update(dt, rpg.aim > 0.5 || this.fireHeld || !rpg.weapon.gun); this.city.breathe(sim || (this.playing ? 0 : dt));
+    this.env.cars.eye = cam.position; const busy = this.rubble.update(sim, this.spent);
     let moved = this.env.sync() || busy;
     for (const [, v] of this.city.live) { if (v.sync()) moved = true; v.volume.update(dt); }
     this.flash.intensity *= Math.exp(-sim * this.flashK); if (this.flash.intensity < 0.5) this.flash.intensity = 0;
@@ -684,14 +684,15 @@ class Game {
     const W = this.env.weather; W.U.uCam.value.copy(cam.position); const L = this.fire.lights, k = LAMP.value, c = cam.position; if (MOOD.lamp < 0.5) { if (this.lamped) { this.lamped = false; for (const l of L) l.distance = 8.5; } return; }
     this.lamped = true; const free = L.filter((l) => l.intensity < 0.4 || l.userData.lamp); for (const l of L) { l.userData.lamp = false; if (!free.includes(l)) l.distance = 8.5; }
     if (MOOD.time === 2 && this.playing && free.length) { const l = free.shift(), d = this.dir.set(0, 0, -1).applyQuaternion(cam.quaternion); l.userData.lamp = true; l.position.copy(c).addScaledVector(d, 1.1); l.position.y += 0.15; l.intensity = 5; l.distance = 17; l.color.setRGB(1, 0.94, 0.82); }
-    const P = this.env.street.lamps.filter((o) => !o.state).map((o) => this.env.street.headAt(o)).sort((a, b) => Math.hypot(a[0] - c.x, a[2] - c.z) - Math.hypot(b[0] - c.x, b[2] - c.z)); free.forEach((l, i) => { const p = P[i]; if (!p || !k) { l.intensity = 0; return; } l.userData.lamp = true; l.position.set(p[0], p[1] - 0.25, p[2]); l.intensity = 120 * k; l.distance = 24; l.color.setRGB(1, 0.74, 0.42); });
+    if ((this.lampT = (this.lampT ?? 0) - 1) < 0) { this.lampT = 20; this.lampP = this.env.street.lamps.filter((o) => !o.state && Math.abs(o.x - c.x) < 45 && Math.abs(o.z - c.z) < 45).map((o) => this.env.street.headAt(o)).sort((a, b) => Math.hypot(a[0] - c.x, a[2] - c.z) - Math.hypot(b[0] - c.x, b[2] - c.z)).slice(0, 3); }
+    const P = this.lampP; free.forEach((l, i) => { const p = P[i]; if (!p || !k) { l.intensity = 0; return; } l.userData.lamp = true; l.position.set(p[0], p[1] - 0.25, p[2]); l.intensity = 120 * k; l.distance = 24; l.color.setRGB(1, 0.74, 0.42); });
   }
 
   /** Облёт двора за главным меню. */
   fly(t) {
     const a = t * 0.06, c = this.camera;
-    c.position.set(-15.6 + Math.sin(a) * 1.3, 2.0 + Math.sin(a * 0.7) * 0.35, 17.2 + Math.cos(a * 0.8) * 0.8);
-    c.lookAt(this.v3.set((c.aspect > 1 ? 1 : -4) + Math.sin(a * 0.9 + 1) * 3, c.aspect > 1 ? 4.8 : 1.5, -12)); c.updateMatrixWorld();
+    c.position.set(-43.6 + Math.sin(a) * 1.3, 2.6 + Math.sin(a * 0.7) * 0.5, 7.4 + Math.cos(a * 0.8) * 1.2);
+    c.lookAt(this.v3.set(-74.3 + Math.sin(a * 0.9 + 1) * 5, c.aspect > 1 ? 9.1 : 7.1, -6.2)); c.updateMatrixWorld();
   }
 
   /** Кольцо преломления от взрыва расходится по экрану. */

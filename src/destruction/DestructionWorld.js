@@ -64,13 +64,20 @@ export class Cluster {
   }
 }
 
+/** Удаляя тело, обёртка Rapier перебирает коллайдеры всего мира (а их в городе десятки тысяч) в поисках исчезнувших.
+ *  Мы и так знаем, какие исчезли: свои у этого тела. */
+function lean(world) {
+  const C = world.colliders, drop = world.removeRigidBody.bind(world); if (!C?.unmap || world.lean) return; world.lean = true; C.unmapRemovedColliders = () => {};
+  world.removeRigidBody = (rb) => { const H = []; for (let i = rb.numColliders(); i-- > 0;) { const c = rb.collider(i); if (c) H.push(c.handle); } drop(rb); for (const h of H) C.unmap(h); };
+}
+
 export class DestructionWorld {
   constructor(RAPIER, world, hooks = {}) {
     this.R = RAPIER; this.world = world;
     tunePhysics(world);
     this.hooks = new Proxy(hooks, { get: (t, k) => t[k] || (() => {}) });
     this.buildings = [];
-    this.clusters = new Set();
+    lean(world); this.clusters = new Set(); this.parked = new Set();
     this.hangs = [];               // куски, повисшие на арматуре
     this.ghosts = [];              // улёгшаяся мелочь: видна, но из физики уже убрана
     this.panes = [];               // разбитые стёкла, из которых ещё не высыпались осколки
@@ -126,7 +133,7 @@ export class DestructionWorld {
   /** Новая игра: всё летящее и ждущее очереди убрать, целые дома оставить. */
   reset() {
     for (const k of [...this.clusters]) this.removeCluster(k); for (const k of this.ghosts) this.hooks.clusterRemoved(k); for (const p of [...this.props]) this.removeProp(p, false);
-    for (const k of ['ghosts', 'panes', 'chips', 'queue', 'timers', 'hangs']) this[k].length = 0; this.dirtyEls.clear(); this.rush = 0; this.lastBlast = null; this.faults = 0;
+    for (const k of ['ghosts', 'panes', 'chips', 'queue', 'timers', 'hangs']) this[k].length = 0; this.dirtyEls.clear(); this.parked.clear(); this.rush = 0; this.lastBlast = null; this.faults = 0;
   }
 
   /** Элемент изменился: модель перестроить, дом больше не новый. */
@@ -219,22 +226,30 @@ export class DestructionWorld {
   /** Вещь больше не стоит на месте. */
   rouse(p) { p.dormant = false; p.building.scarred = true; p.building.dorm.delete(p); this.props.add(p); this.hooks.propRoused(p); p.body.setBodyType(this.R.RigidBodyType.Dynamic, true); }
 
-  /** Разморозить осевшие куски рядом с точкой мира. */
-  thaw(w, r) {
+  /** Разморозить осевшие куски рядом с точкой мира. soft — только те, что остались без опоры: иначе каждый упавший кусок будит всю кучу. */
+  thaw(w, r, soft) {
     for (const k of this.clusters) {
       if (!k.frozen) continue;
       const t = k.body.translation(), dx = t.x - w[0], dz = t.z - w[2];
       if (dx * dx + dz * dz > r * r || t.y < w[1] - r || t.y > w[1] + 9) continue;
+      if (soft && k.sup?.length && k.sup.every((q) => this.holds(q))) continue;
       this.wake(k);
     }
   }
 
-  wake(k) { k.frozen = false; k.slow = 0; k.prev = { x: 0, y: 0, z: 0 }; k.body.setBodyType(this.R.RigidBodyType.Dynamic, true); }
+  wake(k) { k.frozen = false; this.parked.delete(k); k.slow = 0; k.prev = { x: 0, y: 0, z: 0 }; k.body.setBodyType(this.R.RigidBodyType.Dynamic, true); }
 
   /** Остановить улёгшийся кусок и запомнить, на чём он лежит: пропадёт опора — упадёт. */
   freeze(k) {
     k.sup = this.supports([...k.cells].map((c) => c.collider), k.body.translation().y, (o) => o?.cluster === k);
-    k.frozen = true; k.slow = 0; k.body.setBodyType(this.R.RigidBodyType.Fixed, false);
+    k.frozen = true; k.slow = 0; k.body.setBodyType(this.R.RigidBodyType.Fixed, false); this.parked.add(k);
+  }
+
+  /** Шаг физики. Rapier держит тело, ставшее неподвижным, в списке активных и перебирает его на каждом шаге.
+   *  Забывает он только выключенные, поэтому улёгшиеся куски один шаг пропускают. */
+  step() {
+    const off = []; for (const k of this.parked) { this.parked.delete(k); if (k.frozen && this.clusters.has(k)) { k.body.setEnabled(false); off.push(k.body); if (off.length > 47) break; } }
+    this.world.step(); for (const b of off) b.setEnabled(true);
   }
 
   /** Чем подпёрты коллайдеры: [{ h, o, x, y, z }] — только то, что ниже середины тела. */
@@ -912,7 +927,7 @@ export class DestructionWorld {
         }
         this.pulverize(Hb, dust, host, [0, -1, 0]);
         this.hooks.dust({ pos: p, amount: r, vel: [0, 0.3, 0], kind: el.reinf ? 'concrete' : 'brick' });
-        if (!host) { this.stain(el); Hb.dirty = true; this.thaw(p, 4); this.wakeProps(Hb, Hb.toRest(p), 3); } else this.resplit(host);
+        if (!host) { this.stain(el); Hb.dirty = true; this.thaw(p, 4, true); this.wakeProps(Hb, Hb.toRest(p), 3); } else this.resplit(host);
         this.fixDecor([el]);
       }
     }
@@ -1016,7 +1031,7 @@ export class DestructionWorld {
       if (k.vol > 0.25) this.hooks.detach(k);
       if (!k.chip && k.vol > 0.05 && k.vol < 1.3 && this.hangs.length < LIMITS.hangs && this.rng() < 0.45) this.snag(b, k, part);
       this.wakeProps(b, k.origin, 2.2 + Math.cbrt(k.vol) * 1.5);
-      if (k.vol > 0.1) this.thaw(b.toWorld(k.origin), 4);
+      if (k.vol > 0.1) this.thaw(b.toWorld(k.origin), 4, true);
     }
     this.fixDecor(els);
   }

@@ -10,7 +10,7 @@ import { BuildingView } from '../render/BuildingView.js';
 import { Shell, carve } from '../render/shell.js';
 import { quatRotate, clamp } from '../core/math.js';
 
-const WAKE = 40, FREE = 52, GRID = 16, NONE = []; // ближе WAKE дом просыпается, дальше FREE целый дом можно забрать для другого места
+const WAKE = 40, FREE = 52, SHOW = 24, GRID = 16, NONE = []; // ближе WAKE дом просыпается, дальше FREE целый дом можно забрать для другого места
 const R1 = Math.random;
 /** Прокрутить порциями не дольше ms; true — готово. */
 const spin = (g, ms) => { const t = performance.now(); for (;;) { const s = g.next(); if (s.done) return s; if (performance.now() - t > ms) return null; } };
@@ -39,23 +39,32 @@ export class City {
   /** Поставить дом b на участок q. */
   *move(b, q, N) {
     const { g } = this, v = g.views.get(b), old = b.site;
-    if (old) { old.b = null; b.site = null; old.stand.show(true, old.d); old.hull.setEnabled(true); v.show(false); this.index(); }
+    if (old) { old.b = null; b.site = null; old.stand.show(true, old.d); old.stand.dark.visible = true; v.shade(true); old.hull.setEnabled(true); v.show(false); this.index(); }
     for (const s of g.D.shift(b, q.pos, q.yaw, N)) { if (s === 2) { v.move(); g.fire.moved(b); } yield s; }
     this.seat(b, q); this.stats.moved++;
   }
 
   /** Дом на месте: оболочку убрать, показать настоящий, доиграть то, что успело прилететь. */
   seat(b, q) {
-    const { g } = this, v = g.views.get(b); b.site = q; q.b = b; v.show(true); q.stand.show(false); q.hull.setEnabled(false); this.index(); g.shadowDirty = true;
+    const { g } = this, v = g.views.get(b); b.site = q; q.b = b; this.face(q); q.hull.setEnabled(false); this.index(); g.shadowDirty = true;
     if (q.broke.size) { const P = b.elements.flatMap((el) => el.glass); for (const [i, jag] of q.broke) { P[i].broken = true; v.breakGlass(P[i], jag); } b.scarred = true; q.broke.clear(); }
     for (const fn of q.calls.splice(0)) fn(b);
+  }
+
+  /**
+   * Чем показывать проснувшийся дом. Пока он цел и до него больше пары десятков метров, с улицы от оболочки его не отличить;
+   * тень от оболочки годится почти до самых дверей.
+   */
+  face(q) {
+    const { g } = this, b = q.b, v = g.views.get(b), d = q.d * Math.min(1, g.camera.fov / 60), real = b.scarred || d < (v.on ? SHOW + 3 : SHOW), own = b.scarred || d < 11;
+    if (v.on !== real) { v.show(real); g.shadowDirty = true; } q.stand.show(!real, d); if (v.shade(own)) g.shadowDirty = true; q.stand.dark.visible = !own;
   }
 
   /** Первая загрузка или «Отстроить»: сломанное снести, у каждого чертежа — по целому дому ближе к игроку. */
   async build(say) {
     const { g } = this, D = g.D; this.job = null;
     for (const b of [...D.buildings]) if (b.scarred) { D.removeBuilding(b); g.views.get(b).dispose(g.scene); g.views.delete(b); if (b.site) { b.site.b = null; b.site = null; } if (b.kin) b.kin.copies = b.kin.copies.filter((c) => c !== b); }
-    for (const q of this.sites) { q.calls.length = 0; q.broke.clear(); q.aim = 0; q.stand?.heal(); if (!q.b && q.stand) { q.stand.show(true, q.d); q.hull.setEnabled(true); } }
+    for (const q of this.sites) { q.calls.length = 0; q.broke.clear(); q.aim = 0; q.stand?.heal(); if (!q.b && q.stand) { q.stand.show(true, q.d); q.stand.dark.visible = true; q.hull.setEnabled(true); } }
     await say('Строю магазины, завод и частные дома'); this.halls ??= HALLS.map(() => null);
     for (let i = 0; i < HALLS.length; i++) { const old = this.halls[i]; if (old && !old.gone) continue; const b = this.halls[i] = HALLS[i](), v = new BuildingView(b, g.tex, g.scene); g.views.set(b, v); D.addBuilding(b); this.label(b); if (i % 5 === 4) await say('Строю магазины, завод и частные дома'); }
     let n = 0;
@@ -122,14 +131,14 @@ export class City {
     if ((this.t -= dt) <= 0) {
       for (const b of this.halls) { const S = this.g.views.get(b)?.signs; if (S && b.scarred) for (const m of S) if (m.visible && (m.userData.d.gone || m.userData.d.host)) m.visible = false; }
       this.t = 0.12; const h = aiming ? this.ray(c) : null;
-      for (const q of this.sites) { q.d = this.gap(q, c.x, c.y, c.z); q.stand.look(q.d); q.aim = h === q ? q.aim + 0.12 : Math.max(0, q.aim - 0.06); q.need = q.b ? 0 : Math.max(q.calls.length ? 1000 : q.want, q.d < WAKE ? 300 - q.d : 0, q.aim > 0.2 ? 200 : 0); if (q.want && q.want < 1000) q.want = Math.max(0, q.want - 20); if (q.b) q.want = 0; }
+      for (const q of this.sites) { q.d = this.gap(q, c.x, c.y, c.z); if (q.b) this.face(q); else q.stand.look(q.d * Math.min(1, g.camera.fov / 60)); q.aim = h === q ? q.aim + 0.12 : Math.max(0, q.aim - 0.06); q.need = q.b ? 0 : Math.max(q.calls.length ? 1000 : q.want, q.d < WAKE ? 300 - q.d : 0, q.aim > 0.2 ? 200 : 0); if (q.want && q.want < 1000) q.want = Math.max(0, q.want - 20); if (q.b) q.want = 0; }
       if (!this.job) { const q = this.sites.reduce((m, s) => (s.need > (m?.need || 0) ? s : m), null); if (q) { const b = this.pick(q); if (b) this.job = { q, run: this.move(b, q, q.need >= 400 ? 900 : 320) }; else if (!q.kind.making) q.kind.making = this.make(q.kind); } }
     }
     if (this.job) { for (const t0 = performance.now(); ;) { const s = this.job.run.next(); if (s.done) { this.job = null; break; } if (s.value === 1 || performance.now() - t0 > 2.5) break; } return; }
     // замену повреждённому дому собираем в фоне; если её уже ждут — быстрее
     for (const K of this.kinds.values()) {
       if (!K.making && K.sites.some((q) => !q.b) && !K.copies.some((b) => !b.scarred)) K.making = this.make(K); if (!K.making) continue;
-      if (spin(K.making, K.sites.some((q) => q.need >= 200) ? 8 : g.D.busy ? 1.2 : 3)) K.making = null; break;
+      const ms = K.sites.some((q) => q.need >= 200) ? 6 : g.D.stats.awake > 12 || g.D.queue.length ? 0 : 3; if (ms && spin(K.making, ms)) K.making = null; break; // пока рядом рушится, стройка ждёт
     }
   }
 

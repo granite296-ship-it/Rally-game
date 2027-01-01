@@ -19,6 +19,11 @@ const M4 = new THREE.Matrix4();
 const Q = (a) => ({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) });
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
 
+const TANK = ` { float u=atan(vO.z,vO.x)*3.3, d=mod(6.62-vO.y,1.7), n0=texture(uAlbedo,vec3(u*.30,vO.y*.045,0.)).g, n1=texture(uAlbedo,vec3(u*.11+.3,vO.y*.13,0.)).g, n2=texture(uAlbedo,vec3(cu*.55,0.)).g;
+  float seam=exp(-d*26.)+exp(-(1.7-d)*40.), ru=smoothstep(.60,.78,n0*.62+n2*.34+.24*exp(-d*1.5)+.20*seam+.16*smoothstep(.9,.0,vO.y)-.05), wash=smoothstep(.42,.64,n0)*exp(-d*.8);
+  vec3 base=diffuse*mix(.74,1.04,smoothstep(.40,.64,n1))*mix(vec3(1.),vec3(.80,.66,.52),wash*.55)*(1.-.35*seam);
+  diffuseColor.rgb=mix(base, mix(vec3(.13,.052,.024),vec3(.30,.135,.055),n2), ru*.92); gT.a=mix(.52+.2*n1,.93,ru); gTN.xy=mix(vec2(.5),gTN.xy,.15+.85*ru); }`;
+
 export class Street {
   constructor({ scene, world, RAPIER, tex }) {
     Object.assign(this, { scene, world, R: RAPIER, tex });
@@ -40,18 +45,18 @@ export class Street {
   }
 
   /** Дерево, бетон, металл: слой общей текстуры, натянутый по главной оси нормали. */
-  clad(layer, tint, k = 1, metal = 0) {
+  clad(layer, tint, k = 1, metal = 0, tank = false) { // tank — крашеная цистерна: ржавые потёки ползут вниз от каждого шва
     const m = new THREE.MeshStandardMaterial({ color: tint, metalness: metal }), [, su, sv] = LAYERS[L[layer]], id = L[layer];
     m.onBeforeCompile = (sh) => {
       sh.uniforms.uAlbedo = { value: this.tex.albedo }; sh.uniforms.uNormal = { value: this.tex.normal };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO, vON;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvO=position; vON=normal;');
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vO, vON; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; vec4 gT, gTN; float gR;')
         .replace('#include <map_fragment>', `vec3 an=abs(vON); vec2 cu=(an.y>an.x&&an.y>an.z?vO.zx:an.x>an.z?vO.zy:vO.xy)*${k.toFixed(2)}; vec3 tc=vec3(cu*vec2(${(1 / su).toFixed(3)},${(1 / sv).toFixed(3)}),${id}.);
-          gT=texture(uAlbedo,tc); gTN=texture(uNormal,tc); float mc=texture(uAlbedo,vec3(cu*.21,0.)).g; diffuseColor.rgb*=gT.rgb*gT.rgb*mix(.7,1.25,smoothstep(.44,.62,mc))*gTN.b;`)
+          gT=texture(uAlbedo,tc); gTN=texture(uNormal,tc); float mc=texture(uAlbedo,vec3(cu*.21,0.)).g; diffuseColor.rgb*=gT.rgb*gT.rgb*mix(.7,1.25,smoothstep(.44,.62,mc))*gTN.b;${tank ? TANK : ''}`)
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gT.a;')
         .replace('#include <normal_fragment_maps>', '{ vec3 q0=dFdx(-vViewPosition), q1=dFdy(-vViewPosition); vec2 s0=dFdx(tc.xy), s1=dFdy(tc.xy); vec3 a=cross(q1,normal), b=cross(normal,q0); vec3 T=a*s0.x+b*s1.x, B=a*s0.y+b*s1.y; float dt=max(dot(T,T),dot(B,B)); float sc=dt==0.?0.:inversesqrt(dt); vec2 nn=gTN.xy*2.-1.; normal=normalize(T*sc*nn.x+B*sc*nn.y+normal); }');
     };
-    m.customProgramCacheKey = () => `clad${layer}${k}`;
+    m.customProgramCacheKey = () => `clad${layer}${k}${tank}`;
     return dusty(m);
   }
 

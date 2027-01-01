@@ -88,7 +88,7 @@ export class Batch {
   }
 
   page(size) {
-    const m = new Page(size, this.material); m.visible = this.on;
+    const m = new Page(size, this.material); m.visible = this.on; if (this.pages.length) m.castShadow = this.pages[0].m.castShadow;
     this.scene.add(m);
     const P = { m, left: size, free: new Map(), inst: 0, size: [] };
     this.pages.push(P);

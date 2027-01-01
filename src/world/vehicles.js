@@ -205,7 +205,7 @@ export class Vehicles {
   sync(force) {
     let moved = false;
     for (const c of [...this.list, ...this.parts]) {
-      if (c.rb.isSleeping() && !force && c.set) continue; c.set = true; moved = true;
+      if (c.rb.isSleeping() && !force && c.set) continue; c.set = true; if (!moved && !force) { const t = c.rb.translation(), e = this.eye; moved = !e || Math.abs(t.x - e.x) + Math.abs(t.z - e.z) < 75; } // дальняя машина тень вокруг игрока не меняет
       if (c.spec) this.place(c); else { const t = c.rb.translation(), q = c.rb.rotation(); c.grp.position.set(t.x, t.y, t.z); c.grp.quaternion.set(q.x, q.y, q.z, q.w); }
     }
     return moved;

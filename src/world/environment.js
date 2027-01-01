@@ -26,7 +26,7 @@ export class Environment {
     this.mirror = mirror;
     this.scene = scene; this.R = RAPIER; this.world = world; this.tex = tex;
     this.rng = makeRng(77);
-    this.street = new Street({ scene, world, RAPIER, tex }); this.cars = new Vehicles({ scene, world, RAPIER, tex });
+    this.street = new Street({ scene, world, RAPIER, tex }); this.cars = new Vehicles({ scene, world, RAPIER, tex }); this.cars.height = (x, z) => this.height(x, z);
     this.time = { value: 0 };
     this.paint();
     this.ground();
