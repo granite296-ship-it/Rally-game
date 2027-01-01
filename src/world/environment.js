@@ -5,7 +5,8 @@ import { Terrain } from './terrain.js';
 import { Birds } from './birds.js';
 import { GUST, WAVE, DUSTY, gust } from '../render/gust.js';
 import { MOOD, SNOW, GREEN, LAMP } from '../render/mood.js';
-import { solid, free, HORIZON, ROADS, PATHS, TRAILS, PAVED, PLAY, RINK, FAR, SITES, HUTS, at } from './plan.js';
+import { solid, free, HORIZON, ROADS, PATHS, TRAILS, PAVED, TILED, PLAYS, BEDS, SITES, SOLIDS, COTTAGES, at } from './plan.js';
+import { Herd, share } from '../render/herd.js';
 import { Quarter } from './quarter.js';
 import { Weather } from './weather.js';
 import { makeRng, lerp, hash, clamp } from '../core/math.js';
@@ -13,7 +14,7 @@ import { LAYERS, L } from './layers.js';
 import { Street } from './street.js';
 import { Vehicles } from './vehicles.js';
 
-const SPAN = 180; // размер карты двора, м
+const SPAN = 360, LAWN = 76; // размер карты города и сторона коврика травы вокруг игрока, м
 // поваленное дерево: ветки ложатся на землю, а не протыкают её
 const LIE = `#include <project_vertex>
   #ifndef USE_INSTANCING
@@ -35,7 +36,7 @@ export class Environment {
 
   // ------------------------------------------------------------ карта покрытий: R асфальт, G плитка/бетон, B голая земля
   paint() {
-    const N = 1024, cv = document.createElement('canvas');
+    const N = 2048, cv = document.createElement('canvas');
     cv.width = cv.height = N;
     const g = cv.getContext('2d', { willReadFrequently: true });
     g.fillStyle = '#000'; g.fillRect(0, 0, N, N);
@@ -46,17 +47,20 @@ export class Environment {
     const soft = (pts) => { const o = [pts[0]]; for (let i = 1; i < pts.length - 1; i++) { const [a, b, c] = [pts[i - 1], pts[i], pts[i + 1]]; for (const t of [0.15, 0.5, 0.85]) o.push([0, 1].map((q) => { const u = (a[q] + b[q]) / 2, v = (b[q] + c[q]) / 2; return (1 - t) ** 2 * u + 2 * t * (1 - t) * b[q] + t * t * v; })); } o.push(pts.at(-1)); return o; }; // дорожки без острых углов
     const rect = (c, [x, z, hx, hz, a]) => { g.save(); g.translate(x, z); g.rotate(-a); g.fillStyle = c; g.fillRect(-hx, -hz, 2 * hx, 2 * hz); g.restore(); };
     for (const [w, pts] of PATHS) path('#0f0', w, soft(pts));
-    rect('#0f0', [HUTS.stop[0], HUTS.stop[1], 3.4, 1.8, 0]); rect('#0f0', [HUTS.shop[0] - 2.4, HUTS.shop[1], 1.4, 3.6, 0]);
-    g.globalCompositeOperation = 'source-over'; for (const b of PAVED) rect('#f00', b); for (const q of ROADS) path('#f00', q.w, q.line); g.globalCompositeOperation = 'lighter';
+    for (const b of TILED) rect('#0f0', b);
+    g.globalCompositeOperation = 'source-over'; for (const b of PAVED) rect('#f00', b); for (const q of ROADS) if (!q.dirt) path('#f00', q.w, q.line); g.globalCompositeOperation = 'lighter';
     for (const [w, pts] of TRAILS) path('rgba(0,0,255,.85)', w, soft(pts)); // натоптано
     const R = this.rng;
-    for (let i = 0; i < 90; i++) { const x = R.range(-80, 80), z = R.range(-70, 85), r = R.range(0.5, 2.6); const gr = g.createRadialGradient(x, z, 0, x, z, r); gr.addColorStop(0, 'rgba(0,0,255,.75)'); gr.addColorStop(1, 'rgba(0,0,255,0)'); g.fillStyle = gr; g.fillRect(x - r, z - r, r * 2, r * 2); }
-    g.fillStyle = 'rgba(0,0,255,.8)'; g.beginPath(); g.ellipse(PLAY[0], PLAY[1], 6.8, 5.4, 0.1, 0, 7); g.fill();
+    for (const q of ROADS) if (q.dirt) path('rgba(0,0,255,.8)', q.w, q.line); // просёлок
+    for (let i = 0; i < 340; i++) { const x = R.range(-172, 172), z = R.range(-125, 120), r = R.range(0.5, 2.6); const gr = g.createRadialGradient(x, z, 0, x, z, r); gr.addColorStop(0, 'rgba(0,0,255,.75)'); gr.addColorStop(1, 'rgba(0,0,255,0)'); g.fillStyle = gr; g.fillRect(x - r, z - r, r * 2, r * 2); }
+    for (const [x, z, a] of PLAYS) { g.fillStyle = 'rgba(0,0,255,.8)'; g.beginPath(); g.ellipse(x, z, 6.8, 5.4, -a, 0, 7); g.fill(); }
+    for (const [x, z, hx, hz] of BEDS) for (let i = -2; i < 3; i++) rect('rgba(0,0,255,1)', [x + i * hx * 0.4, z, hx * 0.14, hz, 0]); // грядки
+    for (const [x, z, hx, hz, a] of SOLIDS) rect('#00f', [x, z, hx - 0.5, hz - 0.2, a]); // под домами трава не растёт
     this.splat = g.getImageData(0, 0, N, N).data; this.N = N;
     const t = this.splatTex = new THREE.CanvasTexture(cv);
     t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.anisotropy = 4;
     // копоть (R) и бетонная пыль (G) — дорисовываются по ходу игры
-    this.mN = 512; this.marks = new Uint8Array(this.mN * this.mN * 2);
+    this.mN = 1024; this.marks = new Uint8Array(this.mN * this.mN * 2);
     this.markTex = new THREE.DataTexture(this.marks, this.mN, this.mN, THREE.RGFormat, THREE.UnsignedByteType);
     this.markTex.minFilter = this.markTex.magFilter = THREE.LinearFilter; this.markTex.unpackAlignment = 2; this.markTex.needsUpdate = true;
   }
@@ -77,7 +81,7 @@ export class Environment {
       const o = (j * N + i) * 2 + ch;
       this.marks[o] = Math.min(255, this.marks[o] + 255 * amount * (1 - d) ** 1.3 * (0.6 + 0.6 * hash(i, j)));
     }
-    this.markDirty = true;
+    const a = Math.max(0, Math.floor(cz - R)), b = Math.min(N - 1, Math.ceil(cz + R)); this.markLo = Math.min(this.markLo ?? N, a); this.markHi = Math.max(this.markHi ?? 0, b); this.markDirty = true;
   }
 
   ground() {
@@ -131,7 +135,7 @@ export class Environment {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600, 1, 1).rotateX(-Math.PI / 2), mat);
     m.receiveShadow = true; this.groundMesh = m; this.mirror.hide.push(m);
     this.scene.add(m);
-    this.land = new Terrain({ scene: this.scene, world: this.world, R: this.R, material: mat, mask: this.dug, solid });
+    this.land = new Terrain({ scene: this.scene, world: this.world, R: this.R, material: mat, mask: this.dug, solids: SOLIDS });
   }
 
   // ------------------------------------------------------------ деревья без листвы (поздняя осень)
@@ -160,50 +164,48 @@ export class Environment {
           if (color.b<.104 && (color.r-.55)/.3<aBare) transformed=vec3(0.,-3.,0.); }
         #endif`);
     };
-    // породы: берёза, тополь, ель; рядом с игроком ветви подробные, дальше мелкие ветки заменяют карточки
-    const KIND = [[1, true, 4], [2, true, 4], [3, false, 4], [4, false, 4], [5, true, 3], [6, false, 3], [7, false, 3], [8, false, 0]], spots = this.forest(R);
-    this.leafMat = this.foliage(0); this.firMat = this.foliage(1); this.crowns = [];
-    KIND.forEach(([seed, birch, max], k) => {
-      const fir = !max, list = spots.filter((s) => s[2] === k); if (!list.length) return; const geo = fir ? new THREE.CylinderGeometry(0.03, 0.17, 9, 7).translate(0, 4.5, 0) : this.treeGeo(seed, birch, max), n = list.length;
-      if (fir) geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(0.19), 3));
-      const im = new THREE.InstancedMesh(geo, mats[birch ? 0 : 1], n), crown = new THREE.InstancedMesh(fir ? this.firGeo() : this.crownGeo(geo.userData.tips, k, max > 3 ? 400 : 420), fir ? this.firMat : this.leafMat, n); crown.userData.always = true; this.crowns.push(crown);
-      const m = new THREE.Matrix4();
+    // породы: две берёзы, клён, липа, тополь, ель. Вблизи ветви подробные, издали — ствол, крупные сучья и редкие карточки
+    const KIND = [[1, true], [2, true], [3, false], [4, false], [6, false], [8, false, true]], spots = this.forest(R), m = new THREE.Matrix4();
+    this.leafMat = this.foliage(0); this.firMat = this.foliage(1); this.copses = [];
+    KIND.forEach(([seed, birch, fir], k) => {
+      const list = spots.filter((s) => s[2] === k), n = list.length; if (!n) return;
+      const geo = fir ? new THREE.CylinderGeometry(0.03, 0.17, 9, 7).translate(0, 4.5, 0) : this.treeGeo(seed, birch, 4); if (fir) geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(0.19), 3));
+      const wood = mats[birch ? 0 : 1], leaf = fir ? this.firMat : this.leafMat, D = leaf.userData.depth, T = geo.userData.tips, crown = fir ? this.firGeo() : this.crownGeo(T, k, 400), far = fir ? this.firGeo(1.05) : this.crownGeo(T, k + 20, 84, 1, 2.3);
+      const herd = new Herd(this.scene, n, [{ to: 46, parts: [[geo, wood], [crown, leaf, D]] }, { to: 190, parts: [[fir ? geo : share(geo, geo.userData.bare), wood], [far, leaf, D]] }], { r: 4.5, extra: 'aBare' }); this.copses.push(herd);
       list.forEach(([x, z, , tall], i) => {
-        const s = R.range(0.82, 1.2), yaw = R() * 6.28, scale = new THREE.Vector3(s * (tall ? 0.62 : 1), s * (tall ? 1.35 : R.range(0.92, 1.1)), s * (tall ? 0.62 : 1));
-        im.setMatrixAt(i, m.makeRotationY(yaw).scale(scale).setPosition(x, 0, z));
-        this.street.tree({ im, crown, i, x, z, scale, fir, m4: m.clone(), q0: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) } });
+        const s = R.range(0.82, 1.2), yaw = R() * 6.28, scale = new THREE.Vector3(s * (tall ? 0.62 : 1), s * (tall ? 1.35 : R.range(0.92, 1.1)), s * (tall ? 0.62 : 1)); herd.set(i, m.makeRotationY(yaw).scale(scale).setPosition(x, 0, z));
+        this.street.tree({ herd, i, parts: [[geo, wood], [crown, leaf, D]], x, z, scale, fir, m4: m.clone(), q0: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) } });
       });
-      geo.setAttribute('aBare', new THREE.InstancedBufferAttribute(new Float32Array(n), 1));
-      im.castShadow = im.receiveShadow = true;
-      this.scene.add(im); crown.geometry.setAttribute('aBare', geo.attributes.aBare); crown.instanceMatrix = im.instanceMatrix; crown.castShadow = crown.receiveShadow = true; crown.visible = crown.userData.always; crown.customDepthMaterial = crown.material.userData.depth; this.scene.add(crown);
     });
     this.bushes(R);
-    this.birds = new Birds(this.scene, spots.filter((s) => s[2] < 2 && Math.hypot(s[0], s[1] - 10) < 32)); this.mirror.hide.push(this.birds.im);
+    this.birds = new Birds(this.scene, spots.filter((s) => s[2] < 2 && Math.hypot(s[0] + 30, s[1] - 5) < 45)); this.mirror.hide.push(this.birds.im);
   }
 
   /** Где растут деревья: [x, z, порода, узкая крона]. Не на дорогах, не вплотную к домам и не слишком тесно. */
   forest(R) {
     const out = [], ok = (x, z, gap, m) => { if (!free(x, z, m) || out.some((t) => Math.hypot(t[0] - x, t[1] - z) < gap)) return false; for (const [a, b] of [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]]) if (this.surface(x + a, z + b)[1] > 60) return false; return true; };
-    for (const s of SITES) for (const u of [-13.5, -2.6, 2.4, 13]) { const [x, z] = at(s, u + R.range(-0.8, 0.8), 17.4); if (ok(x, z, 4, 0.6)) out.push([x, z, R.int(4)]); } // ряд вдоль проезда
-    for (let i = 0; i < 900 && out.length < 34; i++) { const x = R.range(-27, 13), z = R.range(-4, 34); if (ok(x, z, 4.6, 0.9)) out.push([x, z, R.int(4)]); }
-    for (let i = 0; i < 2600 && out.length < 150; i++) { const x = R.range(-87, 87), z = R.range(-84, 87), far = Math.hypot(x + 4, z - 10); if (far < 24 || !ok(x, z, far > 55 ? 5.6 : 4.4, 1.1)) continue; const q = R(); out.push([x, z, q < 0.34 ? 4 : q < 0.64 ? 5 : q < 0.8 ? 6 : 7, q >= 0.64 && q < 0.8]); }
+    const put = (x, z, gap, m, k, tall) => { if (ok(x, z, gap, m)) out.push([x, z, k, tall]); }, kind = () => { const q = R(); return q < 0.52 ? R.int(4) : q < 0.8 ? 4 : 5; };
+    for (const s of SITES) for (const d of [17.4, -10.5]) for (const u of [-13.5, -6, 2.4, 13]) { const [x, z] = at(s, u + R.range(-0.8, 0.8), d + R.range(-0.4, 0.4)); put(x, z, 4.4, 0.6, R.int(4)); } // ряды вдоль домов
+    for (let x = -168; x < 172; x += 9.5) { put(x + R.range(-1, 1), 92.9, 5, 0.5, 4, true); put(x + R.range(-1, 1), 104.8, 5, 0.5, R.int(4)); put(x, -106.5, 5, 0.5, 4, true); } // аллея вдоль проспекта
+    for (const [x, z, a] of COTTAGES) for (const [u, v] of [[-5.5, 7.5], [6, 8.5], [-7, 11]]) put(x + u, z + (a < 1 ? -v * 0.85 : v), 3.4, 0.4, 2 + R.int(2)); // яблони в садах
+    for (let i = 0; i < 5200 && out.length < 430; i++) { const x = R.range(-170, 172), z = R.range(-112, 112); put(x, z, 5.2, 1.1, kind(), R() < 0.3); }
     return out;
   }
 
   /** Кусты под окнами и вдоль дорожек. */
   bushes(R) {
     const tips = Array.from({ length: 46 }, () => { const a = R() * 6.28, r = Math.sqrt(R()) * 0.62; return new THREE.Vector3(Math.cos(a) * r, 0.25 + R() * 0.85 * (1 - r * 0.5), Math.sin(a) * r); }), g = this.crownGeo(tips, 77, 46, 0.7), P = [];
-    for (const s of SITES) for (let u = -15.5; u < 16; u += R.range(0.9, 2.2)) { if (Math.abs(Math.abs(u) - 7.7) < 1.9) continue; const [x, z] = at(s, u, R.range(8.1, 9.1)); P.push([x, z]); }
-    for (let i = 0; i < 500 && P.length < 150; i++) { const x = R.range(-60, 60), z = R.range(-38, 62); if (free(x, z, 0.8) && this.surface(x, z)[1] < 60) P.push([x, z]); }
-    const im = this.bush = new THREE.InstancedMesh(g, this.leafMat, P.length), m = new THREE.Matrix4(), v = new THREE.Vector3(); P.forEach(([x, z], i) => { const k = R.range(0.7, 1.25); im.setMatrixAt(i, m.makeRotationY(R() * 6.28).scale(v.set(k * R.range(0.9, 1.3), k, k)).setPosition(x, 0, z)); });
-    g.setAttribute('aBare', new THREE.InstancedBufferAttribute(new Float32Array(P.length), 1)); im.castShadow = im.receiveShadow = true; im.frustumCulled = false; im.customDepthMaterial = this.leafMat.userData.depth; this.scene.add(im); this.bushAt = P; this.bushM = im.instanceMatrix.array.slice();
+    for (const s of SITES) for (const d of [1, -1]) for (let u = -15.5; u < 16; u += R.range(1, 2.6)) { if (d > 0 && Math.abs(Math.abs(u) - 7.7) < 1.9) continue; const [x, z] = at(s, u, d * R.range(8.1, 9.1)); P.push([x, z]); }
+    for (let i = 0; i < 3000 && P.length < 620; i++) { const x = R.range(-165, 165), z = R.range(-110, 110); if (free(x, z, 0.8) && this.surface(x, z)[1] < 60) P.push([x, z]); }
+    const D = this.leafMat.userData.depth, q = this.bush = new Herd(this.scene, P.length, [{ to: 30, parts: [[g, this.leafMat, D]] }, { to: 85, parts: [[this.crownGeo(tips, 78, 14, 0.7, 1.8), this.leafMat, D]], cast: false }], { r: 1, extra: 'aBare' }), m = new THREE.Matrix4(), v = new THREE.Vector3();
+    P.forEach(([x, z], i) => { const k = R.range(0.7, 1.25); q.set(i, m.makeRotationY(R() * 6.28).scale(v.set(k * R.range(0.9, 1.3), k, k)).setPosition(x, 0, z)); }); this.bushAt = P; this.bushM = q.array.slice();
   }
 
   /** Ель: ярусы опущенных лап. */
-  firGeo() {
+  firGeo(step = 0.42) {
     const R = makeRng(31), tips = [], P = [], N = [], U = [], C = [], K = [], I = []; void tips;
-    for (let y = 0.9; y < 9.3; y += 0.42) { const L0 = (9.6 - y) * 0.27 + 0.16, n = Math.max(4, Math.round(5 + L0 * 2.2)), off = R() * 6; for (let i = 0; i < n; i++) {
-      const a = off + (i / n) * 6.283 + R.range(-0.2, 0.2), l = L0 * R.range(0.8, 1.15), c = Math.cos(a), s = Math.sin(a), w = l * 0.52, d = l * R.range(0.28, 0.45), b = P.length / 3, k = R.range(0.75, 1.1), q = R();
+    for (let y = 0.9; y < 9.3; y += step) { const L0 = (9.6 - y) * 0.27 + 0.16, n = Math.max(4, Math.round((5 + L0 * 2.2) * (step > 1 ? 0.7 : 1))), off = R() * 6; for (let i = 0; i < n; i++) {
+      const a = off + (i / n) * 6.283 + R.range(-0.2, 0.2), l = L0 * R.range(0.8, 1.15), c = Math.cos(a), s = Math.sin(a), w = l * (step > 1 ? 0.85 : 0.52), d = l * R.range(0.28, 0.45), b = P.length / 3, k = R.range(0.75, 1.1), q = R();
       for (const [u, v] of [[0, -1], [1, -1], [1, 1], [0, 1]]) { P.push(c * l * u - s * w * v, y - d * u + (v ? -0.10 * l : 0), s * l * u + c * w * v); N.push(c * 0.5, 0.85, s * 0.5); U.push(0.5 + 0.5 * v, u); C.push(k, k, k); K.push(0, y, 0, q); } I.push(b, b + 1, b + 2, b, b + 2, b + 3); } }
     const g = new THREE.BufferGeometry(); for (const [a, b, z] of [['position', P, 3], ['normal', N, 3], ['uv', U, 2], ['color', C, 3], ['aCard', K, 4]]) g.setAttribute(a, new THREE.Float32BufferAttribute(b, z)); g.setIndex(I); return g;
   }
@@ -245,10 +247,10 @@ export class Environment {
     m.userData.depth = depth; return m;
   }
 
-  crownGeo(tips, seed, cap = 330, size = 1) {
+  crownGeo(tips, seed, cap = 330, size = 1, fat = 1) {
     const R = makeRng(seed + 400), P = [], N = [], U = [], C = [], K = [], I = [], n = Math.min(tips.length, cap), c = new THREE.Vector3(), u = new THREE.Vector3(), v = new THREE.Vector3(), o = new THREE.Vector3(0, size < 1 ? 0 : 6.2, 0);
     for (let i = 0; i < n; i++) {
-      const p = tips[Math.floor((i / n) * tips.length)], s = R.range(0.34, 0.62) * size * (cap > 400 ? 1.35 : 1), base = P.length / 3, w = R(), k = R.range(0.72, 1.1); u.set(R() - 0.5, (R() - 0.5) * 0.7, R() - 0.5).normalize(); v.set(R() - 0.5, R() - 0.5, R() - 0.5).cross(u).normalize(); c.subVectors(p, o).normalize(); c.y += 0.35; c.normalize();
+      const p = tips[Math.floor((i / n) * tips.length)], s = R.range(0.34, 0.62) * size * fat, base = P.length / 3, w = R(), k = R.range(0.72, 1.1); u.set(R() - 0.5, (R() - 0.5) * 0.7, R() - 0.5).normalize(); v.set(R() - 0.5, R() - 0.5, R() - 0.5).cross(u).normalize(); c.subVectors(p, o).normalize(); c.y += 0.35; c.normalize();
       for (const [a, b] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) { P.push(p.x + (u.x * a + v.x * b) * s, p.y + (u.y * a + v.y * b) * s, p.z + (u.z * a + v.z * b) * s); N.push(c.x, c.y, c.z); U.push((a + 1) / 2, (b + 1) / 2); C.push(k * (0.9 + w * 0.25), k, k * 0.9); K.push(p.x, p.y, p.z, w); }
       I.push(base, base + 1, base + 2, base, base + 2, base + 3);
     }
@@ -257,14 +259,14 @@ export class Environment {
 
   /** Сменить сезон и время суток: листва, трава, даль, осадки. */
   setMood(fall) {
-    for (const c of this.crowns) c.visible = c.userData.always || MOOD.season === 1; for (const m of [this.leafMat, this.leafMat.userData.depth]) m.map = this.sprig(0, MOOD.season); this.band.material.map = this.bandTex(MOOD.season); this.band.material.color.setScalar(Math.max(0.05, MOOD.light * (MOOD.time === 1 ? 0.75 : 1)));
+    for (const m of [this.leafMat, this.leafMat.userData.depth]) m.map = this.sprig(0, MOOD.season); this.band.material.map = this.bandTex(MOOD.season); this.band.material.color.setScalar(Math.max(0.05, MOOD.light * (MOOD.time === 1 ? 0.75 : 1)));
     this.weather.set(MOOD.season, MOOD, fall); this.quarter.lines.visible = MOOD.season !== 2; if (this.grassCount !== undefined) this.setGrass(this.grassCount); this.power(); this.street.glow(MOOD.lamp);
   }
   /** Свет в квартале: k — напряжение в сети от 0 до 1. */
   power(k = this.volt ?? 1) { this.volt = k; LAMP.value = MOOD.lamp * k; this.lights.emissiveIntensity = (0.6 + 1.6 * MOOD.lamp) * k; this.quarter.light(k, MOOD.lamp); this.street.glow(MOOD.lamp * k); }
 
   treeGeo(seed, birch, top = 5) {
-    const tips = [], R = makeRng(seed * 991), pos = [], nor = [], uv = [], col = [], idx = [];
+    const tips = [], R = makeRng(seed * 991), pos = [], nor = [], uv = [], col = [], idx = [], bare = [];
     const up = new THREE.Vector3(0, 1, 0), d = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
     const tube = (p0, p1, r0, r1, sides, lvl, v0) => {
       d.subVectors(p1, p0).normalize(); a.crossVectors(d, Math.abs(d.y) > 0.9 ? c.set(1, 0, 0) : up).normalize(); b.crossVectors(d, a);
@@ -276,7 +278,7 @@ export class Environment {
         pos.push(q.x + nx * r, q.y + ny * r, q.z + nz * r); nor.push(nx, ny, nz);
         uv.push(i / sides, v0 + (e * L0) / 2.2); col.push(tone, tone * (birch ? 0.97 : 0.86), tone * (birch ? 0.93 : 0.74));
       }
-      for (let i = 0; i < sides; i++) { const s = base + i, t = s + sides + 1; idx.push(s, t, s + 1, s + 1, t, t + 1); }
+      for (let i = 0; i < sides; i++) { const s = base + i, t = s + sides + 1; idx.push(s, t, s + 1, s + 1, t, t + 1); if (lvl < 2 && (lvl < 1 || i % 2 === 0 || sides < 5)) bare.push(s, t, s + 1, s + 1, t, t + 1); }
     };
     const leaf = (p) => {
       const s = R.range(0.016, 0.032), n = new THREE.Vector3(R() - 0.5, R() - 0.2, R() - 0.5).normalize(), base = pos.length / 3;
@@ -309,7 +311,7 @@ export class Environment {
     grow(new THREE.Vector3(0, -0.1, 0), new THREE.Vector3(0.03, 1, 0.02).normalize(), birch ? 11 : 9.5, birch ? 0.15 : 0.19, 0);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); for (let i = tips.length - 1; i > 0; i--) { const j = R.int(i + 1);[tips[i], tips[j]] = [tips[j], tips[i]]; } g.userData.tips = tips;
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.userData.bare = new THREE.Uint32BufferAttribute(bare, 1); for (let i = tips.length - 1; i > 0; i--) { const j = R.int(i + 1);[tips[i], tips[j]] = [tips[j], tips[i]]; } g.userData.tips = tips;
     return g;
   }
 
@@ -327,17 +329,15 @@ export class Environment {
     g.setAttribute('normal', new THREE.Float32BufferAttribute(blades.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
     const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide });
     mat.onBeforeCompile = (sh) => {
-      sh.uniforms.uT = this.time; sh.uniforms.uWave = WAVE; sh.uniforms.uDusty = DUSTY;
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nuniform float uT; varying float vH; ${GUST}`)
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\n vH=position.y/.2; vec3 ip=instanceMatrix[3].xyz; transformed.x+=sin(uT*1.9+ip.x*.6+ip.z*.4)*.035*vH; transformed.z+=cos(uT*1.5+ip.z*.7)*.025*vH; vec2 gw=gust(ip.xz); gw*=vH*.06/(1.+length(gw)*.35); vec3 gx=vec3(gw.x,0.,gw.y); transformed.x+=dot(gx,instanceMatrix[0].xyz); transformed.z+=dot(gx,instanceMatrix[2].xyz); transformed.y*=1.-min(.75,length(gw)*5.);`);
+      sh.uniforms.uT = this.time; sh.uniforms.uWave = WAVE; sh.uniforms.uDusty = DUSTY; sh.uniforms.uLawn = this.lawn; sh.uniforms.uSplat = { value: this.splatTex };
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nuniform float uT; uniform vec2 uLawn; uniform sampler2D uSplat; varying float vH; ${GUST}`).replace('#include <project_vertex>', '#include <project_vertex>\nif (gone > .5) gl_Position=vec4(0.,0.,-2.,1.);')
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n vH=position.y/.2; vec3 ip=instanceMatrix[3].xyz; vec2 hop=floor((uLawn-ip.xz)/${LAWN}.+.5)*${LAWN}.; ip.xz+=hop; vec3 on=textureLod(uSplat,ip.xz/${SPAN}.+.5,0.).rgb; float edge=length(ip.xz-uLawn)/${LAWN / 2}.; float gone=step(.24,on.r)+step(.24,on.g)+step(.36,on.b)+step(1.,edge)+step(instanceMatrix[1].y,0.); transformed*=1.-smoothstep(.72,1.,edge); transformed.xz+=vec2(dot(hop,instanceMatrix[0].xz)/max(1e-4,dot(instanceMatrix[0].xz,instanceMatrix[0].xz)),dot(hop,instanceMatrix[2].xz)/max(1e-4,dot(instanceMatrix[2].xz,instanceMatrix[2].xz))); transformed.x+=sin(uT*1.9+ip.x*.6+ip.z*.4)*.035*vH; transformed.z+=cos(uT*1.5+ip.z*.7)*.025*vH; vec2 gw=gust(ip.xz); gw*=vH*.06/(1.+length(gw)*.35); vec3 gx=vec3(gw.x,0.,gw.y); transformed.x+=dot(gx,instanceMatrix[0].xyz); transformed.z+=dot(gx,instanceMatrix[2].xyz); transformed.y*=1.-min(.75,length(gw)*5.);`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH; uniform float uDusty;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb*mix(.35,1.15,vH),vec3(.26,.24,.20)*mix(.5,1.1,vH),uDusty*.7);');
     };
-    const im = new THREE.InstancedMesh(g, mat, count), m = new THREE.Matrix4(), c = new THREE.Color(), s = new THREE.Vector3();
+    const im = new THREE.InstancedMesh(g, mat, count), m = new THREE.Matrix4(), c = new THREE.Color(), s = new THREE.Vector3(); this.lawn ??= { value: new THREE.Vector2() };
     let n = 0;
-    for (let tries = 0; n < count && tries < count * 6; tries++) {
-      const r = 50 * R() ** 0.62, t = R() * 6.28, x = Math.cos(t) * r - 2, z = Math.sin(t) * r + 8;
-      const [a, b, d] = this.surface(x, z);
-      if (a > 60 || b > 60 || d > 90 || this.inHouse(x, z)) continue;
+    for (; n < count;) { // коврик повторяется по всему городу: шейдер подставляет ближайший к игроку повтор
+      const x = R() * LAWN, z = R() * LAWN;
       const k = R.range(0.7, 1.5);
       im.setMatrixAt(n, m.makeRotationY(R() * 6.28).scale(s.set(k, k * R.range(0.7, 1.2), k)).setPosition(x, 0, z));
       const q = R(); if (sea === 1) { if (R() < 0.02) c.setRGB(0.95, 0.68, 0.02); else c.setRGB(lerp(0.05, 0.17, q), lerp(0.16, 0.34, q), lerp(0.015, 0.06, q)); } else if (sea === 2) c.setRGB(lerp(0.30, 0.55, q), lerp(0.27, 0.48, q), lerp(0.17, 0.36, q)); else c.setRGB(lerp(0.13, 0.36, q), lerp(0.15, 0.30, q), lerp(0.05, 0.12, q)); im.setColorAt(n, c);
@@ -350,6 +350,9 @@ export class Environment {
   }
 
   inHouse(x, z) { return solid(x, z); }
+
+  /** Раз в кадр до отрисовки: трава и пачки предметов следуют за камерой. */
+  follow(cam, half) { this.lawn?.value.set(cam.matrixWorld.elements[12], cam.matrixWorld.elements[14]); return Herd.update(cam, half); }
 
   backdrop() {
     const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512;
@@ -370,8 +373,8 @@ export class Environment {
     list.forEach(([x, z, len, h, a], i) => im.setMatrixAt(i, m.compose(new THREE.Vector3(x, h / 2, z), q.setFromEuler(e.set(0, a, 0)), new THREE.Vector3(len, h, 12))));
     im.frustumCulled = false; this.scene.add(im);
     function std2(c) { return new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 }); }
-    const band = this.band = new THREE.Mesh(new THREE.CylinderGeometry(210, 210, 13, 48, 1, true), new THREE.MeshBasicMaterial({ transparent: true, side: THREE.BackSide, depthWrite: false }));
-    band.position.y = 6; band.renderOrder = -1; this.scene.add(band); band.material.map = this.bandTex(0);
+    const band = this.band = new THREE.Mesh(new THREE.CylinderGeometry(290, 290, 17, 64, 1, true), new THREE.MeshBasicMaterial({ transparent: true, side: THREE.BackSide, depthWrite: false }));
+    band.position.y = 7.6; band.renderOrder = -1; this.scene.add(band); band.material.map = this.bandTex(0);
   }
 
   /** Полоса деревьев у горизонта. */
@@ -382,7 +385,7 @@ export class Environment {
     for (let i = 0; i < 900; i++) { const x = R() * 1024, hh = R.range(30, 110); h.strokeStyle = `rgba(${64 + R.int(26)},${58 + R.int(22)},${48 + R.int(18)},${0.25 + R() * 0.5})`; h.lineWidth = R.range(0.6, 2); h.beginPath(); h.moveTo(x, 128); h.quadraticCurveTo(x + R.range(-8, 8), 128 - hh * 0.6, x + R.range(-16, 16), 128 - hh); h.stroke(); }
     if (season === 1) for (let i = 0; i < 520; i++) { const x = R() * 1024, y = R.range(20, 110), r = R.range(8, 26), k = R.range(0.6, 1); h.fillStyle = `rgba(${96 * k},${124 * k},${72 * k},.8)`; h.beginPath(); h.ellipse(x, y + 18, r, r * 0.8, 0, 0, 7); h.fill(); }
     if (season === 2) for (let i = 0; i < 700; i++) { const x = R() * 1024; h.strokeStyle = `rgba(206,214,224,${0.2 + R() * 0.4})`; h.lineWidth = R.range(0.6, 1.8); h.beginPath(); h.moveTo(x, 128); h.lineTo(x + R.range(-12, 12), R.range(25, 90)); h.stroke(); }
-    const bt = this.bands[season] = new THREE.CanvasTexture(tc); bt.colorSpace = THREE.SRGBColorSpace; bt.wrapS = THREE.RepeatWrapping; bt.repeat.x = 9; return bt;
+    const bt = this.bands[season] = new THREE.CanvasTexture(tc); bt.colorSpace = THREE.SRGBColorSpace; bt.wrapS = THREE.RepeatWrapping; bt.repeat.x = 13; return bt;
   }
 
   height(x, z) { return this.land.height(x, z); }
@@ -397,9 +400,11 @@ export class Environment {
   /** Траву в яме срезает, вокруг — садит на новую высоту. */
   mow(x, z, r) {
     const g = this.grassMesh; if (!g) return; const A = g.instanceMatrix.array, G = this.blades; this.mown = true;
-    for (let i = Math.floor((x - r * 2.1) / 4); i <= Math.floor((x + r * 2.1) / 4); i++) for (let j = Math.floor((z - r * 2.1) / 4); j <= Math.floor((z + r * 2.1) / 4); j++) for (const n of G.get(i * 1000 + j) || []) {
-      const o = n * 16, d = Math.hypot(A[o + 12] - x, A[o + 14] - z); if (d < r * 1.3) { A[o] = A[o + 2] = A[o + 5] = A[o + 8] = A[o + 10] = 0; } else if (d < r * 2.1) A[o + 13] = this.land.height(A[o + 12], A[o + 14]) - 0.01;
-    }
+    const M = (v) => ((v % LAWN) + LAWN) % LAWN, Q = LAWN / 4, seen = new Set(), R2 = r * 2.1;
+    for (let i = Math.floor((x - R2) / 4); i <= Math.floor((x + R2) / 4); i++) for (let j = Math.floor((z - R2) / 4); j <= Math.floor((z + R2) / 4); j++) { const key = (((i % Q) + Q) % Q) * 1000 + (((j % Q) + Q) % Q); if (seen.has(key)) continue; seen.add(key); for (const n of G.get(key) || []) {
+      const o = n * 16; let dx = M(A[o + 12] - x), dz = M(A[o + 14] - z); if (dx > LAWN / 2) dx -= LAWN; if (dz > LAWN / 2) dz -= LAWN; const d = Math.hypot(dx, dz), y = d < R2 ? this.land.height(x + dx, z + dz) : 0;
+      if (d < r * 1.3 || Math.abs(y) > 0.3) A[o + 5] = 0; else if (d < R2) A[o + 13] = y - 0.01;
+    } }
     g.instanceMatrix.needsUpdate = true;
   }
 
@@ -408,15 +413,15 @@ export class Environment {
     this.cars.blast(p, k, skip); this.street.blast(p, k); gust(p, k > 2 ? Math.min(8, 1.7 * k) : 1.3 * k); if (this.birds.scare(p, 30 + 40 * k)) this.onBirds?.();
     const r = 5 + 6 * k; for (const o of this.street.items) { // листья сдувает
       if (o.kind !== 'tree' || o.state) continue; const d = Math.hypot(o.x - p.x, o.z - p.z); if (d > r) continue;
-      const A = o.im.geometry.attributes.aBare, was = A.getX(o.i), now = Math.min(1, was + clamp(1.25 - d / r, 0.15, 1)); if (now - was > 0.05) { A.setX(o.i, now); A.needsUpdate = true; this.onLeaves?.(o, p, Math.round((now - was) * 70)); }
+      const A = o.herd.extra, was = A[o.i], now = Math.min(1, was + clamp(1.25 - d / r, 0.15, 1)); if (now - was > 0.05) { A[o.i] = now; o.herd.touch(); this.onLeaves?.(o, p, Math.round((now - was) * 70)); }
     }
   }
   /** Тяжёлая бомба: в квартале моргает и гаснет свет, на всё вокруг садится пыль. */
   cut() { if (this.grid === undefined) this.grid = 0; }
-  havoc(k) { this.cut(); this.quarter.shake(k); this.silt = Math.min(0.85, (this.silt || 0) + 0.34 * k); }
+  havoc(k, p) { this.cut(); this.quarter.shake(k, p); this.silt = Math.min(0.85, (this.silt || 0) + 0.34 * k); }
   /** На что-то во дворе упал обломок. */
   struck(handle, J, p) { return this.cars.struck(handle, J, p) || this.street.struck(handle, J, p); }
-  reset() { this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); for (const o of this.street.items) if (o.kind === 'tree') { const A = o.im.geometry.attributes.aBare; A.array.fill(0); A.needsUpdate = true; }
+  reset() { this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); for (const h of this.copses) { h.extra.fill(0); h.touch(); }
     this.land.clear(); if (this.mown) this.setGrass(this.grassCount); this.marks.fill(0); this.markDirty = true; this.cars.reset(); this.street.reset(); }
   sync() { const a = this.cars.sync(), b = this.street.sync(); return a || b; }
 
@@ -424,6 +429,6 @@ export class Environment {
     this.time.value += dt; this.cars.update(dt); WAVE.value.z += dt; this.birds.update(dt);
     DUSTY.value += ((this.silt || 0) - DUSTY.value) * Math.min(1, dt * 0.07);
     if (this.grid < 3) { this.grid += dt; this.power(this.grid > 1.6 ? 0 : Math.sin(this.grid * 31) + Math.sin(this.grid * 47) > 0.2 ? 1 : 0.1); }
-    if (this.markDirty) { this.markDirty = false; this.markTex.needsUpdate = true; }
+    if (this.markDirty) { this.markDirty = false; const T = this.markTex, N = this.mN, a = this.markLo ?? 0, b = this.markHi ?? N - 1; T.clearUpdateRanges(); if (this.markLo !== undefined && a <= b) T.addUpdateRange(a * N * 2, (b - a + 1) * N * 2); T.needsUpdate = true; this.markLo = this.markHi = undefined; } // заливаем только тронутые строки
   }
 }

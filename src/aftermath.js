@@ -24,7 +24,7 @@ export class Aftermath {
   blast(p, k) {
     const { g } = this; this.hot = Math.max(this.hot, 8 + 12 * k); this.sigh(p, k); const c = this.g.camera.position;
     if (k > 2.2) { // тяжёлая бомба: дом ещё долго доламывается сам, в квартале гаснет свет, где-то едут пожарные
-      g.env.havoc(Math.min(1.5, k / 4)); const P = [p.x, p.y, p.z]; for (let i = 0; i < 9; i++) this.later(rr(4, 11) + i * rr(3, 9), () => { const w = g.D.weaken(P, 11); if (w) { g.audio.creak(w, 1); g.fx.dust(...w, 0, -0.6, 0, 0.6); } });
+      g.env.havoc(Math.min(1.5, k / 4), p); const P = [p.x, p.y, p.z]; for (let i = 0; i < 9; i++) this.later(rr(4, 11) + i * rr(3, 9), () => { const w = g.D.weaken(P, 11); if (w) { g.audio.creak(w, 1); g.fx.dust(...w, 0, -0.6, 0, 0.6); } });
       if (!this.called) { this.called = true; this.later(rr(8, 14), () => { g.audio.siren(); this.later(rr(70, 120), () => (this.called = false)); }); } // воет раз в пару минут
     }
     if (k > 1.5) { this.haze = Math.min(1, this.haze + 0.3 * k); this.ash = Math.max(this.ash, 16); this.stun(clamp(1.15 - c.distanceTo(p) / (11 * k), 0, 1)); }
@@ -33,8 +33,9 @@ export class Aftermath {
   /** Дом вздрагивает: из швов и окон вышибает пыль, и видно, как по фасаду идёт волна. */
   sigh(p, k) {
     const { g } = this, r = 9 + 7 * k; let left = Math.round((6 + 6 * k) * g.fx.mult);
+    const near = g.city.near([p.x, p.y, p.z], r); if (!near.length) return;
     for (let n = 0; n < 160 && left > 0; n++) {
-      const b = g.D.buildings[Math.floor(R1() * g.D.buildings.length)], el = b.elements[Math.floor(R1() * b.elements.length)]; if (el.kind !== 'wall' || !el.cells.size) continue;
+      const b = near[Math.floor(R1() * near.length)][0], el = b.elements[Math.floor(R1() * b.elements.length)]; if (el.kind !== 'wall' || !el.cells.size) continue;
       const at = [lerp(el.lo[0], el.hi[0], R1()), el.lo[1] + 0.05, lerp(el.lo[2], el.hi[2], R1())]; if (Math.abs(Math.abs(at[2]) - b.size.depth) > 0.6) continue;
       const w = b.toWorld(at), d = Math.hypot(w[0] - p.x, w[1] - p.y, w[2] - p.z); if (d > r || d < 2) continue;
       const q = b.toWorld([at[0], at[1], at[2] + Math.sign(at[2])]), n0 = q.map((v, i) => v - w[i]), v = 2.6 * (1 - d / r) + 0.5; left--;
@@ -47,9 +48,15 @@ export class Aftermath {
     for (let i = this.jobs.length - 1; i >= 0; i--) { const j = this.jobs[i]; if ((j.t -= dt) <= 0) { this.jobs.splice(i, 1); j.fn(); } }
     // стены, которые стоят на честном слове, скрипят и сыплют крошкой
     if ((this.hot -= dt) > 0 && (this.creakT -= dt) <= 0) {
-      this.creakT = rr(0.7, 2.8); const b = D.buildings.filter((q) => q.peak > 0.55)[0] || D.buildings[0], el = b.elements[Math.floor(R1() * b.elements.length)], cell = el.cells.values().next().value;
+      this.creakT = rr(0.7, 2.8); const weak = D.buildings.filter((q) => q.peak > 0.55 && q.gap([c.x, c.y, c.z]) < 90), b = weak[Math.floor(R1() * weak.length)]; if (!b) return this.rest(dt); const el = b.elements[Math.floor(R1() * b.elements.length)], cell = el.cells.values().next().value;
       if (cell && !cell.cluster && b.peak > 0.5) { const w = b.toWorld(el.pos); audio.creak(w, b.peak); Q.burst({ pos: w, vel: [0, -0.5, 0], spread: 0.5, count: 4, kind: 'concrete', size: 0.05, fan: 0.4 }); fx.dust(...w, 0, -0.5, 0, 0.25); }
     }
+    this.rest(dt);
+  }
+
+  /** Пепел, пелена, контузия. */
+  rest(dt) {
+    const { g } = this, { camera: cam, rubble: Q, fx } = g, c = cam.position;
     // пепел, клочья бумаги и ваты ещё долго сыплются сверху
     if (this.ash > 0 && dt > 0) {
       this.ash -= dt; const n = dt * 15 * Math.min(1, this.ash / 6);

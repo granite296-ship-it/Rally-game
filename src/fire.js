@@ -14,7 +14,7 @@ export class Fire {
   constructor({ scene, fx, world, R }) {
     Object.assign(this, { fx, world });
     this.ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
-    this.nodes = []; this.level = 2; this.decor = []; this.t = 0; this.slowT = 0; this.power = 0;
+    this.nodes = []; this.level = 2; this.t = 0; this.slowT = 0; this.power = 0;
     const g = new THREE.InstancedBufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute([-1, 0, 0, 1, 0, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
     this.at = ['aP', 'aH'].map((n) => { const a = new THREE.InstancedBufferAttribute(new Float32Array(MAXQ * 4), 4); a.setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, a); return a; });
@@ -56,9 +56,13 @@ export class Fire {
 
   /** Привязать к свежепостроенным домам. */
   bind({ D, views, cars }) {
-    this.clear(); this.D = D; this.views = views; this.cars = cars; this.decor = [];
-    for (const b of D.buildings) for (const el of b.elements) for (const d of el.decor) if (DECOR[d.kind]) this.decor.push({ b, el, d });
+    this.clear(); this.D = D; this.views = views; this.cars = cars;
   }
+  /** Что в доме загорается на месте: рамы, двери, занавески. Список составляем, когда понадобится. */
+  burnables(b) { if (b.burn) return b.burn; b.burn = []; for (const el of b.elements) for (const d of el.decor) if (DECOR[d.kind]) b.burn.push({ b, el, d }); return b.burn; }
+  /** Дом переехал. */
+  moved(b) { if (b.burn) for (const q of b.burn) q.w = null; }
+  *frames(P, r) { for (const b of this.D.buildings) if (b.gap(P) < r) yield* this.burnables(b); }
   clear() { this.nodes.length = 0; for (const l of this.lights) l.intensity = 0; this.glow.forEach((g) => (g.w = 0)); this.mesh.geometry.instanceCount = 0; this.power = 0; }
 
   get rate() { return RATE[this.level]; }
@@ -97,8 +101,8 @@ export class Fire {
     const roll = (d, m = 1, w = P) => R1() < k * m * (1 - d / r) ** 0.7 * (d > 1.5 && this.D.blocked(P, w, d) ? 0.12 : 1); // за целой стеной загорается редко
     const dist = (x, y, z) => Math.hypot(x - P[0], y - P[1], z - P[2]);
     const later = (fn) => this.D.after(rr(0.05, 1.3), fn);
-    for (const p of this.D.props) { if (!p.fuel) continue; const t = p.body.translation(), d = dist(t.x, t.y + 0.4, t.z); if (d < r && roll(d, 1, [t.x, t.y + 0.5, t.z])) later(() => this.prop(p)); }
-    for (const q of this.decor) { if (q.d.gone) continue; const w = (q.d.host || q.b).toWorld(bounds(q.d).c), d = dist(...w); if (d < r && roll(d, q.d.kind === 'cloth' ? 1.3 : 0.8, w)) later(() => this.frame(q)); }
+    for (const p of this.D.around(P, r)) { if (!p.fuel) continue; const t = p.body.translation(), d = dist(t.x, t.y + 0.4, t.z); if (d < r && roll(d, 1, [t.x, t.y + 0.5, t.z])) later(() => this.prop(p)); }
+    for (const q of this.frames(P, r)) { if (q.d.gone) continue; const w = (q.d.host || q.b).toWorld(bounds(q.d).c), d = dist(...w); if (d < r && roll(d, q.d.kind === 'cloth' ? 1.3 : 0.8, w)) later(() => this.frame(q)); }
     for (const c of this.cars.list) { const t = c.rb.translation(), d = dist(t.x, t.y, t.z); if (d < r * 0.8 && roll(d)) later(() => this.car(c)); }
     for (let i = 0; i < 3 + k * 4; i++) if (R1() < k * 0.8) { const a = rr(0, 6.28), s = rr(0.3, r * 0.6); later(() => this.spot(P[0] + Math.cos(a) * s, P[1] + 0.3, P[2] + Math.sin(a) * s, rr(0.25, 0.6), rr(7, 18))); }
   }
@@ -129,7 +133,7 @@ export class Fire {
     const r = this.ray; Object.assign(r.origin, { x: n.x, y: n.y + n.ey + 0.1, z: n.z }); Object.assign(r.dir, { x: 0, y: 1, z: 0 });
     const h = this.world.castRay(r, 4, n.host.kind === 'decor'); n.top = h ? n.y + n.ey + 0.1 + h.timeOfImpact : 1e9;
     n.out = null; n.view = null;
-    for (const [b, v] of this.views) {
+    for (const b of this.D.buildings) { if (b.gap([n.x, n.y, n.z]) > 4) continue; const v = this.views.get(b);
       const q = b.toRest([n.x, n.y, n.z]); if (q[0] < -3 || q[0] > b.size.len + 3 || Math.abs(q[2]) > b.size.depth + 4 || q[1] > b.size.height + 2) continue;
       n.view = v;
       if (q[0] > 0 && q[0] < b.size.len && Math.abs(q[2]) < b.size.depth) { const s = Math.sign(q[2]) || 1; n.out = [Math.sin(b.yaw) * s, Math.cos(b.yaw) * s]; }
@@ -140,11 +144,11 @@ export class Fire {
     const k = this.rate * n.heat, { D } = this;
     const near = (x, y, z, ex, ez, ey) => { const dx = Math.max(0, Math.abs(x - n.x) - ex - n.ex), dz = Math.max(0, Math.abs(z - n.z) - ez - n.ez), dy = y - n.y, v = dy > 0 ? Math.max(0, dy - ey - n.ey) * 0.55 : Math.max(0, -dy - ey - n.ey) * 1.6; return Math.hypot(dx, dz, v); };
     const clear = (x, y, z) => !D.blocked([n.x, n.y + n.ey * 0.5, n.z], [x, y, z], Math.hypot(x - n.x, y - n.y - n.ey * 0.5, z - n.z));
-    for (const p of D.props) {
-      if (!p.fuel || p.fire) continue; const t = p.dormant ? (p.at ??= p.body.translation()) : p.body.translation(); if (Math.abs(t.x - n.x) > 3.4 || Math.abs(t.z - n.z) > 3.4 || Math.abs(t.y - n.y) > 3) continue;
+    for (const p of D.around([n.x, n.y, n.z], 3.4)) {
+      if (!p.fuel || p.fire) continue; const t = p.dormant ? p.at : p.body.translation(); if (Math.abs(t.x - n.x) > 3.4 || Math.abs(t.z - n.z) > 3.4 || Math.abs(t.y - n.y) > 3) continue;
       const d = near(t.x, t.y + p.size[1] / 2, t.z, p.size[0] / 2, p.size[2] / 2, p.size[1] / 2); if (d < 1.1 && R1() < 0.16 * k * (1.2 - d) && clear(t.x, t.y + p.size[1] / 2, t.z)) this.prop(p);
     }
-    for (const q of this.decor) {
+    for (const q of this.frames([n.x, n.y, n.z], 3.5)) {
       const { d } = q; if (d.gone || d.fire) continue; const B = bounds(d), w = d.host ? d.host.toWorld(B.c) : (q.w ??= q.b.toWorld(B.c));
       if (Math.abs(w[0] - n.x) > 3 || Math.abs(w[2] - n.z) > 3) continue;
       const up = w[1] - n.y, e = near(w[0], w[1], w[2], 0.4, 0.4, B.size[1] / 2);

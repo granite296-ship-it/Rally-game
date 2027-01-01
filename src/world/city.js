@@ -1,0 +1,162 @@
+// Город из двенадцати девятиэтажек. Настоящий дом — тысяча панелей, мебель, свет по комнатам — тяжёлый, поэтому вдали вместо него
+// стоит оболочка («спит»). Подошёл, прицелился или попал — на это место переезжает готовый целый дом такого же чертежа.
+// Повреждённый дом остаётся настоящим навсегда, а ему на замену в фоне собирается новый.
+
+import * as THREE from 'three';
+import { SITES, SPAWN } from './plan.js';
+import { planPanelka } from './panelka.js';
+import { HALLS } from './halls.js';
+import { BuildingView } from '../render/BuildingView.js';
+import { Shell, carve } from '../render/shell.js';
+import { quatRotate, clamp } from '../core/math.js';
+
+const WAKE = 40, FREE = 52, GRID = 16, NONE = []; // ближе WAKE дом просыпается, дальше FREE целый дом можно забрать для другого места
+const R1 = Math.random;
+/** Прокрутить порциями не дольше ms; true — готово. */
+const spin = (g, ms) => { const t = performance.now(); for (;;) { const s = g.next(); if (s.done) return s; if (performance.now() - t > ms) return null; } };
+
+export class City {
+  constructor(g) {
+    this.g = g; this.kinds = new Map(); this.job = null; this.t = 0; this.grid = new Map(); this.live = []; this.hulls = new Map(); this.stats = { moved: 0, made: 0 };
+    this.sites = SITES.map((s) => {
+      const key = `${s.type}:${s.seed}`; let K = this.kinds.get(key); if (!K) this.kinds.set(key, K = { key, s, copies: [], sites: [], shell: null, making: null });
+      const q = { s, kind: K, pos: s.pos, yaw: s.yaw, quat: { x: 0, y: -Math.sin(s.yaw / 2), z: 0, w: Math.cos(s.yaw / 2) }, b: null, stand: null, hull: null, calls: [], want: 0, broke: new Map(), aim: 0, d: 1e9 }; K.sites.push(q); return q;
+    });
+  }
+
+  /** Сколько метров от точки до дома на участке. */
+  gap(q, x, y, z) {
+    const r = quatRotate(q.quat, x - q.pos[0], y - q.pos[1], z - q.pos[2], [0, 0, 0]), S = this.size; const a = Math.max(0, -r[0], r[0] - S.len), c = Math.max(0, Math.abs(r[2]) - S.depth - S.TE), b = Math.max(0, r[1] - S.roof); return Math.hypot(a, b, c);
+  }
+
+  // ---------------------------------------------------------------- постройка
+  /** Собрать ещё один целый дом чертежа K в стороне от города. */
+  *make(K) {
+    const b = yield* planPanelka({ ...K.s, pos: K.s.pos, yaw: K.s.yaw }), { g } = this, v = new BuildingView(b, g.tex, g.scene, true); v.show(false); yield* v.raising;
+    g.views.set(b, v); yield* g.D.raise(b, false); b.site = null; b.kin = K; K.copies.push(b); this.stats.made++; return b;
+  }
+
+  /** Поставить дом b на участок q. */
+  *move(b, q, N) {
+    const { g } = this, v = g.views.get(b), old = b.site;
+    if (old) { old.b = null; b.site = null; old.stand.show(true, old.d); old.hull.setEnabled(true); v.show(false); this.index(); }
+    for (const s of g.D.shift(b, q.pos, q.yaw, N)) { if (s === 2) { v.move(); g.fire.moved(b); } yield s; }
+    this.seat(b, q); this.stats.moved++;
+  }
+
+  /** Дом на месте: оболочку убрать, показать настоящий, доиграть то, что успело прилететь. */
+  seat(b, q) {
+    const { g } = this, v = g.views.get(b); b.site = q; q.b = b; v.show(true); q.stand.show(false); q.hull.setEnabled(false); this.index(); g.shadowDirty = true;
+    if (q.broke.size) { const P = b.elements.flatMap((el) => el.glass); for (const [i, jag] of q.broke) { P[i].broken = true; v.breakGlass(P[i], jag); } b.scarred = true; q.broke.clear(); }
+    for (const fn of q.calls.splice(0)) fn(b);
+  }
+
+  /** Первая загрузка или «Отстроить»: сломанное снести, у каждого чертежа — по целому дому ближе к игроку. */
+  async build(say) {
+    const { g } = this, D = g.D; this.job = null;
+    for (const b of [...D.buildings]) if (b.scarred) { D.removeBuilding(b); g.views.get(b).dispose(g.scene); g.views.delete(b); if (b.site) { b.site.b = null; b.site = null; } if (b.kin) b.kin.copies = b.kin.copies.filter((c) => c !== b); }
+    for (const q of this.sites) { q.calls.length = 0; q.broke.clear(); q.aim = 0; q.stand?.heal(); if (!q.b && q.stand) { q.stand.show(true, q.d); q.hull.setEnabled(true); } }
+    await say('Строю магазины, завод и частные дома'); this.halls ??= HALLS.map(() => null);
+    for (let i = 0; i < HALLS.length; i++) { const old = this.halls[i]; if (old && !old.gone) continue; const b = this.halls[i] = HALLS[i](), v = new BuildingView(b, g.tex, g.scene); g.views.set(b, v); D.addBuilding(b); this.label(b); if (i % 5 === 4) await say('Строю магазины, завод и частные дома'); }
+    let n = 0;
+    for (const K of this.kinds.values()) {
+      n++; if (!K.copies.some((b) => !b.scarred)) { await say(`Возвожу девятиэтажки: чертёж ${n} из ${this.kinds.size}`); const m = K.making || this.make(K); K.making = null; while (!spin(m, 200)) await say(`Возвожу девятиэтажки: чертёж ${n} из ${this.kinds.size}`); }
+      const b = K.copies.find((c) => !c.scarred); this.size ??= b.size;
+      if (!K.shell) { const v = g.views.get(b); K.shell = new Shell(g.tex, v, spin(carve(b), 1e9).value); for (const q of K.sites) { q.stand = K.shell.spawn(g.scene, q.pos, q.yaw); q.hull = this.hull(q, b.size); } }
+      const near = K.sites.filter((q) => !q.b).sort((p, q) => this.gap(p, ...SPAWN) - this.gap(q, ...SPAWN))[0]; if (!b.site && near) for (const _ of this.move(b, near, 1e9));
+    }
+    this.index();
+  }
+
+  /** Простая коробка вместо спящего дома: в неё попадают, на ней лежат обломки. */
+  hull(q, S) {
+    const { g } = this, { R, world } = { R: g.R, world: g.world }, h = S.roof / 2, c = quatRotate({ ...q.quat, y: -q.quat.y }, S.len / 2, h, 0, [0, 0, 0]);
+    const d = R.ColliderDesc.cuboid(S.len / 2 + S.TE, h, S.depth + S.TE).setTranslation(c[0] + q.pos[0], c[1] + q.pos[1], c[2] + q.pos[2]).setRotation({ ...q.quat, y: -q.quat.y }).setFriction(0.9), col = world.createCollider(d); this.hulls.set(col.handle, q); return col;
+  }
+
+  /** Какие дома рядом с точкой: вопрос задают тысячи раз за кадр, поэтому ответы разложены по клеткам. */
+  index() {
+    const { g } = this, G = this.grid, m = 2.5; G.clear(); this.live = [];
+    for (const b of g.D.buildings) {
+      const v = g.views.get(b), E = [b, v]; this.live.push(E); if (!v) continue; const P = [[-m, -b.size.depth - m], [b.size.len + m, -b.size.depth - m], [-m, b.size.depth + m], [b.size.len + m, b.size.depth + m]].map(([x, z]) => b.toWorld([x, 0, z]));
+      const lim = (k, f) => Math.floor(f(...P.map((p) => p[k])) / GRID); for (let i = lim(0, Math.min); i <= lim(0, Math.max); i++) for (let j = lim(2, Math.min); j <= lim(2, Math.max); j++) { const k = i * 4096 + j; let a = G.get(k); if (!a) G.set(k, a = []); a.push(E); }
+    }
+  }
+  /** Настоящие дома у точки: [[дом, вид]]. */
+  at(x, z) { return this.grid.get(Math.floor(x / GRID) * 4096 + Math.floor(z / GRID)) || NONE; }
+  /** Настоящие дома не дальше r от точки. */
+  near(P, r) { return this.live.filter(([b]) => b.gap(P) < r); }
+
+  // ---------------------------------------------------------------- что прилетело
+  /**
+   * Взрыв у спящих домов. r — докуда рушит, glass — докуда бьёт стёкла, fn(дом) — само разрушение: выполнится, как только дом проснётся.
+   * Вернёт место на стене, если дом совсем рядом: оттуда летит крошка.
+   */
+  blast(P, r, glass, fn, pow = 1.6) {
+    let hit = null; const { g } = this, cam = g.camera.position, t = g.D.time;
+    for (const q of this.sites) {
+      if (q.b) continue; const d = this.gap(q, ...P); if (d > Math.max(r, glass)) continue;
+      if (d < r) { q.want = Math.max(q.want, 1000); q.calls.push(fn); if (d < 2.5) hit = q; }
+      if (d < glass) {
+        const K = q.kind.shell, p = quatRotate(q.quat, P[0] - q.pos[0], P[1] - q.pos[1], P[2] - q.pos[2], [0, 0, 0]), inv = { ...q.quat, y: -q.quat.y }; let loud = 0;
+        for (let i = 0; i < K.c.length; i++) {
+          if (q.broke.has(i)) continue; const c = K.c[i], l = Math.hypot(c[0] - p[0], c[1] - p[1], c[2] - p[2]); if (l > glass || R1() < (l / glass) ** pow) continue; const jag = R1() < 0.85; q.broke.set(i, jag);
+          g.D.after(l / 320 + R1() * 0.06, () => {
+            if (q.b) return; q.stand.break(i); const w = quatRotate(inv, ...c, [0, 0, 0]).map((v, k) => v + q.pos[k]), far = Math.hypot(w[0] - cam.x, w[1] - cam.y, w[2] - cam.z); if (far > 70 || loud++ > 26) return;
+            if (loud < 9) g.audio.glass(w); const k = Math.max(1, l), o = [(w[0] - P[0]) / k, 0.2, (w[2] - P[2]) / k]; g.rubble.burst({ pos: w, vel: o.map((v) => v * clamp(12 / k, 0.5, 4)), spread: 0.5, count: far < 30 ? 22 : 9, kind: 'glass', size: 0.075, fan: 1.3 });
+          });
+        }
+      }
+    }
+    void t; return hit;
+  }
+
+  /** Пуля или снаряд попали в коллайдер: если это спящий дом, разбудить. */
+  poke(handle, want = 400) { const q = this.hulls.get(handle); if (q && !q.b) q.want = Math.max(q.want, want); return q; }
+  /** Сюда скоро прилетит: дома вокруг пора будить. */
+  expect(x, z, r = 9) { for (const q of this.sites) if (!q.b && this.gap(q, x, 1, z) < r) q.want = Math.max(q.want, 600); }
+
+  // ---------------------------------------------------------------- кадр
+  update(dt, aiming) {
+    const { g } = this, c = g.camera.position;
+    if ((this.t -= dt) <= 0) {
+      for (const b of this.halls) { const S = this.g.views.get(b)?.signs; if (S && b.scarred) for (const m of S) if (m.visible && (m.userData.d.gone || m.userData.d.host)) m.visible = false; }
+      this.t = 0.12; const h = aiming ? this.ray(c) : null;
+      for (const q of this.sites) { q.d = this.gap(q, c.x, c.y, c.z); q.stand.look(q.d); q.aim = h === q ? q.aim + 0.12 : Math.max(0, q.aim - 0.06); q.need = q.b ? 0 : Math.max(q.calls.length ? 1000 : q.want, q.d < WAKE ? 300 - q.d : 0, q.aim > 0.2 ? 200 : 0); if (q.want && q.want < 1000) q.want = Math.max(0, q.want - 20); if (q.b) q.want = 0; }
+      if (!this.job) { const q = this.sites.reduce((m, s) => (s.need > (m?.need || 0) ? s : m), null); if (q) { const b = this.pick(q); if (b) this.job = { q, run: this.move(b, q, q.need >= 400 ? 900 : 320) }; else if (!q.kind.making) q.kind.making = this.make(q.kind); } }
+    }
+    if (this.job) { for (const t0 = performance.now(); ;) { const s = this.job.run.next(); if (s.done) { this.job = null; break; } if (s.value === 1 || performance.now() - t0 > 2.5) break; } return; }
+    // замену повреждённому дому собираем в фоне; если её уже ждут — быстрее
+    for (const K of this.kinds.values()) {
+      if (!K.making && K.sites.some((q) => !q.b) && !K.copies.some((b) => !b.scarred)) K.making = this.make(K); if (!K.making) continue;
+      if (spin(K.making, K.sites.some((q) => q.need >= 200) ? 8 : g.D.busy ? 1.2 : 3)) K.making = null; break;
+    }
+  }
+
+  /** Целый дом, который не жалко забрать: сперва запасной, потом самый дальний. */
+  pick(q) {
+    let best = null, far = FREE; for (const b of q.kind.copies) { if (b.scarred) continue; if (!b.site) return b; const s = b.site, d = s.d; if (d > far && !s.aim && (d > 90 || s.want < 1)) { far = d; best = b; } } return best;
+  }
+
+  ray(c) {
+    const { g } = this, r = g.rpg.ray, d = g.camera.getWorldDirection(g.dir); Object.assign(r.origin, { x: c.x, y: c.y, z: c.z }); Object.assign(r.dir, { x: d.x, y: d.y, z: d.z });
+    const h = g.world.castRay(r, 320, true, undefined, undefined, undefined, g.player.body); return h ? this.hulls.get(h.collider.handle) || null : null;
+  }
+
+  /** Над трубами завода и частных домов вьётся дым. */
+  breathe(dt) {
+    if (!(dt > 0)) return; const { fx, camera: cam } = this.g, c = cam.position; this.puff = (this.puff || 0) + dt; if (this.puff < 0.22) return; this.puff = 0;
+    for (const b of this.halls) {
+      const V = b.vent; if (!V || b.gone || ![...V.el.cells].some((q) => !q.cluster)) continue; const w = V.w ??= b.toWorld(V.p), d = Math.hypot(w[0] - c.x, w[2] - c.z); if (d > (V.big ? 190 : 75) || R1() > (V.big ? 0.8 : 0.45)) continue;
+      const g = 0.5 + 0.18 * R1(), k = V.big ? 1 : 0.34; fx.add(w[0] + (R1() - 0.5) * k, w[1], w[2] + (R1() - 0.5) * k, 0.9 + R1() * 0.5, 1.5 * k + 0.5, 0.2 * R1(), { life: 5 + R1() * 4, s0: 0.7 * k, s1: 3.4 * k + R1(), c: [g, g, g * 1.02], a: V.big ? 0.34 : 0.26, drag: 0.35, lift: 0.22, swirl: 0.3 });
+    }
+  }
+
+  /** Вывески магазинов: лежат на коробе, пропадают вместе с ним. */
+  label(b) {
+    const Q = this.g.env.quarter, v = this.g.views.get(b); if (!b.signs.length) return;
+    v.signs = b.signs.map((s) => { const m = new THREE.Mesh(s.plate ??= Q.plate(s.text, s.bg, s.w, s.h), Q.signMat); m.position.set(...b.toWorld(s.c)); m.quaternion.copy(b.quat); m.userData.d = s.d; m.updateMatrixWorld(); this.g.scene.add(m); return m; });
+  }
+
+  get busy() { return !!this.job || this.sites.some((q) => !q.b && q.calls.length); }
+}

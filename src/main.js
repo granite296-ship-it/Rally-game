@@ -8,14 +8,13 @@ import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { bakeTextures, developPhotos } from './render/textures.js';
 import { createSky, bakeSky, fitSun } from './render/sky.js';
 import { MOOD, setMood, SUN_COLOR, LAMP } from './render/mood.js';
-import { SITES, SPAWN, SPAWN_YAW } from './world/plan.js';
-import { BuildingView } from './render/BuildingView.js';
+import { SPAWN, SPAWN_YAW } from './world/plan.js';
+import { City } from './world/city.js';
 import { LightVolume } from './render/LightVolume.js';
 import { Particles, bakePuffs } from './render/particles.js';
 import { Rubble } from './render/rubble.js';
 import { Post } from './render/post.js';
 import { Environment } from './world/environment.js';
-import { buildPanelka } from './world/panelka.js';
 import { DestructionWorld } from './destruction/DestructionWorld.js';
 import { Player } from './player/Player.js';
 import { INDEX, slots } from './arsenal.js';
@@ -98,7 +97,7 @@ class Game {
     setMood(S.season, S.time); this.moodKey = `${S.season}${S.time}`;
     this.sun = createSky(r, this.scene, S.tex ? 1024 : 512).sun;
 
-    this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    this.R = RAPIER; this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
     this.world.mapNewSoftBodies = () => {}; // мягких тел у нас нет, а обход всех коллайдеров ради них стоит денег каждый шаг
     await say('Кладу асфальт, сажаю берёзы');
     this.mirror = new Mirror();
@@ -106,7 +105,7 @@ class Game {
     this.fx = new Particles(r, SMOKE.at(-1).limit, SMOKE[S.smoke].puff);
     this.fx.probe = (x, y, z) => this.skyAt(x, y, z);
     this.rubble = new Rubble(this.scene, this.world, RAPIER, this.tex); this.rubble.cam = this.camera.position;
-    this.rubble.floor = (x, z) => this.env.height(x, z); this.peels = new Peels({ scene: this.scene, world: this.world, R: RAPIER, tex: this.tex, rubble: this.rubble, time: this.env.time }); this.storm = 0; for (const o of [this.peels, this.rubble]) { o.soot = (x, y, z) => { let m = 0; if (this.views) for (const v of this.views.values()) m = Math.max(m, v.volume.sootAt(x, y, z)); return m; }; o.sky = (x, y, z) => (this.views ? this.skyAt(x, y, z) : 1); } this.hold = 0; this.chores = [];
+    this.rubble.floor = (x, z) => this.env.height(x, z); this.peels = new Peels({ scene: this.scene, world: this.world, R: RAPIER, tex: this.tex, rubble: this.rubble, time: this.env.time }); this.storm = 0; for (const o of [this.peels, this.rubble]) { o.soot = (x, y, z) => { let m = 0; if (this.city) for (const [, v] of this.city.at(x, z)) m = Math.max(m, v.volume.sootAt(x, y, z)); return m; }; o.sky = (x, y, z) => this.skyAt(x, y, z); } this.hold = 0; this.chores = [];
     this.flash = new THREE.PointLight(0xffa25a, 0, 70, 1.7); this.flashK = 16; this.scene.add(this.flash);
     this.fire = new Fire({ scene: this.scene, fx: this.fx, world: this.world, R: RAPIER }); this.fire.rubble = this.rubble; this.fire.onPeel = (p) => this.peel(p, 1.3, 1); this.leaks = []; this.edges = []; this.power = 1;
     this.audio = new Audio();
@@ -143,17 +142,8 @@ class Game {
   }
 
   async build() {
-    this.views = new Map();
-    const hooks = this.hooks();
-    this.D = new DestructionWorld(RAPIER, this.world, hooks); this.D.host = this.host ??= new SolveHost();
-    for (const s of SITES) {
-      await say(`Возвожу дом: ${s.name} девятиэтажка`);
-      const b = buildPanelka(s);
-      const v = new BuildingView(b, this.tex, this.scene);
-      this.views.set(b, v);
-      this.D.addBuilding(b);
-    }
-    if (this.physics) this.physics.D = this.D; if (this.player) this.D.skip = this.player.body;
+    if (!this.D) { this.views = new Map(); this.D = new DestructionWorld(RAPIER, this.world, this.hooks()); this.D.host = new SolveHost(); this.city = new City(this); }
+    await this.city.build(say);
     this.fire.bind({ D: this.D, views: this.views, cars: this.env.cars }); this.leaks.length = this.edges.length = 0;
     this.shadowDirty = true;
   }
@@ -165,10 +155,7 @@ class Game {
     if (this.busy) return;
     this.busy = true;
     await say('Отстраиваю дома');
-    for (const k of [...this.D.clusters]) this.D.removeCluster(k);
-    for (const p of [...this.D.props]) this.D.removeProp(p, false);
-    for (const b of this.D.buildings) this.world.removeRigidBody(b.body);
-    for (const v of this.views.values()) v.dispose(this.scene);
+    this.D.reset();
     this.rubble.clear(); this.fire.clear(); this.fx.clear(); this.rpg.clear(); this.peels.clear(); this.wells.clear(); this.strike.clear(); this.charges.clear(); this.guns.clear(); this.drone.stop(false); this.rpg.mags = {}; this.after.clear(); this.hold = this.chores.length = 0;
     this.env.reset();
     await this.build(); this.settle();
@@ -188,6 +175,7 @@ class Game {
       clusterRemoved: (k) => V(k.building).remove(k),
       propAdded: (p) => V(p.building).prop(p),
       propRemoved: (p) => V(p.building).remove(p),
+      propRoused: (p) => V(p.building).loose.add(p),
       shards: (o) => this.rubble.burst(o),
       vacated: (p, r) => this.rubble.disturb(p[0], p[1], p[2], r),
       // когда рушится всё сразу, на каждый предмет тратим меньше кусков: общее число на экране то же
@@ -257,6 +245,13 @@ class Game {
         for (let i = 0; i < 4; i++) this.fire.spot(p.x + rr(-2.4, 2.4), 0.6, p.z + rr(-2.4, 2.4), rr(0.3, 0.7), rr(10, 22), 0.6);
       },
     });
+    street.onSmash = (o, t) => {
+      if (o.kind === 'tp') { this.env.cut(); fx.sparks(t.x, 1.6, t.z, 90, { speed: 9 }); for (let i = 0; i < 5; i++) this.after.later(rr(0.2, 2.5), () => fx.sparks(t.x + rr(-1, 1), rr(0.3, 1.4), t.z + rr(-1, 1), 30, { speed: 6 })); this.fire.spot(t.x, 0.6, t.z, 0.6, 22, 0.5); }
+      if (o.kind === 'tank') this.after.later(rr(0.05, 0.5), () => { // цистерна с горючим: огненный шар и лужа огня
+        const p = new THREE.Vector3(t.x, 1.4, t.z); fx.fireball(p.x, p.y, p.z, 2.1); this.detonate(p, new THREE.Vector3(0, -1, 0), { x: 0, y: 1, z: 0 }, 'tbg', { size: 1.1 });
+        for (let i = 0; i < 11; i++) this.fire.spot(p.x + rr(-6, 6), 0.6, p.z + rr(-6, 6), rr(0.5, 1), rr(16, 34), 0.7);
+      });
+    };
     this.env.onBirds = () => { const q = this.env.birds.list; for (let i = 0; i < 7; i++) this.after.later(rr(0.3, 5), () => { const b = q[Math.floor(R1() * q.length)].p; audio.caw([b.x, b.y, b.z]); }); };
     this.env.onLeaves = (o, p, n) => { const d = Math.hypot(o.x - p.x, o.z - p.z) || 1, vx = (o.x - p.x) / d, vz = (o.z - p.z) / d; for (let i = rubble.ration(n); i > 0; i--) { const s = rr(2, 9), k = R1(), a = R1() * 6.28, r = R1() * 2.2; rubble.emit('paper', o.x + Math.cos(a) * r, rr(4, 9), o.z + Math.sin(a) * r, vx * s, rr(0, 3), vz * s, rr(0.03, 0.055), 1, rr(0.04, 0.07), [0.30 + 0.35 * k, 0.12 + 0.2 * k, 0.012], L.WHITEWASH, null, 9); } };
     Object.assign(street.hooks, {
@@ -319,6 +314,7 @@ class Game {
   boom(h) {
     const { p, dir, n, round } = h, D = this.D, V3 = THREE.Vector3;
     const car = h.collider && this.env.cars.byHandle.get(h.collider.handle), cell = h.collider && D.byCollider.get(h.collider.handle);
+    const hull = h.collider && this.city.poke(h.collider.handle, 800);
     const jet = { heat: 1, tandem: 1.25, metis: 1.5, jav: 1.45 }[round], fog = { tbg: 1, shmel: 1.35 }[round], k = this.power ** 0.42 * (jet || fog || 1);
     if (jet) {
       // струя пробивает всё по прямой, поджигая то, что за преградой
@@ -328,7 +324,7 @@ class Game {
         far = new V3(...q.p);
         D.after(q.d / 900, () => {
           this.fx.sparks(...q.p, 46, { dir: d.map((v) => v * 1.1), speed: 16, spread: 0.55, temp: 1.1, size: 0.018, life: 0.8 }); this.fx.sparks(...q.p, 18, { dir: q.n, speed: 7, spread: 0.9 });
-          for (const [b, v] of this.views) { const r = b.toRest(q.p); v.volume.burn(r, 0.85, 0.9); v.volume.burn(r, 1.25, 0.9, 1); }
+          for (const [b, v] of this.city.near(q.p, 2)) { const r = b.toRest(q.p); v.volume.burn(r, 0.85, 0.9); v.volume.burn(r, 1.25, 0.9, 1); }
           const c = this.env.cars.byHandle.get(q.handle); if (c) { this.env.cars.dent(c, this.env.cars.local(c, q.p), d, 0.6, 0.25); this.env.cars.breakGlass(c); c.tank = Math.min(c.tank, rr(0.6, 3.5)); this.fire.car(c, 0.8); }
           else if (q.obj?.isProp && q.obj.alive) this.fire.prop(q.obj, 0.5); else if (i && R1() < 0.6) this.fire.spot(q.p[0] + d[0] * 0.6, q.p[1], q.p[2] + d[2] * 0.6, rr(0.25, 0.5), rr(8, 18), 0.4);
         });
@@ -350,7 +346,7 @@ class Game {
       D.after(0.26, () => { this.fx.fireball(q.x, q.y, q.z, 1.05 * k); this.detonate(q, dir, n, 'tbg', { size: fog }); if (car) { car.tank = Math.min(car.tank, rr(0.1, 1.2)); this.fire.car(car, 1); } });
       return;
     }
-    this.detonate(p, dir, n, BLAST[round] ? round : 'frag', { hit: !!h.collider && !!cell });
+    this.detonate(p, dir, n, BLAST[round] ? round : 'frag', { hit: !!h.collider && !!(cell || hull) });
     if (car && R1() < 0.75) { car.tank = Math.min(car.tank, rr(3, 10)); this.fire.car(car, 0.4); }
   }
 
@@ -374,12 +370,14 @@ class Game {
   detonate(p, dir, n, id, { skip = null, hit = true, size = 1 } = {}) {
     const B = BLAST[id], k = size * (id === 'tank' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
     if (B.fx && id !== 'tbg' && id !== 'tank') this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8);
-    for (const [b, v] of this.views) { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, 0.95, 0], [B.scar * k, 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m)); }
+    const o = B.bomb ? Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'push' ? v * k * k : v * k])) : { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, props: B.props * k, panels: (B.panels || 0) * k };
+    const aim = [dir.x, dir.y, dir.z], burst = (only) => (B.bomb ? D.bomb(P, aim, o, only) : D.explode(P, aim, o, only)), burn = (b, v) => { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, 0.95, 0], [B.scar * k, 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m)); };
+    for (const [b, v] of this.city.near(P, B.soot * k + 1)) burn(b, v);
     this.chores.push(() => Q.scorch(...P, B.soot * k * 1.1, 0.25 + B.fire * 0.7));
-    if (B.bomb) D.bomb(P, [dir.x, dir.y, dir.z], Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'push' ? v * k * k : v * k])));
-    else D.explode(P, [dir.x, dir.y, dir.z], { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, props: B.props * k, panels: (B.panels || 0) * k });
+    burst(null);
+    const wall = this.city.blast(P, Math.max(o.R + 0.5, o.panels, Math.min(12, o.decor * 5)), o.glass, (b) => { burst(b); burn(b, this.views.get(b)); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); }, B.bomb ? 2.2 : 1.6);
     const rays = Math.round(B.rays * Math.min(2, k)), at = p.clone(), N = { x: n.x, y: n.y, z: n.z }; for (let left = rays; left > 0; left -= 24) this.chores.push(() => this.shrapnel(at, N, Math.min(24, left), 9 * k));
-    const far = this.env.quarter.scar(p, (B.bomb ? 4.2 : B.R) * k); // соседний дом стоит, но стену выщербило
+    const far = this.env.quarter.scar(p, (B.bomb ? 4.2 : B.R) * k) || (wall && Math.hypot(n.x, n.z) > 0.5 ? { p: P, n: [n.x, 0, n.z] } : null); // соседний дом стоит, но стену выщербило
     if (far) for (let i = Math.round(clamp(26 * B.R * k, 14, 90)); i > 0; i--) { const s = rr(0.03, 0.16), v = rr(2, 8), q = rr(0.35, 0.6); Q.emit('concrete', far.p[0] + far.n[0] * 0.2, far.p[1] + rr(-0.5, 0.5), far.p[2] + far.n[2] * 0.2, far.n[0] * v + rr(-2.5, 2.5), rr(-1, 4), far.n[2] * v + rr(-2.5, 2.5), s, s * rr(0.5, 1), s, [q, q * 0.96, q * 0.9]); }
     this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
     Q.unsettle(p.x, p.y, p.z, 4.5 * k, 5 * k);
@@ -400,8 +398,8 @@ class Game {
 
   /** Волна срывает обои: целые полосы отстают от потолка и свешиваются. */
   peel(P, r, left = 14) {
-    for (const [b, v] of this.views) {
-      const q = b.toRest(P); if (q[0] < -r || q[0] > b.size.len + r || Math.abs(q[2]) > b.size.depth + r) continue;
+    for (const [b, v] of this.city.near(P, r)) {
+      const q = b.toRest(P);
       for (const el of b.elements) {
         if (left <= 0) return; if (el.kind !== 'wall' || Math.hypot(el.pos[0] - q[0], el.pos[1] - q[1], el.pos[2] - q[2]) > r + 1) continue;
         for (const side of [1, -1]) {
@@ -592,7 +590,7 @@ class Game {
   }
 
   /** Сколько неба видно из точки: 1 — улица, около 0 — глухая комната. */
-  skyAt(x, y, z) { let m = 1; for (const v of this.views.values()) m = Math.min(m, v.volume.at(x, y, z)); return m; }
+  skyAt(x, y, z) { let m = 1; if (this.city) for (const [, v] of this.city.at(x, z)) m = Math.min(m, v.volume.at(x, y, z)); return m; }
 
   v3 = new THREE.Vector3();
 
@@ -653,9 +651,10 @@ class Game {
     this.env.update(sim || (this.playing ? 0 : dt)); // в меню трава и рябь живут
     this.fire.update(sim, cam); this.fx.update(sim, cam);
     if (this.fire.hurt > 0 && !P.fly) { this.hurt = Math.max(this.hurt || 0, Math.min(0.6, this.fire.hurt)); }
+    if (this.playing && !this.busy && !this.bag) this.city.update(dt, rpg.aim > 0.5 || this.fireHeld || !rpg.weapon.gun); this.city.breathe(sim || (this.playing ? 0 : dt));
     const busy = this.rubble.update(sim, this.spent);
     let moved = this.env.sync() || busy;
-    for (const v of this.views.values()) { if (v.sync()) moved = true; v.volume.update(dt); }
+    for (const [, v] of this.city.live) { if (v.sync()) moved = true; v.volume.update(dt); }
     this.flash.intensity *= Math.exp(-sim * this.flashK); if (this.flash.intensity < 0.5) this.flash.intensity = 0;
     this.hurt = (this.hurt || 0) * Math.exp(-dt * 0.9);
     const U = this.post.grade.uniforms; U.uHurt.value = this.hurt;
@@ -671,6 +670,7 @@ class Game {
     const f = this.v3.copy(cam.position).addScaledVector(cam.getWorldDirection(this.dir), sh.half * 0.45);
     this.tick++; if (moved || this.D.busy) this.shadowDirty = true;
     if (fitSun(this.sun, f, sh.half, sh.res, this.renderer) || first || (this.shadowDirty && this.tick % (sh.every + this.lag) === 0)) { this.renderer.shadowMap.needsUpdate = true; this.shadowDirty = false; }
+    this.env.follow(cam, sh.half);
     this.renderer.info.reset();
     this.fx.setShadow(this.sun);
     if (first || (this.tick + 1) % 2 === 0) this.mirror.render(this.renderer, this.scene, cam); // отражению хватает половины кадров

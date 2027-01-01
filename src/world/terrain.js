@@ -4,21 +4,27 @@
 import * as THREE from 'three';
 import { clamp, smoothstep, noise2 } from '../core/math.js';
 
-const TILE = 8, CELLS = 25, STEP = TILE / CELLS, TX = 12, TZ = 12, X0 = -48, Z0 = -40, W = TX * CELLS + 1, H = TZ * CELLS + 1, DEEP = -4.4;
+const TILE = 8, CELLS = 25, STEP = TILE / CELLS, TX = 40, TZ = 28, X0 = -144, Z0 = -112, BL = 4, BX = TX / BL, W = TX * CELLS + 1, H = TZ * CELLS + 1, DEEP = -4.4;
 
 export class Terrain {
-  /** solid(x, z) — места, где рыть нельзя (фундаменты). */
-  constructor({ scene, world, R, material, mask, solid }) {
+  /** solids — места, где рыть нельзя (фундаменты): [x, z, пол-длины, пол-ширины, угол]. */
+  constructor({ scene, world, R, material, mask, solids }) {
     Object.assign(this, { scene, world, R, material, mask });
     this.h = new Float32Array(W * H); this.dirt = new Float32Array(W * H); this.hard = new Uint8Array(W * H); this.tiles = Array.from({ length: TX * TZ }, () => ({ col: null, mesh: null })); this.dirty = new Set(); this.touched = false;
-    for (let j = 0; j < H; j++) for (let i = 0; i < W; i++) this.hard[j * W + i] = solid(X0 + i * STEP, Z0 + j * STEP) || i === 0 || j === 0 || i === W - 1 || j === H - 1 ? 1 : 0;
+    for (let i = 0; i < W; i++) this.hard[i] = this.hard[(H - 1) * W + i] = 1; for (let j = 0; j < H; j++) this.hard[j * W] = this.hard[j * W + W - 1] = 1;
+    for (const [x, z, hx, hz, a] of solids) { const c = Math.cos(a), s = Math.sin(a), q = Math.hypot(hx, hz), at = (v, o) => Math.round((v - o) / STEP); for (let j = Math.max(0, at(z - q, Z0)); j <= Math.min(H - 1, at(z + q, Z0)); j++) for (let i = Math.max(0, at(x - q, X0)); i <= Math.min(W - 1, at(x + q, X0)); i++) { const dx = X0 + i * STEP - x, dz = Z0 + j * STEP - z; if (Math.abs(dx * c - dz * s) < hx && Math.abs(dx * s + dz * c) < hz) this.hard[j * W + i] = 1; } }
     const slab = (x0, z0, x1, z1) => world.createCollider(R.ColliderDesc.cuboid((x1 - x0) / 2, 20, (z1 - z0) / 2).setTranslation((x0 + x1) / 2, -20, (z0 + z1) / 2).setFriction(0.9));
     this.slab = slab; const X1 = X0 + TX * TILE, Z1 = Z0 + TZ * TILE;
     slab(-400, -400, 400, Z0); slab(-400, Z1, 400, 400); slab(-400, Z0, X0, Z1); slab(X1, Z0, 400, Z1);
-    for (let k = 0; k < TX * TZ; k++) this.flat(k);
+    this.blocks = []; for (let b = 0; b < BX * (TZ / BL); b++) this.whole(b); // нетронутая земля — плиты 32×32 м, на квадраты плита делится, когда её роют
     world.createCollider(R.ColliderDesc.cuboid(TX * TILE / 2, 3, TZ * TILE / 2).setTranslation(X0 + TX * TILE / 2, DEEP - 3.9, Z0 + TZ * TILE / 2)); // дно на случай, если что-то проскочит сквозь сетку
   }
 
+  whole(b) { const s = BL * TILE, x = X0 + (b % BX) * s, z = Z0 + Math.floor(b / BX) * s; this.blocks[b] = this.slab(x, z, x + s, z + s); }
+  split(k) {
+    const bx = Math.floor((k % TX) / BL), bz = Math.floor(Math.floor(k / TX) / BL), b = bz * BX + bx; if (!this.blocks[b]) return; this.world.removeCollider(this.blocks[b], false); this.blocks[b] = null;
+    for (let j = 0; j < BL; j++) for (let i = 0; i < BL; i++) this.flat((bz * BL + j) * TX + bx * BL + i);
+  }
   flat(k) { const x = X0 + (k % TX) * TILE, z = Z0 + Math.floor(k / TX) * TILE; this.tiles[k].col = this.slab(x, z, x + TILE, z + TILE); }
 
   /** Отметка земли в точке. */
@@ -75,13 +81,14 @@ export class Terrain {
       const p = j * n + i, gi = i0 + i, gj = j0 + j, y = h[gj * W + gi], dx = (at(gi + 1, gj) - at(gi - 1, gj)) / (2 * STEP), dz = (at(gi, gj + 1) - at(gi, gj - 1)) / (2 * STEP), l = Math.hypot(dx, 1, dz);
       P[p * 3] = X0 + gi * STEP; P[p * 3 + 1] = y; P[p * 3 + 2] = Z0 + gj * STEP; N[p * 3] = -dx / l; N[p * 3 + 1] = 1 / l; N[p * 3 + 2] = -dz / l; D[p] = Math.max(0.002, this.dirt[gj * W + gi]); F[i * n + j] = y; // в Rapier столбцы идут вдоль X
     }
-    for (const q of ['position', 'normal', 'aDirt']) g.attributes[q].needsUpdate = true;
+    for (const q of ['position', 'normal', 'aDirt']) g.attributes[q].needsUpdate = true; this.split(k);
     world.removeCollider(T.col, true); T.col = world.createCollider(R.ColliderDesc.heightfield(CELLS, CELLS, F, { x: TILE, y: 1, z: TILE }).setTranslation(X0 + (a + 0.5) * TILE, 0, Z0 + (b + 0.5) * TILE).setFriction(0.95));
   }
 
   clear() {
     if (!this.touched) return; this.touched = false; this.h.fill(0); this.dirt.fill(0); this.dirty.clear();
-    this.tiles.forEach((T, k) => { if (!T.mesh) return; this.scene.remove(T.mesh); T.mesh.geometry.dispose(); T.mesh = null; this.mask.image.data[k] = 0; this.world.removeCollider(T.col, false); this.flat(k); }); this.mask.needsUpdate = true;
+    this.tiles.forEach((T, k) => { if (T.mesh) { this.scene.remove(T.mesh); T.mesh.geometry.dispose(); T.mesh = null; this.mask.image.data[k] = 0; } if (T.col) { this.world.removeCollider(T.col, false); T.col = null; } }); this.mask.needsUpdate = true;
+    this.blocks.forEach((q, b) => { if (!q) this.whole(b); });
   }
 }
 Terrain.AREA = [X0, Z0, TX * TILE, TZ * TILE, TX, TZ];

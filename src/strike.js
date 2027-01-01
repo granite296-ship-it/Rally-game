@@ -37,7 +37,7 @@ export class Strike {
   /** Отметить цель: то, что выбрано в инвентаре, уже в пути. */
   call() {
     const a = this.aim(); if (!a) { this.g.hud.hint('Наведи на дом или на землю', 2); return false; }
-    if (this.list.length + this.fire.length >= 8) return false; const w = this.g.rpg.weapon, d = w.drop;
+    if (this.list.length + this.fire.length >= 8) return false; this.g.city.expect(a.p.x, a.p.z, 12); const w = this.g.rpg.weapon, d = w.drop;
     if (d.way === 'arty') return this.battery(w, d, a); if (d.way === 'rods') { this.fire.push({ w, d, p: a.p, t: d.eta, said: 9, n: 0 }); this.g.audio.lock(); return true; }
     if (d.line) { // серия: бомбы ложатся цепочкой по курсу самолёта
       const dir = this.approach(a, d.way), h = new THREE.Vector3(dir.x, 0, dir.z).normalize(), { n, gap, lag } = d.line; this.g.audio.lock(); this.g.audio.jet(a.p, d.eta + 1); this.flyby(a.p, h, d.eta - 1.2);

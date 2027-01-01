@@ -53,7 +53,11 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
           mm = mm * batchingMatrix;
         #endif
         vWN = mat3(mm) * normal; vUp = normal.y;
-        vVisP = (uInvB * (mm * vec4(position,1.) + vec4(vWN*.3,0.))).xyz;`);
+        #ifdef SHELL
+          vVisP = position + normal*.3;
+        #else
+          vVisP = (uInvB * (mm * vec4(position,1.) + vec4(vWN*.3,0.))).xyz;
+        #endif`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${PARS}${FPARS}`)
       .replace('#include <color_fragment>', '')
@@ -177,19 +181,37 @@ function teeth(seed) {
 }
 
 export class BuildingView {
-  constructor(building, tex, scene) {
+  /** lazy — собирать порциями: прокручивать raising, пока не кончится. */
+  constructor(building, tex, scene, lazy = false) {
     this.b = building;
     this.volume = new LightVolume(building);
     this.matrix = new THREE.Matrix4().makeRotationY(building.yaw).setPosition(...building.pos);
     this.material = makeBuildingMaterial(tex, this.volume, this.matrix.clone().invert(), building.brick);
     // отсеки: по шесть метров в длину, по два этажа, фасады отдельно от середины. Стены одного отсека лежат в буфере рядом и рисуются одним вызовом
     const S = building.size, sec = (el) => { const p = el.pos, z = p[2] > S.depth - 0.7 ? 2 : p[2] < 0.7 - S.depth ? 0 : 1; return (Math.max(0, Math.floor(p[1] / 5.4)) * 16 + clamp(Math.floor(p[0] / 6.2), 0, 15)) * 3 + z; };
-    const first = building.elements.map((el) => [el, elementMesh(el)]).sort((a, b) => (a[0].sec = sec(a[0])) - (b[0].sec = sec(b[0])));
-    this.batch = new Batch(scene, this.material, Math.round(first.reduce((s, [, d]) => s + d.count, 0) * 1.35 + building.props.length * 400));
+    for (const el of building.elements) el.sec = sec(el);
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.one = new THREE.Vector3(1, 1, 1);
-    this.elIds = new Map(); this.bodyIds = new Map();
-    for (const [el, d] of first) this.element(el, d);
-    this.buildGlass(scene);
+    this.elIds = new Map(); this.bodyIds = new Map(); this.loose = new Set(); // loose — то, что может двигаться
+    this.raising = this.raise(scene); if (!lazy) for (const _ of this.raising);
+  }
+
+  *raise(scene) {
+    const { b } = this, first = []; let n = 0; yield* this.volume.fill();
+    for (const el of [...b.elements].sort((p, q) => p.sec - q.sec)) { first.push([el, elementMesh(el)]); if (++n % 24 === 0) yield; }
+    this.batch = new Batch(scene, this.material, Math.round(first.reduce((s, [, d]) => s + d.count, 0) * (b.small ? 1.25 : 1.2) + b.props.length * 330), b.small ? 24000 : undefined); this.batch.show(this.on); yield;
+    for (const [el, d] of first) { this.element(el, d); if (++n % 24 === 0) yield; }
+    this.volume.dirty.clear(); this.buildGlass(scene);
+  }
+
+  on = true;
+  show(on) { this.on = on; this.batch?.show(on); if (this.glass) for (const o of [this.glass, ...this.teeth]) o.visible = on && o.count > 0; }
+
+  /** Дом переехал: всё, что посчитано в координатах мира, — заново. */
+  move() {
+    const { b } = this, V = this.volume; V.cs = V.sn2 = undefined; this.matrix.makeRotationY(b.yaw).setPosition(...b.pos); this.material.userData.uniforms.uInvB.value.copy(this.matrix).invert();
+    for (const h of this.elIds.values()) this.batch.matrix(h, this.matrix); for (const { m } of this.batch.pages) m.stale = true;
+    for (const [o, h] of this.bodyIds) this.place(o, h);
+    for (let i = 0; i < this.glass.count; i++) this.glass.setMatrixAt(i, this.m4.fromArray(this.rest, i * 16).premultiply(this.matrix)); this.glass.instanceMatrix.needsUpdate = true;
   }
 
   upload(data, prev, origin, char, chunk, see) {
@@ -205,12 +227,12 @@ export class BuildingView {
 
   cluster(k) {
     const h = this.upload(clusterMesh(k), this.bodyIds.get(k), k.origin);
-    if (h) { this.bodyIds.set(k, h); this.place(k, h); } else this.bodyIds.delete(k);
+    if (h) { this.bodyIds.set(k, h); this.loose.add(k); this.place(k, h); } else this.bodyIds.delete(k);
   }
 
   prop(p) {
     const h = this.upload(boxesMesh(p.boxes), this.bodyIds.get(p), [-50, 0, 0], p.char || 0, -1, p.dormant ? 42 + Math.cbrt(p.size[0] * p.size[1] * p.size[2]) * 26 : 1e9); // мебель в целой квартире издали всё равно не разглядеть
-    this.bodyIds.set(p, h);
+    this.bodyIds.set(p, h); if (!p.dormant) this.loose.add(p);
     this.place(p, h);
   }
 
@@ -225,14 +247,15 @@ export class BuildingView {
 
   remove(obj) {
     const h = this.bodyIds.get(obj);
-    if (h) { this.batch.drop(h); this.bodyIds.delete(obj); }
+    if (h) { this.batch.drop(h); this.bodyIds.delete(obj); this.loose.delete(obj); }
   }
 
   /** Обновить матрицы движущихся тел. Возвращает true, если что-то сдвинулось. */
   sync() {
     let moved = false;
-    for (const [o, h] of this.bodyIds) {
-      if (o.ghost || o.frozen || o.dormant || o.body.isSleeping()) { if (o._still) continue; o._still = true; } else { if (o.isProp && o._still !== false) this.batch.reach(h, 1e9); o._still = false; }
+    for (const o of this.loose) {
+      const h = this.bodyIds.get(o); if (!h) { this.loose.delete(o); continue; }
+      if (o.ghost || o.frozen || o.body.isSleeping()) { if (o._still) continue; o._still = true; } else { if (o.isProp && o._still !== false) this.batch.reach(h, 1e9); o._still = false; }
       this.place(o, h);
       moved = true;
     }
@@ -253,23 +276,23 @@ export class BuildingView {
         #include <opaque_fragment>`);
     };
     const mesh = this.glass = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, Math.max(1, panes.length));
-    this.teeth = Array.from({ length: TEETH }, (_, i) => { const t = new THREE.InstancedMesh(teeth(i * 7 + 1), mat, Math.max(1, Math.ceil(panes.length / 2))); t.count = 0; t.slots = []; return t; });
+    this.teeth = Array.from({ length: TEETH }, (_, i) => { const t = new THREE.InstancedMesh(teeth(i * 7 + 1), mat, Math.max(1, Math.ceil(panes.length / 2))); t.count = 0; t.visible = false; t.slots = []; return t; }); this.rest = new Float32Array(panes.length * 16);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     panes.forEach((g, i) => {
       g.index = i;
       // стёкла старых рам чуть перекошены — отражения живее
       e.set((Math.random() - 0.5) * 0.02, (g.axis === 'x' ? Math.PI / 2 : 0) + (Math.random() - 0.5) * 0.03, 0);
       m.compose(new THREE.Vector3(...g.c), q.setFromEuler(e), new THREE.Vector3(g.w, g.h, 1));
-      mesh.setMatrixAt(i, m.premultiply(this.matrix));
+      m.toArray(this.rest, i * 16); mesh.setMatrixAt(i, m.premultiply(this.matrix));
     });
-    for (const o of [mesh, ...this.teeth]) { o.frustumCulled = false; o.renderOrder = 2; scene.add(o); }
+    mesh.visible = this.on && panes.length > 0; for (const o of [mesh, ...this.teeth]) { o.frustumCulled = false; o.renderOrder = 2; scene.add(o); }
   }
 
   /** Разбить стекло. jag — оставить в раме зубья. */
   breakGlass(g, jag) {
     const M = this.glass;
     if (jag) {
-      const T = this.teeth[g.index % TEETH], i = T.slots.pop() ?? (T.count < T.instanceMatrix.count ? T.count++ : -1);
+      const T = this.teeth[g.index % TEETH], i = T.slots.pop() ?? (T.count < T.instanceMatrix.count ? T.count++ : -1); T.visible = this.on;
       if (i >= 0) { M.getMatrixAt(g.index, this.m4); T.setMatrixAt(i, this.m4); T.instanceMatrix.needsUpdate = true; g.tooth = [T, i]; }
     }
     M.setMatrixAt(g.index, this.m4.makeScale(0, 0, 0)); M.instanceMatrix.needsUpdate = true;
@@ -280,7 +303,7 @@ export class BuildingView {
   }
 
   dispose(scene) {
-    this.batch.dispose(); this.material.dispose();
+    this.batch.dispose(); this.material.dispose(); for (const m of this.signs || []) scene.remove(m);
     for (const o of [this.glass, ...this.teeth]) { scene.remove(o); o.geometry.dispose(); o.dispose(); }
     this.glass.material.dispose();
     this.volume.tex.dispose(); this.volume.sootTex.dispose();

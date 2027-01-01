@@ -11,10 +11,10 @@ export class Weather {
     g.setAttribute('aS', new THREE.InstancedBufferAttribute(new Float32Array(N * 4).map(Math.random), 4)); this.g = g;
     this.U = { uT: time, uWave: WAVE, uCam: { value: new THREE.Vector3() }, uK: { value: new THREE.Vector4() }, uC: { value: new THREE.Vector4() }, uL: { value: new THREE.Color() }, uBox: { value: SHELTERS.map((h) => new THREE.Vector4(h[0], h[1], h[2], h[3])) }, uTurn: { value: SHELTERS.map((h) => new THREE.Vector2(Math.cos(h[4]), Math.sin(h[4]))) } };
     const mat = new THREE.ShaderMaterial({ uniforms: this.U, transparent: true, depthWrite: false, side: THREE.DoubleSide,
-      vertexShader: /* glsl */`attribute vec4 aS; uniform float uT; uniform vec3 uCam; uniform vec4 uK, uBox[4]; uniform vec2 uTurn[4]; varying vec2 q; varying float vA; ${GUST}
+      vertexShader: /* glsl */`attribute vec4 aS; uniform float uT; uniform vec3 uCam; uniform vec4 uK, uBox[${SHELTERS.length}]; uniform vec2 uTurn[${SHELTERS.length}]; varying vec2 q; varying float vA; ${GUST}
         void main(){ q=position.xy; vec3 S=vec3(44.,18.,44.); float t=uT, k=.7+aS.w*.6;
           vec3 p=aS.xyz*S+vec3(t*.75+sin(t*.7*k+aS.w*40.)*uK.z*.6,-t*uK.y*k,t*.35+cos(t*.6*k+aS.x*50.)*uK.z*.6); vec3 o=uCam-S*.5+vec3(0.,3.,0.); p=mod(p-o,S)+o; p.xz+=gust(p.xz)*.7;
-          float in_=step(p.y,.02); for(int i=0;i<4;i++){ vec4 b=uBox[i]; vec2 r=p.xz-b.xy, c=uTurn[i]; if(abs(r.x*c.x-r.y*c.y)<b.z&&abs(r.x*c.y+r.y*c.x)<b.w-1.&&p.y<15.4) in_=1.; } // в домах не метёт
+          float in_=step(p.y,.02); for(int i=0;i<${SHELTERS.length};i++){ vec4 b=uBox[i]; vec2 r=p.xz-b.xy, c=uTurn[i]; if(abs(r.x*c.x-r.y*c.y)<b.z&&abs(r.x*c.y+r.y*c.x)<b.w-1.&&p.y<26.) in_=1.; } // в домах не метёт
           vec3 e=abs(p-uCam)/(S*.5); vec4 mv=viewMatrix*vec4(p,1.); vA=(1.-in_)*smoothstep(1.,.75,max(e.x,e.z))*smoothstep(.3,1.2,-mv.z);
           float a=t*uK.w*k+aS.y*9.; float w=uK.x*(.6+aS.x*.8); mv.xy+=mat2(cos(a),sin(a),-sin(a),cos(a))*(q*vec2(w*(uK.w>1.?abs(sin(a*1.3))+.15:1.),w))*step(.01,vA); gl_Position=projectionMatrix*mv; }`,
       fragmentShader: /* glsl */`varying vec2 q; varying float vA; uniform vec4 uC; uniform vec3 uL; void main(){ float r=dot(q,q); if(r>1.||vA<.01) discard; gl_FragColor=vec4(uC.rgb*uL,uC.a*vA*(1.-r*r)); }` });

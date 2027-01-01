@@ -54,7 +54,7 @@ export class Guns {
     const { g } = this, { D, rubble: Q, fx, audio } = g, o = eye.clone(); let left = G.pierce || 1, dmg = G.dmg, first = 240;
     for (let n = 0; n < 6 && left > 0; n++) {
       const h = this.cast(o, d, 260), len = h ? h.timeOfImpact : 260, p = o.clone().addScaledVector(d, len); g.throughGlass(o, p); if (n === 0) first = len; if (!h) break;
-      const N = [h.normal.x, h.normal.y, h.normal.z], P = [p.x, p.y, p.z], c = D.byCollider.get(h.collider.handle), far = len > 45; let thick = 0.4; left--;
+      const N = [h.normal.x, h.normal.y, h.normal.z], P = [p.x, p.y, p.z], c = D.byCollider.get(h.collider.handle), far = len > 45; let thick = 0.4; left--; if (!c) g.city.poke(h.collider.handle);
       if (c?.el) {
         const el = c.el, b = el.building, q = c.cluster ? c.cluster.toRest(P) : b.toRest(P), front = el.toLocal(q)[2] > 0, layer = front ? el.front : el.back, tint = (front ? el.tint : el.tint2) ?? 0xffffff; thick = el.t;
         g.views.get(b).volume.burn(q, rr(0.13, 0.2) * (dmg > 5 ? 2.2 : 1), 1, 1); c.wear = (c.wear || 0) + dmg;
@@ -103,7 +103,7 @@ export class Guns {
     const { g } = this, P = [p.x, p.y, p.z]; g.audio.glass(P); g.audio.launch(p, 0.5); g.rubble.burst({ pos: P, vel: n.map((v) => v * 2), spread: 0.1, count: 20, kind: 'glass', size: 0.03, fan: 2.4 });
     for (let i = 0; i < Math.round(16 * g.fx.mult) + 4; i++) { const a = R1() * 6.283, s = rr(1, 5); g.fx.add(p.x, p.y + 0.1, p.z, Math.cos(a) * s + n[0] * 2, rr(0.5, 4), Math.sin(a) * s + n[2] * 2, { life: rr(0.5, 1.2), s0: 0.16, s1: rr(0.5, 1.1), c: [0.05, 0.04, 0.035], a: 0.9, t: 1, cool: 3.4, drag: 4, lift: 2.6 }); }
     const wall = Math.abs(n[1]) < 0.5; for (let i = 0; i < 7; i++) { const a = i * 2.4, r = 0.34 * Math.sqrt(i), x = p.x + n[0] * 0.3 + Math.cos(a) * r, z = p.z + n[2] * 0.3 + Math.sin(a) * r; g.after.later(i * 0.05, () => g.fire.spot(x, p.y + 0.3, z, rr(0.28, 0.5), rr(14, 26), 0.75)); } g.fire.blast(P, 2.6, wall ? 0.7 : 0.9);
-    for (const [b, v] of g.views) v.volume.burn(b.toRest(P), 0.9, 0.7); if (p.y < 0.6 && !wall) g.env.mark(p.x, p.z, 1.3, 0, 0.7);
+    for (const [b, v] of g.city.near(P, 1)) v.volume.burn(b.toRest(P), 0.9, 0.7); if (p.y < 0.6 && !wall) g.env.mark(p.x, p.z, 1.3, 0, 0.7);
   }
 
   update(dt) {

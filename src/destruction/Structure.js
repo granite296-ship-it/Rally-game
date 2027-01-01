@@ -180,11 +180,12 @@ export class Building {
   }
 
   /** Найти швы между элементами: пробные точки вдоль торцов каждой панели. */
-  finalize() {
+  finalize() { for (const _ of this.finalizing()); return this; }
+  *finalizing() { let n = 0;
     const els = this.elements, floors = []; // по метрам высоты: чтобы не искать соседей по всему дому
     for (const e of els) for (let y = Math.floor(e.lo[1]); y <= Math.floor(e.hi[1]); y++) if (y >= -1) (floors[y + 1] ??= []).push(e);
     const made = new Map();
-    for (const A of els) {
+    for (const A of els) { if (++n % 6 === 0) yield;
       for (const s of A.outline) {
         const ex = s[2] - s[0], ey = s[3] - s[1], L = Math.hypot(ex, ey);
         if (L < 0.02) continue;
@@ -212,19 +213,18 @@ export class Building {
         }
       }
     }
-    for (const el of els) for (const d of [...el.decor]) this.anchorDecor(el, d);
+    yield; for (const el of els) for (const d of [...el.decor]) this.anchorDecor(el, d);
     for (const J of this.joints) if (J.a.soft && J.b) J.b.carry += J.a.mass / J.b.mass / J.a.joints.length;
     for (const el of els) el.brace = this.held(el);
-    this.designJoints();
-    return this;
+    yield; yield* this.designJoints();
   }
 
   /** Сколько точек шва ещё держит элемент. */
   held(el) { let n = 0; for (const J of el.joints) if (!J.a.soft) for (const w of J.pts) if (w.ok && !w.ca.cluster && !w.cb?.cluster) n++; return n; }
 
   /** «Проектирование»: рассчитать целое здание и усилить швы, которым не хватает запаса TUNE.safety. */
-  designJoints() {
-    const { nodes, bonds } = this.graph(); let u = DESIGN.get(this.kind);
+  *designJoints() {
+    const { nodes, bonds } = yield* this.graphSteps(); let u = DESIGN.get(this.kind);
     if (!u || u.length !== bonds.length) { // одинаковые дома считаем один раз
       const solver = new StressSolver(); solver.build(nodes, bonds); solver.iterate(Infinity); u = solver.utilization(); DESIGN.set(this.kind, u); this.iters = solver.iter;
     }

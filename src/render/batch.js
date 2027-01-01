@@ -81,14 +81,14 @@ class Page extends THREE.BatchedMesh {
 }
 
 export class Batch {
-  constructor(scene, material, first) {
-    this.scene = scene; this.material = material; this.pages = [];
+  constructor(scene, material, first, step = PAGE) {
+    this.scene = scene; this.material = material; this.pages = []; this.step = step; this.on = true;
     this.v4 = new THREE.Vector4();
-    this.page(Math.max(PAGE, first));
+    this.page(Math.max(step, first));
   }
 
   page(size) {
-    const m = new Page(size, this.material);
+    const m = new Page(size, this.material); m.visible = this.on;
     this.scene.add(m);
     const P = { m, left: size, free: new Map(), inst: 0, size: [] };
     this.pages.push(P);
@@ -105,7 +105,7 @@ export class Batch {
       if (gid !== undefined) break;
     }
     if (gid === undefined) {
-      P = this.pages.find((q) => q.inst < INST && q.left >= need) || this.page(Math.max(PAGE, need));
+      P = this.pages.find((q) => q.inst < INST && q.left >= need) || this.page(Math.max(this.step, need));
       gid = P.m.addGeometry(g, need); P.left -= need;
       P.size[gid] = c;
     }
@@ -134,6 +134,8 @@ export class Batch {
     let f = P.free.get(k); if (!f) P.free.set(k, f = []); f.push(gid);
   }
 
+  /** Спящий дом не рисуем вовсе. */
+  show(on) { this.on = on; for (const { m } of this.pages) m.visible = on; }
   get vertices() { return this.pages.reduce((s, p) => s + p.m._maxVertexCount, 0); }
   dispose() { for (const { m } of this.pages) { this.scene.remove(m); m.dispose(); } this.pages.length = 0; }
 }

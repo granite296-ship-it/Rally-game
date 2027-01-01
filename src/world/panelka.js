@@ -12,7 +12,11 @@ const WET = 1.9;                                       // глубина при�
 const SHAFT = 8.05, PIT = 2.1, CAP = 2.55;             // лифт: боковая стена, глубина шахты, высота надстройки на крыше
 const TILE = [0xbcd6e2, 0xe9eef0, 0xe6cfd0, 0xcfe3d2, 0xe8dfc2];
 
-export function buildPanelka({ type = 'panel', sections = 2, floors = 9, ...opts }) {
+/** Построить сразу целиком. */
+export function buildPanelka(o) { const g = planPanelka(o); for (;;) { const s = g.next(); if (s.done) return s.value; } }
+
+/** То же порциями: между yield можно показать кадр. */
+export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts }) {
   const B = new Building(opts), rng = B.rng;
   const panel = type === 'panel';
   const TE = panel ? 0.3 : 0.38, TI = panel ? 0.16 : 0.25;
@@ -180,7 +184,7 @@ export function buildPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
 
   // --- этажи -----------------------------------------------------------------------------------------
   for (let f = 0; f < floors; f++) {
-    const y0 = yF(f), y1 = yF(f + 1) - TS, yp0 = y0 - TS, yp1 = y1;
+    const y0 = yF(f), y1 = yF(f + 1) - TS, yp0 = y0 - TS, yp1 = y1; yield;
     for (let i = 0; i <= NB; i++) { // поперечные стены
       const outer = i === 0 || i === NB, face = i === 0 ? -1 : 1;
       for (const s of [1, -1]) {
@@ -362,10 +366,10 @@ export function buildPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
   }
   for (const i of [0, NB]) for (const s of [1, -1]) wallZ(s > 0 ? 0 : -D, s > 0 ? D : 0, yr - TS + gap, yr + 0.45, X[i] + (i ? TE / 2 : -TE / 2), TE, i ? 1 : -1, { front: EXT, back: L.CONCRETE, side: L.METAL, tint: wallTint, seam: panel });
 
-  for (const r of rooms) furnish(B, rng, { ...r, D, TI, H, TS, ceil: ref[`f${r.f + 1}:${r.i}:${r.side}`], left: ref[`w${r.f}:${r.i}:${r.side}`], right: ref[`w${r.f}:${r.i + 1}:${r.side}`] });
+  for (const [n, r] of rooms.entries()) { if (n % 12 === 0) yield; furnish(B, rng, { ...r, D, TI, H, TS, ceil: ref[`f${r.f + 1}:${r.i}:${r.side}`], left: ref[`w${r.f}:${r.i}:${r.side}`], right: ref[`w${r.f}:${r.i + 1}:${r.side}`] }); }
 
   B.seams = []; for (let s = 1; s < sections; s++) B.seams.push(s * SEC);
   B.brick = !panel; B.kind = `${type}:${sections}:${floors}`;
   B.size = { len: LEN, depth: D, height: yr + CAP, roof: yr + 0.45, TE, floors, X, BASE, H };
-  return B.finalize();
+  yield* B.finalizing(); return B;
 }

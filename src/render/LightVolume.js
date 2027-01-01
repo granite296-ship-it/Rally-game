@@ -33,16 +33,20 @@ export class LightVolume {
     this.faces = new Map();
     this.dirty = new Set();
     this.sweeps = 0; this.wait = 0;
-    for (const el of b.elements) this.mark(el);
-    // начальное приближение: внутри темно
-    this.each((i, x, y, z) => { if (x > 0 && x < s.len && z > -s.depth && z < s.depth && y < s.height - 0.5) this.val[i] = 0.1; });
-    for (let k = 0; k < 40; k++) this.sweep(k & 1);
-    this.write();
-
     this.sn = [Math.ceil((s.len + 4) / SH), Math.ceil((s.height + 2) / SH), Math.ceil((s.depth * 2 + 4) / SH)];
     this.soot = new Uint8Array(this.sn[0] * this.sn[1] * this.sn[2] * 2); // R — копоть, G — сколы отделки
     this.sootTex = vol(this.soot, ...this.sn, THREE.RGFormat); this.sootWait = 0;
     this.sootSrc = vol(this.soot, ...this.sn, THREE.RGFormat); this.sootSrc.version = 0; this.box = new THREE.Box3(); this.at0 = new THREE.Vector3();
+  }
+
+  /** Первый расчёт света, порциями. */
+  *fill() {
+    const { b } = this, s = b.size; let n = 0;
+    for (const el of b.elements) { this.mark(el); if (++n % 40 === 0) yield; }
+    // начальное приближение: внутри темно
+    this.each((i, x, y, z) => { if (x > 0 && x < s.len && z > -s.depth && z < s.depth && y < s.height - 0.5) this.val[i] = 0.1; });
+    for (let k = 0; k < 40; k++) { this.sweep(k & 1); yield; }
+    this.write();
   }
 
   each(fn) {
