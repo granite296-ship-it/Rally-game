@@ -4,7 +4,7 @@ import '@fontsource/pt-sans-narrow/latin-400.css';
 import '@fontsource/pt-sans-narrow/latin-700.css';
 import './style.css';
 import * as THREE from 'three';
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { bakeTextures } from './render/textures.js';
 import { createSky, bakeSky, fitSun } from './render/sky.js';
 import { BuildingView } from './render/BuildingView.js';
@@ -23,9 +23,17 @@ import { Hud } from './hud.js';
 import { Mirror } from './render/mirror.js';
 import { Menu } from './ui/menu.js';
 import { Touch } from './ui/touch.js';
-import { Settings, SHADOW, SMOKE, DEBRIS, DUST, GRASS, TEX, REFLECT, isTouch, alive } from './settings.js';
+import { Settings, SHADOW, SMOKE, DEBRIS, LITTER, DUST, GRASS, TEX, REFLECT, isTouch, alive } from './settings.js';
 import { LIMITS } from './destruction/DestructionWorld.js';
 import { clamp, lerp } from './core/math.js';
+import { Governor } from './governor.js';
+import { warmup } from './warmup.js';
+import { Peels } from './render/peels.js';
+import { Strands } from './render/strands.js';
+import { Wells } from './world/water.js';
+import { Strike } from './kab.js';
+import { Charges } from './charges.js';
+import { Aftermath } from './aftermath.js';
 
 const SITES = [
   { type: 'panel', pos: [-15.4, 0, -18], yaw: 0, seed: 3, name: 'панельная' },
@@ -37,12 +45,17 @@ const AIM_FOV = 14; // поле зрения ПГО-7 — 13°
 // Что делает снаряд. R — дыра в бетоне, scar — сколько отделки отбито, rays — осколки, yard — волна по двору,
 // fire/fireR — шанс и радиус поджога; остальное см. DestructionWorld.explode
 const BLAST = {
-  frag: { R: 1.6, jet: 0.25, glass: 12, decor: 1.05, props: 2.3, push: 1, rays: 90, scar: 3.5, soot: 2.3, fire: 0.35, fireR: 3.4, yard: 1, fx: 1 },
-  heat: { R: 0.72, jet: 0.1, glass: 6, decor: 0.62, props: 1.2, push: 0.5, rays: 34, scar: 1.9, soot: 1.4, fire: 0.3, fireR: 2, yard: 0.65, fx: 0.62 },
-  tbg: { R: 2.2, jet: 0, glass: 24, decor: 1.75, props: 4.2, push: 2.4, bias: 0.25, panels: 4.4, rays: 26, scar: 4.8, soot: 4.4, fire: 1, fireR: 7, yard: 1.7, fx: 1 },
-  tank: { R: 0.8, jet: 0, glass: 9, decor: 0.9, props: 1.6, push: 0.9, rays: 20, scar: 2.4, soot: 2.2, fire: 0.9, fireR: 3.4, yard: 0.8, fx: 0.75 },
+  frag: { R: 1.6, jet: 0.25, glass: 12, decor: 1.05, props: 2.3, push: 1, rays: 90, scar: 3.5, soot: 2.3, fire: 0.35, fireR: 3.4, yard: 1, fx: 1, pit: 1.05 },
+  heat: { R: 0.72, jet: 0.1, glass: 6, decor: 0.62, props: 1.2, push: 0.5, rays: 34, scar: 1.9, soot: 1.4, fire: 0.3, fireR: 2, yard: 0.65, fx: 0.62, pit: 0.6 },
+  tbg: { R: 2.2, jet: 0, glass: 24, decor: 1.75, props: 4.2, push: 2.4, bias: 0.25, panels: 4.4, rays: 26, scar: 4.8, soot: 4.4, fire: 1, fireR: 7, yard: 1.7, fx: 1, pit: 0.9 },
+  tank: { R: 0.8, jet: 0, glass: 9, decor: 0.9, props: 1.6, push: 0.9, rays: 20, scar: 2.4, soot: 2.2, fire: 0.9, fireR: 3.4, yard: 0.8, fx: 0.75, pit: 0.6 },
+  charge: { R: 1.45, jet: 0.15, glass: 11, decor: 1, props: 2, push: 0.9, rays: 44, scar: 2.9, soot: 1.9, fire: 0.15, fireR: 2.4, yard: 0.9, fx: 0.85, pit: 1.2 },
+  gas: { R: 0.9, jet: 0, glass: 17, decor: 1.5, props: 3, push: 1.6, bias: 0.2, panels: 3.6, rays: 14, scar: 3.2, soot: 3, fire: 0.9, fireR: 5, yard: 1.1, fx: 0 },
+  kab: { bomb: { core: 3.3, R: 5, panels: 8.5, glass: 62, decor: 3, props: 7.5, push: 5 }, rays: 120, scar: 9, soot: 6.5, fire: 0.5, fireR: 9, yard: 4.2, fx: 0 },
 };
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
+const CLOTHS = [0xe9e4d8, 0xd8c8a4, 0xb98d7a, 0x9db0a4, 0xe8e8ee, 0xc7a86a, 0xa44a3c];
+const PAPER = new Set([L.WALLPAPER_A, L.WALLPAPER_B]);
 
 const $ = (id) => document.getElementById(id);
 const params = new URLSearchParams(location.search);
@@ -53,6 +66,7 @@ class Game {
   async init() {
     await say('Запускаю физику');
     await RAPIER.init();
+    await tick(); warmup(RAPIER);
     const canvas = $('view');
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     const set = this.settings = new Settings(r.getContext(), params.get('q')), S = set.v;
@@ -71,13 +85,15 @@ class Game {
     this.sun = createSky(r, this.scene, S.tex ? 1024 : 512).sun;
 
     this.world = new RAPIER.World({ x: 0, y: -9.81, z: 0 });
+    this.world.mapNewSoftBodies = () => {}; // мягких тел у нас нет, а обход всех коллайдеров ради них стоит денег каждый шаг
     await say('Кладу асфальт, сажаю берёзы');
     this.mirror = new Mirror();
     this.env = new Environment({ scene: this.scene, tex: this.tex, RAPIER, world: this.world, mirror: this.mirror });
     this.fx = new Particles(r, SMOKE.at(-1).limit, SMOKE[S.smoke].puff);
     this.fx.probe = (x, y, z) => this.skyAt(x, y, z);
-    this.rubble = new Rubble(this.scene, this.world, RAPIER, this.tex, DEBRIS.at(-1).rubble);
-    this.flash = new THREE.PointLight(0xffa25a, 0, 45, 1.7); this.scene.add(this.flash);
+    this.rubble = new Rubble(this.scene, this.world, RAPIER, this.tex); this.rubble.cam = this.camera.position;
+    this.rubble.floor = (x, z) => this.env.height(x, z); this.peels = new Peels({ scene: this.scene, world: this.world, R: RAPIER, tex: this.tex, rubble: this.rubble, time: this.env.time }); this.storm = 0; this.hold = 0; this.chores = [];
+    this.flash = new THREE.PointLight(0xffa25a, 0, 70, 1.7); this.flashK = 16; this.scene.add(this.flash);
     this.fire = new Fire({ scene: this.scene, fx: this.fx, world: this.world, R: RAPIER }); this.leaks = []; this.edges = []; this.power = 1;
     this.audio = new Audio();
     this.hud = new Hud();
@@ -86,21 +102,25 @@ class Game {
     this.physics = { world: this.world, R: RAPIER, D: this.D };
     this.player = new Player({ physics: this.physics, camera: this.camera, spawn: SPAWN, yaw: SPAWN_YAW });
     this.player.onStep = (k) => this.audio.step(k); this.rubble.skip = this.player.body;
-    this.yardHooks();
+    this.yardHooks(); this.strands = new Strands(this.scene); this.wells = new Wells({ scene: this.scene, time: this.env.time, fx: this.fx, audio: this.audio, land: this.env.land, quench: (...a) => this.fire.quench(...a) });
     this.rpg = new RPG7({ scene: this.scene, camera: this.camera, physics: this.physics, player: this.player, fx: this.fx, audio: this.audio, onHit: (h) => this.boom(h) });
-    this.rpg.onPass = (a, b) => this.throughGlass(a, b);
+    this.rpg.onPass = (a, b) => this.throughGlass(a, b); this.player.floor = this.rubble.floor;
+    this.strike = new Strike(this); this.charges = new Charges(this); this.after = new Aftermath(this);
+    this.rpg.onTool = (id) => (id === 'kab' ? this.strike.call() : this.charges.throw());
     this.post = new Post(r, this.scene, this.camera, this.fx);
     this.mirror.hide.push(this.rpg.view);
     this.timeScale = 1; this.slow = false; this.time = 0; this.acc = 0; this.playing = false; this.expo = 1; this.shockT = 9;
-    this.cost = { phys: 0, brk: 0, frame: 16 }; this.scale = 1; this.slowFrames = 0; this.intro = true;
-    addEventListener('resize', () => this.resize());
+    this.cost = { phys: 0, brk: 0, frame: 16, cpu: 0 }; this.gov = new Governor(); this.intro = true; this.tick = 0; this.idle = 0;
+    addEventListener('resize', () => (this.stale = true));
     this.input();
-    this.apply(new Set(Object.keys(S)));
+    this.apply(new Set(Object.keys(S))); this.resize();
     set.onChange((ch) => this.apply(ch));
     this.guard(r);
     await say('Компилирую шейдеры');
     this.player.update(0.001); this.rpg.update(0.001, 0.001);
+    r.setRenderTarget(this.post.composer.renderTarget1); r.compile(this.scene, this.camera); r.setRenderTarget(null); // и то, чего ещё нет в кадре: иначе первая искра подвесит игру
     this.frame(1 / 60, true);
+    this.settle();
     await say(eased ? 'В прошлый раз телефону не хватило памяти, поэтому графика снижена на ступень. Вернуть её можно в настройках.' : '');
     this.prev = performance.now();
     r.setAnimationLoop((t) => this.loop(t));
@@ -122,6 +142,9 @@ class Game {
     this.shadowDirty = true;
   }
 
+  /** Первый шаг строит дерево столкновений для обоих домов: пусть это случится до игры. */
+  settle() { this.world.timestep = 1e-4; this.world.step(); this.world.step(); }
+
   async rebuild() {
     if (this.busy) return;
     this.busy = true;
@@ -130,9 +153,9 @@ class Game {
     for (const p of [...this.D.props]) this.D.removeProp(p, false);
     for (const b of this.D.buildings) this.world.removeRigidBody(b.body);
     for (const v of this.views.values()) v.dispose(this.scene);
-    this.rubble.clear(); this.fire.clear(); this.fx.clear(); this.rpg.clear();
+    this.rubble.clear(); this.fire.clear(); this.fx.clear(); this.rpg.clear(); this.peels.clear(); this.wells.clear(); this.strike.clear(); this.charges.clear(); this.after.clear(); this.hold = this.chores.length = 0;
     this.env.reset();
-    await this.build();
+    await this.build(); this.settle();
     say('');
     this.player.reset();
     this.busy = false;
@@ -151,14 +174,17 @@ class Game {
       propRemoved: (p) => V(p.building).remove(p),
       shards: (o) => this.rubble.burst(o),
       vacated: (p, r) => this.rubble.disturb(p[0], p[1], p[2], r),
-      shatter: (o) => this.rubble.shatter(o),
+      // когда рушится всё сразу, на каждый предмет тратим меньше кусков: общее число на экране то же
+      shatter: (o) => this.rubble.shatter({ max: clamp(Math.round(70 / (1 + this.storm++ / 14)), 9, 70), ...o }),
+      seam: (p, el) => { if (el.t > 0.2 || R1() < 0.4) this.rubble.wool(p, 3 + Math.floor(R1() * 5), [0, 0.5, 0], { spread: 0.25, size: 0.16, kind: el.reinf ? 1 : 0 }); },
       dust: ({ pos, amount, vel, kind, burst }) => { this.fx.dust(...pos, ...vel, amount, dustC[kind], burst); if (pos[1] < 3) this.soil(pos, 2.2 + amount * 1.6, 0.14 * amount); },
       impact: ({ pos, J, dv, vol, kind }) => {
         this.audio.impact(pos, J, kind);
         if (vol > 0.05) { const a = clamp(Math.sqrt(J / 9000), 0.1, 2.6); this.fx.dust(...pos, 0, 0.4, 0, a, dustC[kind], J > 12000); if (pos[1] < 2.5) this.soil(pos, 1.2 + a * 2, 0.1 * Math.min(1, a)); }
         if (vol > 0.12) this.rubble.burst({ pos, vel: [0, dv * 0.25, 0], spread: 0.35, count: clamp(Math.round(J / 4000), 2, 16), kind, size: 0.07 });
         const d = this.camera.position.distanceTo(this.v3.set(...pos));
-        if (J > 9000) this.player?.shake(clamp((J / 90000) * (1 - d / 40), 0, 0.28));
+        if (J > 15000 && vol > 0.1 && this.time > (this.dentT || 0) && pos[1] < this.env.height(pos[0], pos[2]) + 0.5) { this.dentT = this.time + 0.14; this.env.dent(pos[0], pos[2], J); }
+        if (J > 9000) this.player?.shake(clamp((J / 90000) * (1 - d / 40), 0, 0.2), 0.45);
       },
       crack: ({ pos, area }) => {
         this.audio.crack(pos, area); if (R1() < 0.5) this.fx.dust(...pos, 0, -0.3, 0, clamp(area * 0.6, 0.12, 0.7));
@@ -167,8 +193,8 @@ class Game {
       detach: (k) => { const p = k.toWorld(k.origin); this.fx.dust(...p, 0, -0.5, 0, clamp(k.vol * 0.35, 0.3, 2.2), dustC[k.cells.values().next().value.el.reinf ? 'concrete' : 'brick']); },
       // стекло сыплется в обе стороны: наружу кучей под окно, внутрь — по комнате
       glass: (g, b, w, jag, P) => {
-        V(b).breakGlass(g, jag); this.audio.glass(w);
-        const d = this.camera.position.distanceTo(this.v3.set(...w)), A = g.w * g.h, n = clamp(Math.round(A * (d < 30 ? 64 : 26)), 6, 96);
+        V(b).breakGlass(g, jag); this.audio.glass(w); if (P) this.curtain(g, b);
+        const d = this.camera.position.distanceTo(this.v3.set(...w)), A = g.w * g.h, n = clamp(Math.round(A * (d < 30 ? 64 : 26) / (1 + this.storm++ / 10)), 5, 96);
         let v = [0, 0.2, 0]; if (P) { const x = w[0] - P[0], y = w[1] - P[1], z = w[2] - P[2], l = Math.max(1, Math.hypot(x, y, z)), q = clamp(16 / l, 0.5, 6); v = [(x / l) * q, (y / l) * q * 0.4 + 0.3, (z / l) * q]; }
         const back = v.map((c, i) => (i === 1 ? 0.3 : -c * 0.5));
         const sp = Math.max(g.w, g.h) * 0.42;
@@ -183,6 +209,13 @@ class Game {
     };
   }
 
+  /** Штору выносит наружу через выбитое окно. */
+  curtain(g, b) {
+    const o = g.decor, z = g.c[2]; if (o.kind !== 'window' || o.blown || g.axis !== 'z' || g.h < 0.9 || Math.abs(Math.abs(z) - b.size.depth) > 0.7) return; o.blown = true; if (R1() > 0.5 || this.peels.cloths > 46) return;
+    const s = Math.sign(z), at = [g.c[0] + rr(-0.1, 0.1), g.c[1] + g.h / 2 - 0.02, z + s * 0.05], w = b.toWorld(at), q = b.toWorld([at[0], at[1], at[2] + s]); this.peels.cloths = (this.peels.cloths || 0) + 1;
+    this.peels.curtain(w, q.map((v, i) => v - w[i]), Math.min(1.1, g.w * rr(0.8, 1.2)), g.h * rr(0.85, 1.25), CLOTHS[Math.floor(R1() * CLOTHS.length)]);
+  }
+
   /** Бетонная крошка на земле вокруг удара. */
   soil(p, r, k) { this.env.mark(p[0], p[2], r, 1, k * (0.35 + this.fx.dustK)); }
 
@@ -193,12 +226,15 @@ class Game {
       glass: (pos, vel, count) => { rubble.burst({ pos, vel, spread: 0.35, count, kind: 'glass', size: 0.035, fan: 2.2 }); audio.glass(pos); },
       sparks: (pos, n) => fx.sparks(...pos, n, { speed: 6 }),
       clang: (pos, J) => { audio.clang(pos, clamp(J / 9000, 0.2, 1)); fx.sparks(...pos, 8, { speed: 4 }); },
+      beep: (pos, voice) => audio.beep(pos, voice),
       tank: (c, pos) => {
         const p = new THREE.Vector3(pos[0], pos[1] + 0.3, pos[2]);
         fx.fireball(p.x, p.y, p.z, 0.72); cars.rupture(c); this.detonate(p, new THREE.Vector3(0, -1, 0), { x: 0, y: 1, z: 0 }, 'tank', { skip: c });
         for (let i = 0; i < 4; i++) this.fire.spot(p.x + rr(-2.4, 2.4), 0.6, p.z + rr(-2.4, 2.4), rr(0.3, 0.7), rr(10, 22), 0.6);
       },
     });
+    this.env.onBirds = () => { const q = this.env.birds.list; for (let i = 0; i < 7; i++) this.after.later(rr(0.3, 5), () => { const b = q[Math.floor(R1() * q.length)].p; audio.caw([b.x, b.y, b.z]); }); };
+    this.env.onLeaves = (o, p, n) => { const d = Math.hypot(o.x - p.x, o.z - p.z) || 1, vx = (o.x - p.x) / d, vz = (o.z - p.z) / d; for (let i = rubble.ration(n); i > 0; i--) { const s = rr(2, 9), k = R1(), a = R1() * 6.28, r = R1() * 2.2; rubble.emit('paper', o.x + Math.cos(a) * r, rr(4, 9), o.z + Math.sin(a) * r, vx * s, rr(0, 3), vz * s, rr(0.03, 0.055), 1, rr(0.04, 0.07), [0.30 + 0.35 * k, 0.12 + 0.2 * k, 0.012], L.WHITEWASH, null, 9); } };
     Object.assign(street.hooks, {
       shatter: (o) => rubble.shatter(o), sparks: (pos, n) => fx.sparks(...pos, n, { speed: 5 }), crack: (pos, k) => audio.crack(pos, k),
       trash: (pos) => { rubble.papers(pos, 16, [0, 3, 0]); rubble.flakes({ pos, vel: [0, 4, 0], spread: 0.5, count: 26, layer: L.SHEET, tint: 0x9a8a6a, size: 0.1, fan: 4, thick: 0.1 }); },
@@ -208,25 +244,34 @@ class Game {
   /** Что высыпается и вытекает из разбитого. */
   spill(name, pos, o) {
     const { rubble: Q, fx } = this, [x, y, z] = pos, bits = (layer, tint, count, size, extra) => Q.flakes({ pos, vel: [0, 1.2, 0], spread: 0.35, count, layer, tint, size, fan: 2.6, ...extra });
-    if (name === 'shelf') { if (!o.burnt) Q.papers(pos, 16, [0, 1.5, 0]); } else if (name === 'sofa' || name === 'bed') bits(L.FABRIC, o.burnt ? 0x2a2623 : 0xece4d0, 34, 0.085, { thick: 0.5, fan: 3 });
+    if (name === 'shelf') { if (!o.burnt) Q.papers(pos, 16, [0, 1.5, 0]); } else if (name === 'sofa' || name === 'bed') bits(L.FABRIC, o.burnt ? 0x2a2623 : 0xece4d0, 34, 0.085, { thick: 0.5, fan: 3 }), o.burnt || (Q.wool(pos, 7, [0, 1.4, 0], { kind: 2, size: 0.13 }), name === 'bed' && Q.feathers(pos, 34, [0, 2.5, 0]));
     else if (name === 'tv') { Q.burst({ pos, spread: 0.2, count: 22, kind: 'glass', size: 0.04 }); fx.sparks(x, y, z, 26, { speed: 5 }); } else if (name === 'table' || name === 'cupboard' || name === 'cabinet') bits(L.WHITEWASH, 0xf4f1ea, 18, 0.05, { thick: 0.1 });
     else if (name === 'lamp') { Q.burst({ pos, spread: 0.15, count: 16, kind: 'glass', size: 0.03 }); fx.sparks(x, y, z, 30, { speed: 4 }); this.wire(pos); } else if (name === 'ac' || name === 'fridge' || name === 'socket') { fx.sparks(x, y, z, 20, { speed: 5 }); if (name === 'socket') this.wire(pos); }
     else if (name === 'radiator') this.leak(pos);
-    else if (name === 'stove' && this.fire.level && R1() < 0.75) this.fire.spot(x, y - 0.25, z, 0.16, rr(22, 40), 0.7, 1);
+    else if (name === 'stove' && this.fire.level) { if (R1() < 0.5) this.fire.spot(x, y - 0.25, z, 0.16, rr(22, 40), 0.7, 1); else this.after.leak(pos); } // либо факел, либо газ копится молча
   }
   /** Перебитая проводка ещё несколько секунд искрит. */
   wire(w) { if (this.leaks.length < 30) this.leaks.push({ wire: true, w, t: rr(2.5, 7), next: rr(0.1, 0.6) }); }
   leak(w) { const a = R1() * 6.28; if (this.leaks.length < 30) this.leaks.push({ w, d: [Math.cos(a), Math.sin(a)], t: 9, next: 0 }); }
 
   /** Пробоина: отделка летит с обеих сторон, края ещё какое-то время осыпаются. */
-  hole({ el, pos, r, n, dir }) {
+  hole({ el, pos, r, n, dir, cluster, heavy }) {
     const { rubble: Q } = this, out = Math.sign(n[0] * dir[0] + n[1] * dir[1] + n[2] * dir[2]) || 1, big = clamp(Math.round(r * r * 24), 6, 64);
     for (const side of [1, -1]) {
       const exit = side === out, layer = side > 0 ? el.front : el.back, tint = (side > 0 ? el.tint : el.tint2) ?? 0xffffff, sp = exit ? 5 : 3.4, at = pos.map((v, i) => v + n[i] * side * (el.t / 2 + 0.06));
       const soft = layer === L.WALLPAPER_A || layer === L.WALLPAPER_B, tile = layer === L.MOSAIC || layer === L.SILICATE || layer === L.REDBRICK;
       Q.flakes({ pos: at, vel: n.map((v) => v * side * sp), spread: r * 0.8, count: big, layer, tint, size: tile ? 0.05 : 0.075, fan: 2.2, thick: soft ? 0.05 : tile ? 0.3 : 0.16 });
       Q.flakes({ pos: at, vel: n.map((v) => v * side * sp * 0.7), spread: r, count: big, layer: L.WHITEWASH, tint: 0xd9d4c8, size: 0.06, fan: 1.8, thick: 0.25 }); // голая штукатурка из-под обоев
+      if (soft || layer === L.ROOF) { // обои рвутся полосами: что-то улетает, что-то повисает на краю; на крыше так же рвётся рубероид
+        Q.curls(at, clamp(Math.round(r * r * 7), 3, heavy ? 9 : 16), n.map((v) => v * side * 3), layer, tint, soft ? 0.27 : 0.42, r * 0.7);
+        if (!cluster && !heavy) this.peels.fringe({ pos, n, r, layer, tint, side, t: el.t, count: clamp(Math.round(3 + r * 5), 4, 11) });
+      }
+      if (layer === L.PARQUET) for (let i = clamp(Math.round(r * 9), 4, 16); i > 0; i--) { const q = rr(0.7, 1.1); Q.emit('piece', at[0] + rr(-r, r) * 0.7, at[1], at[2] + rr(-r, r) * 0.7, rr(-3, 3), rr(1, 5), rr(-3, 3), rr(0.15, 0.4), 0.016, 0.052, [0.62 * q, 0.44 * q, 0.27 * q], L.WOOD, null, 12); }
     }
+    const away = [dir[0] * 3, 1.2, dir[2] * 3], many = heavy ? 0.6 : 1;
+    if (el.t > 0.25 || el.front === L.ROOF) Q.wool(pos, Math.round(clamp(r * r * 9, 4, 20) * many), away, { spread: r * 0.5, size: 0.19, kind: el.reinf ? 1 : 0 }); // трёхслойная панель: внутри минвата
+    if (el.reinf && el.t > 0.1) Q.rods(pos, Math.round(clamp(r * 3.5, 1, 6) * many), away, r * 0.5);
+    if (!cluster && !heavy && el.t < 0.35 && R1() < 0.6) { const u = Math.hypot(n[0], n[2]) > 0.3 ? [-n[2], 0, n[0]] : [1, 0, 0], q = rr(-0.6, 0.6) * r; this.peels.cable([pos[0] + u[0] * q, pos[1] + (n[1] ** 2 > 0.5 ? 0 : r * 0.95), pos[2] + u[2] * q], n.map((v) => v * (R1() < 0.5 ? 1 : -1)), rr(0.35, 1.3)); }
     if (this.edges.length < 40) this.edges.push({ pos, n, r: r * 1.08, t: rr(2, 4.5), el });
     if (el.kind === 'wall' && el.t < 0.5 && el.lo[1] > 0.3 && R1() < 0.28) this.wire([pos[0] + rr(-0.3, 0.3), pos[1] + r * 0.8, pos[2] + rr(-0.3, 0.3)]);
   }
@@ -288,19 +333,21 @@ class Game {
   }
 
   /** Взрыв с полным набором последствий. */
-  detonate(p, dir, n, id, { skip = null, hit = true } = {}) {
-    const B = BLAST[id], k = (id === 'tank' ? 1 : this.power) ** 0.42, P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
-    if (id !== 'tbg' && id !== 'tank') this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8);
-    D.explode(P, [dir.x, dir.y, dir.z], { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, props: B.props * k, panels: (B.panels || 0) * k });
+  detonate(p, dir, n, id, { skip = null, hit = true, size = 1 } = {}) {
+    const B = BLAST[id], k = size * (id === 'tank' || id === 'gas' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
+    if (B.fx && id !== 'tbg' && id !== 'tank') this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8);
+    if (B.bomb) D.bomb(P, [dir.x, dir.y, dir.z], Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'push' ? v * k * k : v * k])));
+    else D.explode(P, [dir.x, dir.y, dir.z], { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, props: B.props * k, panels: (B.panels || 0) * k });
     for (const [b, v] of this.views) { const q = b.toRest(P); v.volume.burn(q, B.soot * k, 0.95); v.volume.burn(q, B.scar * k, 0.72, 1); }
-    this.shrapnel(p, n, Math.round(B.rays * Math.min(2, k)), 9 * k);
-    this.env.blast(p, B.yard * k, skip);
+    const rays = Math.round(B.rays * Math.min(2, k)), at = p.clone(), N = { x: n.x, y: n.y, z: n.z }; for (let left = rays; left > 0; left -= 24) this.chores.push(() => this.shrapnel(at, N, Math.min(24, left), 9 * k));
+    this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
     Q.unsettle(p.x, p.y, p.z, 4.5 * k, 5 * k);
     this.audio.explosion(P, B.yard * k);
     this.fire.blast(P, B.fireR * k, B.fire);
     this.shock = { p: new THREE.Vector3(p.x, p.y, p.z), k: B.yard * k }; this.shockT = 0;
-    this.flash.position.set(p.x + n.x * 0.6, p.y + n.y * 0.6 + 0.3, p.z + n.z * 0.6); this.flash.intensity = 900 * B.yard * k;
+    this.flash.position.set(p.x + n.x * 0.6, p.y + n.y * 0.6 + 0.3, p.z + n.z * 0.6); this.flash.intensity = 900 * Math.min(8, B.yard * k); this.flashK = B.bomb ? 6 : 16;
     if (p.y < 1.8) this.env.mark(p.x, p.z, 3.1 * k * (id === 'heat' ? 0.6 : 1), 0, 0.9);
+    if (B.pit && p.y < 1.3 + this.env.height(p.x, p.z) && !this.env.inHouse(p.x, p.z)) { const [a, c] = this.env.surface(p.x, p.z); this.env.crater(p.x, p.z, B.pit * k * (a > 90 || c > 90 ? 0.8 : 1) * clamp(1.25 - Math.max(0, p.y) * 0.6, 0.45, 1), 0.42); }
     if (!hit && p.y < 0.4) { // попали в землю
       const [a, c] = this.env.surface(p.x, p.z), hard = a > 90 || c > 90;
       this.fx.dust(p.x, 0.4, p.z, 0, 5, 0, 2.6, hard ? [0.32, 0.31, 0.30] : [0.24, 0.19, 0.14], true);
@@ -309,6 +356,24 @@ class Game {
     const d = this.camera.position.distanceTo(p), r = 7 * B.yard * k;
     this.player.shake(clamp((1.05 - d / 48) * Math.sqrt(B.yard * k), 0.1, 1)); this.touch?.buzz(Math.round(clamp(160 * B.yard - d * 3, 20, 220)));
     if (d < r) { const q = (1 - d / r) * 7, v = this.v3.subVectors(this.camera.position, p).normalize(); this.player.push(v.x * q, 2.5 + q * 0.3, v.z * q); this.hurt = Math.max(this.hurt || 0, 1 - d / r); }
+  }
+
+  /** Волна срывает обои: целые полосы отстают от потолка и свешиваются. */
+  peel(P, r) {
+    let left = 14;
+    for (const [b, v] of this.views) {
+      const q = b.toRest(P); if (q[0] < -r || q[0] > b.size.len + r || Math.abs(q[2]) > b.size.depth + r) continue;
+      for (const el of b.elements) {
+        if (left <= 0) return; if (el.kind !== 'wall' || Math.hypot(el.pos[0] - q[0], el.pos[1] - q[1], el.pos[2] - q[2]) > r + 1) continue;
+        for (const side of [1, -1]) {
+          const layer = side > 0 ? el.front : el.back; if (!PAPER.has(layer) || R1() < 0.45) continue;
+          const at = el.lo.map((lo, i) => lerp(lo, el.hi[i], R1())); at[1] = el.hi[1] - 0.05; const l = el.toLocal(at), c = el.locate(l[0], l[1]); if (!c || c.cluster) continue;
+          const len = rr(0.6, 2), rest = el.toRest(l[0], l[1], side * (el.t / 2 + 0.006)), w = b.toWorld(rest), t = b.toWorld(el.toRest(l[0], l[1], side * (el.t / 2 + 1))), n = w.map((x, i) => (t[i] - x) / (1 - 0.006));
+          this.peels.sheet({ root: w, n, len, layer, tint: (side > 0 ? el.tint : el.tint2) ?? 0xffffff }); left--;
+          for (let y = 0.2; y < len * 1.1; y += 0.3) v.volume.burn([rest[0], rest[1] - y, rest[2]], 0.42, 0.75, 1); // под полосой голая стена
+        }
+      }
+    }
   }
 
   /** Осколки секут стены: каждая точка — выбоина, крошка отделки, иногда искра. */
@@ -353,8 +418,8 @@ class Game {
       this.touch = new Touch({
         settings: this.settings, player: () => P, playing: () => this.playing, isAim: () => this.aimHeld,
         look: (dx, dy) => P.look(dx, dy, 0.0056 * sens()),
-        fire: (on) => (this.fireHeld = on), aim: () => (this.aimHeld = !this.aimHeld),
-        round: (i) => this.settings.set('round', i), slow: () => (this.slow = !this.slow), fly: () => { P.fly = !P.fly; P.vy = 0; }, rebuild: () => this.rebuild(), pause: () => this.pause(),
+        fire: (on) => { this.fireHeld = on; if (on) this.fireTap = true; }, aim: () => (this.aimHeld = !this.aimHeld),
+        boom: () => this.charges.blow(), round: (i) => this.settings.set('round', i), slow: () => (this.slow = !this.slow), fly: () => { P.fly = !P.fly; P.vy = 0; }, rebuild: () => this.rebuild(), pause: () => this.pause(),
       });
     }
     this.start = () => {
@@ -368,7 +433,7 @@ class Game {
     };
     this.pause = () => {
       if (!this.playing) return;
-      this.playing = false; alive.set(false); P.keys.clear(); this.fireHeld = this.aimHeld = false; this.edge.x = this.edge.y = 0;
+      this.playing = false; alive.set(false); P.keys.clear(); this.fireHeld = this.fireTap = this.aimHeld = false; this.edge.x = this.edge.y = 0;
       this.hud.show(false); this.touch?.show(false); this.audio.sleep(); this.wake?.release?.().catch(() => {}); this.wake = null;
       if (document.pointerLockElement) document.exitPointerLock();
       this.menu.show(true);
@@ -384,7 +449,8 @@ class Game {
       if (['Space', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.code)) e.preventDefault();
       P.keys.add(e.code);
       if (e.repeat) return;
-      const num = ['Digit1', 'Digit2', 'Digit3'].indexOf(e.code); if (num >= 0) this.settings.set('round', num);
+      const num = ['Digit1', 'Digit2', 'Digit3', 'Digit4', 'Digit5'].indexOf(e.code); if (num >= 0) this.settings.set('round', num);
+      if (e.code === 'KeyE') this.charges.blow();
       if (e.code === 'KeyT') this.slow = !this.slow;
       if (e.code === 'KeyV') { P.fly = !P.fly; P.vy = 0; }
       if (e.code === 'KeyR') this.rebuild();
@@ -399,9 +465,9 @@ class Game {
       const f = (v, n) => { const q = v / n; return q < 0.06 ? 1 - q / 0.06 : q > 0.94 ? -(q - 0.94) / 0.06 : 0; };
       this.edge.x = document.pointerLockElement ? 0 : f(e.clientX, innerWidth); this.edge.y = document.pointerLockElement ? 0 : f(e.clientY, innerHeight);
     });
-    addEventListener('wheel', (e) => { if (this.playing && e.deltaY) this.settings.set('round', (this.settings.v.round + (e.deltaY > 0 ? 1 : 2)) % 3); }, { passive: true });
+    addEventListener('wheel', (e) => { if (this.playing && e.deltaY) this.settings.set('round', (this.settings.v.round + (e.deltaY > 0 ? 1 : ROUNDS.length - 1)) % ROUNDS.length); }, { passive: true });
     document.addEventListener('mouseleave', () => (this.edge.x = this.edge.y = 0));
-    addEventListener('mousedown', (e) => { if (!this.playing) return; if (!document.pointerLockElement) lock(); if (e.button === 0) this.fireHeld = true; if (e.button === 2) this.aimHeld = true; });
+    addEventListener('mousedown', (e) => { if (!this.playing) return; if (!document.pointerLockElement) lock(); if (e.button === 0) this.fireHeld = this.fireTap = true; if (e.button === 2) this.aimHeld = true; });
     addEventListener('mouseup', (e) => { if (e.button === 0) this.fireHeld = false; if (e.button === 2) this.aimHeld = false; });
   }
 
@@ -427,18 +493,17 @@ class Game {
     const v = this.settings.v, has = (...k) => k.some((q) => ch.has(q)), r = this.renderer;
     if (has('tex') && this.texSize !== v.tex) { if (this.texSize !== undefined) bakeTextures(r, TEX[v.tex], this.tex); this.texSize = v.tex; }
     if (has('grass') && this.grassLvl !== v.grass) {
-      const old = this.env.grassMesh; this.grassLvl = v.grass; this.env.setGrass(GRASS[v.grass]);
-      this.mirror.hide = this.mirror.hide.filter((o) => o !== old); if (this.env.grassMesh) this.mirror.hide.push(this.env.grassMesh);
+      this.grassLvl = v.grass; this.env.setGrass(GRASS[v.grass]);
     }
     if (has('smoke')) this.fx.setLevel(SMOKE[v.smoke]);
-    if (has('debris')) { const d = DEBRIS[v.debris]; LIMITS.bodies = d.bodies; LIMITS.awake = d.awake; this.rubble.setLimit(d.rubble, d.live); }
+    if (has('litter')) { this.rubble.setLimit(LITTER[v.litter].bits); LIMITS.ghosts = LITTER[v.litter].lumps; }
     this.fx.dustK = DUST[v.dust]; this.power = v.power / 100;
     if (has('flames')) { this.fire.level = v.flames; if (!v.flames) this.fire.clear(); }
     Object.assign(this.rpg.cfg, { power: v.power / 100, speed: v.rspeed / 100, reload: v.reload, spread: v.spread / 100, drop: v.drop, salvo: v.salvo, recoil: v.recoil / 100 });
-    if (has('round')) { this.rpg.select(v.round, !this.playing); this.hud.round(v.round, ROUNDS[v.round]); }
+    if (has('round', 'kabSize')) { this.rpg.select(v.round, !this.playing); this.hud.round(v.round, v.round === 3 ? { ...ROUNDS[3], name: `КАБ-${v.kabSize}` } : ROUNDS[v.round]); }
     if (has('shadow')) { this.sun.userData.fit = false; this.shadowDirty = true; }
-    if (has('ao', 'bloom', 'smaa')) { const key = `${v.ao}${v.bloom}${v.smaa}`; if (key !== this.postKey) { this.postKey = key; this.post.configure({ ao: [false, 'half', 'full'][v.ao], bloom: v.bloom, smaa: v.smaa }); } }
-    if (has('res', 'mirror', 'ao', 'bloom', 'smaa', 'autoRes')) { this.scale = 1; this.slowFrames = 0; this.resize(); }
+    if (has('ao', 'bloom', 'smaa', 'smoke')) { const key = `${v.ao}${v.bloom}${v.smaa}${SMOKE[v.smoke].res}`; if (key !== this.postKey) { this.postKey = key; this.post.configure({ ao: [false, 'half', 'full'][v.ao], bloom: v.bloom, smaa: v.smaa, fx: SMOKE[v.smoke].res }); } }
+    if (has('res', 'mirror', 'ao', 'bloom', 'smaa', 'autoRes', 'debris', 'smoke')) { this.gov.reset(); this.relief(); this.stale = true; }
     this.post.grade.uniforms.uFilm.value = v.film ? 1 : 0;
     this.player.shakeK = v.shake / 100; this.player.invert = v.invert;
     this.hud.perf = v.perf;
@@ -446,15 +511,27 @@ class Game {
     this.touch?.applySettings(v);
   }
 
-  get ratio() { return Math.max(0.25, (devicePixelRatio || 1) * this.settings.v.res / 100 * this.scale); }
+  /** Сколько счёта позволено процессору при текущей нагрузке. */
+  relief() {
+    const e = this.gov.ease, d = DEBRIS[this.settings.v.debris], k = [1, 0.7, 0.5, 0.35][e];
+    LIMITS.awake = Math.round(d.awake * k); LIMITS.bodies = Math.round(d.bodies * [1, 0.9, 0.8, 0.7][e]); this.rubble.maxLive = Math.round(d.live * k);
+    this.fx.mult = this.fx.base * [1, 0.85, 0.7, 0.5][e]; this.budget = [3, 2.4, 1.9, 1.4][e]; this.lag = [0, 0, 1, 2][e];
+  }
+
+  /** Плотность картинки внутри и на самом экране: внутренняя плавает, экранная постоянна. */
+  get ratio() { return Math.max(0.25, (devicePixelRatio || 1) * this.settings.v.res / 100 * this.gov.scale); }
   resText() { const k = (devicePixelRatio || 1) * this.settings.v.res / 100; return `${Math.round(innerHeight * k)}p`; }
 
+  /**
+   * Вызывать только перед отрисовкой кадра. Смена размера стирает холст: если сделать это после отрисовки, на экран уйдёт
+   * чёрный кадр. Поэтому холст меняется лишь вместе с окном, а разрешение под нагрузкой — внутри постобработки.
+   */
   resize() {
-    const w = innerWidth, h = innerHeight, pr = this.ratio;
-    this.renderer.setPixelRatio(pr); this.renderer.setSize(w, h, false);
+    const w = innerWidth, h = innerHeight, pr = this.ratio, d = devicePixelRatio || 1, out = Math.max(d * this.settings.v.res / 100, Math.min(d, 2)), key = `${w} ${h} ${out}`;
+    this.stale = false;
+    if (key !== this.canvasKey) { this.canvasKey = key; this.renderer.setPixelRatio(out); this.renderer.setSize(w, h, false); this.camera.aspect = w / h; this.camera.updateProjectionMatrix(); }
     this.post.setSize(w, h, pr);
     this.mirror.setSize(w * pr, h * pr, REFLECT[this.settings.v.mirror]);
-    this.camera.aspect = w / h; this.camera.updateProjectionMatrix();
   }
 
   /** Вертикальный угол обзора; на узком экране расширяем, чтобы не смотреть в щёлку. */
@@ -471,20 +548,17 @@ class Game {
   loop(now) {
     const raw = (now - this.prev) / 1000, target = this.settings.v.autoRes;
     if (!this.playing && raw < 0.03) return; // в меню хватает 30 кадров
-    this.prev = now;
-    const dt = Math.min(raw, 0.05);
+    if (!this.playing && this.idle < 6 && !this.busy && (this.idleT = (this.idleT || 0) + raw) > 0.4) { this.idleT = 0; this.idle++; this.settle(); } // холостые шаги, чтобы физика докомпилировалась в меню
+    if (this.playing && this.gov.skip((now - (this.beat || now)) / 1000, target)) { this.beat = now; return; }
+    this.beat = this.prev = now;
+    const dt = Math.min(raw, 0.05), t0 = performance.now();
     this.cost.frame = lerp(this.cost.frame, raw * 1000, 0.05);
     if (this.lost) return;
     if (this.playing && (this.aliveT = (this.aliveT || 0) + raw) > 15) { this.aliveT = 0; alive.set(true); }
-    try { this.frame(dt); } catch (e) { if ((this.fails = (this.fails || 0) + 1) < 8) console.error(e); } // один сбойный кадр не повод останавливать игру
-    // держим частоту кадров, меняя внутреннее разрешение
-    if (this.playing && target) {
-      const ms = 1000 / target;
-      this.slowFrames += this.cost.frame > ms * 1.25 ? 1 : this.cost.frame < ms * 1.04 ? -0.5 : 0;
-      if (this.slowFrames > 50 && this.scale > 0.55) { this.scale = Math.max(0.55, this.scale - 0.1); this.slowFrames = 0; this.resize(); }
-      if (this.slowFrames < -240 && this.scale < 1) { this.scale = Math.min(1, this.scale + 0.1); this.slowFrames = 0; this.resize(); }
-      this.slowFrames = clamp(this.slowFrames, -241, 51);
-    }
+    // разрешение и нагрузку подбираем до отрисовки, а не после: иначе кадр пропадёт
+    if (this.playing && target && this.gov.update(raw * 1000, this.cost.last || 0, target)) { this.relief(); this.stale = true; }
+    try { if (this.stale) this.resize(); this.frame(dt); } catch (e) { if ((this.fails = (this.fails || 0) + 1) < 8) console.error(e); } // один сбойный кадр не повод останавливать игру
+    this.cost.last = performance.now() - t0; this.cost.cpu = lerp(this.cost.cpu, this.cost.last, 0.05);
   }
 
   simulate(dt) {
@@ -492,28 +566,32 @@ class Game {
     this.acc += dt;
     const min = this.timeScale < 0.9 ? 0.0005 : 1 / 90;
     if (this.acc < min) return;
-    const n = this.cost.phys > 15 ? 1 : clamp(Math.ceil(this.acc / (1 / 48)), 1, 2), h = Math.min(this.acc / n, 1 / 45);
+    const n = this.cost.phys > 9 ? 1 : clamp(Math.ceil(this.acc / (1 / 48)), 1, 2), h = Math.min(this.acc / n, 1 / 45);
     this.acc = 0;
     this.world.timestep = h;
     for (let i = 0; i < n; i++) { this.world.step(); this.D.afterStep(h); }
     const t1 = performance.now();
-    this.D.update(5);
+    this.D.update(clamp(this.budget + 5 - (t1 - t0), 1.2, this.budget)); // физика съела кадр — разрушение подождёт до следующего
     const t2 = performance.now();
-    this.cost.phys = lerp(this.cost.phys, t1 - t0, 0.1); this.cost.brk = lerp(this.cost.brk, t2 - t1, 0.1);
+    this.spent = t2 - t0; this.cost.phys = lerp(this.cost.phys, t1 - t0, 0.1); this.cost.brk = lerp(this.cost.brk, t2 - t1, 0.1);
   }
 
   frame(dt, first) {
     const now = performance.now() * 0.001;
     const { player: P, rpg, camera: cam } = this;
-    this.timeScale = lerp(this.timeScale, this.slow ? 0.16 : 1, 1 - Math.exp(-dt * 7));
+    this.timeScale = lerp(this.timeScale, this.slow ? 0.16 : this.hold > 0 ? 0.3 : 1, 1 - Math.exp(-dt * (this.hold > 0 ? 25 : 6))); this.hold -= dt;
     const sim = this.playing || this.demo ? dt * this.timeScale : 0;
     this.time += sim;
     if (sim > 0 && !this.busy) {
-      if (this.fireHeld && rpg.fire()) { this.touch?.buzz(45); if (!this.settings.v.auto) this.fireHeld = false; }
+      if ((this.fireHeld || this.fireTap) && rpg.fire()) { this.touch?.buzz(45); if (!this.settings.v.auto) this.fireHeld = false; }
+      this.fireTap = false; // короткое нажатие могло начаться и кончиться между кадрами
       if (this.edge.x || this.edge.y) P.turn(this.edge.x * dt * 2.2, this.edge.y * dt * 1.2);
       const was = this.was ??= new THREE.Vector3(), up = 1.2; P.update(dt); this.simulate(sim); this.trickle(sim);
       if (was.distanceToSquared(P.pos) > 1e-5) { if (was.distanceToSquared(P.pos) < 4) this.throughGlass({ x: was.x, y: was.y + up, z: was.z }, { x: P.pos.x, y: P.pos.y + up, z: P.pos.z }, 0.2); was.copy(P.pos); }
     }
+    for (const t = performance.now(); this.chores.length && performance.now() - t < 2.5;) this.chores.shift()(); // мелкие последствия взрыва разносим по кадрам
+    if (sim > 0) { this.after.update(sim); this.storm *= Math.exp(-sim * 3); if (this.env.land.update()) this.shadowDirty = true; }
+    this.strike.update(sim, this.playing && rpg.tool === 'kab'); this.charges.update(sim); this.peels.update(sim); this.wells.update(sim); this.strands.update(this.D.hangs);
     if (this.intro && !this.demo) this.fly(now);
     rpg.aim = lerp(rpg.aim, this.aimHeld && this.playing ? 1 : 0, 1 - Math.exp(-dt * 13));
     const fov = lerp(this.baseFov(), AIM_FOV, rpg.aim ** 1.5);
@@ -523,10 +601,10 @@ class Game {
     this.env.update(sim || (this.playing ? 0 : dt)); // в меню трава и рябь живут
     this.fire.update(sim, cam); this.fx.update(sim, cam);
     if (this.fire.hurt > 0 && !P.fly) { this.hurt = Math.max(this.hurt || 0, Math.min(0.6, this.fire.hurt)); }
-    const busy = this.rubble.update(sim);
+    const busy = this.rubble.update(sim, this.spent);
     let moved = this.env.sync() || busy;
     for (const v of this.views.values()) { if (v.sync()) moved = true; v.volume.update(dt); }
-    this.flash.intensity *= Math.exp(-sim * 16); if (this.flash.intensity < 0.5) this.flash.intensity = 0;
+    this.flash.intensity *= Math.exp(-sim * this.flashK); if (this.flash.intensity < 0.5) this.flash.intensity = 0;
     this.hurt = (this.hurt || 0) * Math.exp(-dt * 0.9);
     const U = this.post.grade.uniforms; U.uHurt.value = this.hurt;
     // глаз привыкает: в тёмной комнате картинка светлеет, на улице возвращается
@@ -535,16 +613,17 @@ class Game {
     U.uExp.value = this.expo * this.settings.v.bright / 100;
     this.shockwave(sim);
     this.audio.update(cam, this.playing ? clamp(this.D.stats.awake / 170, 0, 1) * this.timeScale : 0, this.playing ? this.fire.power : 0);
-    // тени перерисовываем, только когда что-то двигалось
+    // тени перерисовываем, только когда что-то двигалось, и не чаще, чем нужно глазу
     const sh = SHADOW[this.settings.v.shadow];
     const f = this.v3.copy(cam.position).addScaledVector(cam.getWorldDirection(this.dir), sh.half * 0.45);
-    if (fitSun(this.sun, f, sh.half, sh.res, this.renderer) || moved || this.D.busy || this.shadowDirty || first) { this.renderer.shadowMap.needsUpdate = true; this.shadowDirty = this.D.busy; }
+    this.tick++; if (moved || this.D.busy) this.shadowDirty = true;
+    if (fitSun(this.sun, f, sh.half, sh.res, this.renderer) || first || (this.shadowDirty && this.tick % (sh.every + this.lag) === 0)) { this.renderer.shadowMap.needsUpdate = true; this.shadowDirty = false; }
     this.renderer.info.reset();
     this.fx.setShadow(this.sun);
-    this.mirror.render(this.renderer, this.scene, cam);
+    if (first || (this.tick + 1) % 2 === 0) this.mirror.render(this.renderer, this.scene, cam); // отражению хватает половины кадров
     this.post.render(dt, this.time + performance.now() * 0.001);
-    this.hud.update({ ready: rpg.status, aim: rpg.aim, slow: this.slow, fly: P.fly, perf: this.hud.perf && this.perfText() });
-    this.touch?.sync({ aim: !!this.aimHeld, slow: this.slow, fly: P.fly, crouch: P.keys.has('KeyC') });
+    this.hud.update({ tool: rpg.tool, range: this.strike.range, charges: this.charges.count, ready: rpg.status, aim: rpg.aim, slow: this.slow, fly: P.fly, perf: this.hud.perf && this.perfText() });
+    this.touch?.sync({ aim: !!this.aimHeld, slow: this.slow, fly: P.fly, crouch: P.keys.has('KeyC'), charges: this.charges.count });
   }
 
   /** Облёт двора за главным меню. */
@@ -563,14 +642,14 @@ class Game {
     q.project(cam);
     if (q.z > 1) { u.w = 0; return; }
     const half = Math.tan(cam.fov * Math.PI / 360) * 2 * Math.max(1, d), k = 1 - this.shockT / 0.5;
-    u.set(q.x * 0.5 + 0.5, q.y * 0.5 + 0.5, (1.5 + this.shockT * 75) / half, 0.03 * (this.shock.k || 1) * k * k * clamp(14 / d, 0.15, 1));
+    u.set(q.x * 0.5 + 0.5, q.y * 0.5 + 0.5, (1.5 + this.shockT * 75) / half, Math.min(0.075, 0.03 * (this.shock.k || 1) * clamp(14 / d, 0.15, 1)) * k * k * Math.min(1, this.player.shakeK));
   }
 
   dir = new THREE.Vector3();
 
   perfText() {
     const c = this.cost, i = this.renderer.info.render, s = this.D.stats;
-    return `${(1000 / c.frame).toFixed(0)} к/с   ${Math.round(innerWidth * this.ratio)}×${Math.round(innerHeight * this.ratio)}\nфизика ${c.phys.toFixed(1)} мс, разрушение ${c.brk.toFixed(1)} мс\nобломков ${this.D.clusters.size}, движутся ${s.awake}\nмелочи ${this.rubble.count}, очагов ${this.fire.nodes.length}, частиц ${this.fx.n}, вызовов ${i.calls}, треуг. ${(i.triangles / 1000).toFixed(0)}k`;
+    return `${(1000 / c.frame).toFixed(0)} к/с   ${Math.round(innerWidth * this.ratio)}×${Math.round(innerHeight * this.ratio)}, процессор ${c.cpu.toFixed(1)} мс, облегчение ${this.gov.ease}\nфизика ${c.phys.toFixed(1)} мс, разрушение ${c.brk.toFixed(1)} мс\nобломков ${this.D.clusters.size}, движутся ${s.awake}\nмелочи ${this.rubble.count}, очагов ${this.fire.nodes.length}, частиц ${this.fx.n}, вызовов ${i.calls}, треуг. ${(i.triangles / 1000).toFixed(0)}k`;
   }
 }
 

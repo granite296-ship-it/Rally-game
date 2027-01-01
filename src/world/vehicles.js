@@ -1,5 +1,6 @@
 // Машины: мнутся, теряют двери, капот и колёса, горят, и бак взрывается.
 
+import { dusty } from '../render/gust.js';
 import * as THREE from 'three';
 import { clamp, lerp, rigidAt, quatRotate } from '../core/math.js';
 import { softSun } from '../render/BuildingView.js';
@@ -14,15 +15,16 @@ export class Vehicles {
   constructor({ scene, world, RAPIER, tex }) {
     Object.assign(this, { scene, world, R: RAPIER, tex });
     this.list = []; this.parts = []; this.byHandle = new Map();
-    this.hooks = { glass() {}, sparks() {}, tank() {}, clang() {}, smoke() {} };
+    this.hooks = { glass() {}, sparks() {}, tank() {}, clang() {}, smoke() {}, beep() {} };
     const std = (c, r, m = 0, o = {}) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m, ...o });
     this.G = carGeometry();
     this.M = {
-      chrome: std(0xb4b7b8, 0.22, 1), black: std(0x141416, 0.88), red: std(0x7d0f0c, 0.18), amber: std(0xb35a12, 0.2), plate: std(0xd8d8d0, 0.5),
+      chrome: std(0xb4b7b8, 0.22, 1), black: std(0x141416, 0.88), red: std(0x7d0f0c, 0.18), amber: std(0xb35a12, 0.2), amberOn: std(0xff8a1e, 0.2, 0, { emissive: 0xff7a10, emissiveIntensity: 9 }), plate: std(0xd8d8d0, 0.5),
       lamp: new THREE.MeshPhysicalMaterial({ color: 0xcfd2cf, roughness: 0.08, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.03 }),
       glass: new THREE.MeshPhysicalMaterial({ onBeforeCompile: (sh) => { sh.fragmentShader = softSun(sh.fragmentShader); }, color: 0x07090a, roughness: 0.04, ior: 2.0, envMapIntensity: 1.1 }),
       cabin: std(0xffffff, 0.85, 0, { vertexColors: true }), wheel: std(0xffffff, 0.6, 0.25, { vertexColors: true }), char: std(0x15120f, 0.97), charV: std(0x4a423c, 0.95, 0, { vertexColors: true }),
     };
+    for (const k of ['chrome', 'black', 'lamp', 'glass', 'cabin', 'wheel']) dusty(this.M[k]); // пыль после бомбы садится и на машины
     this.ghostMat = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false }); // только ради тени
     for (const c of LOT) this.list.push({ spec: c });
     this.reset();
@@ -42,7 +44,7 @@ export class Vehicles {
 
   build(c) {
     const { R, world, M, G } = this, [x, z, a, color] = c.spec;
-    const grp = new THREE.Group(), state = { gone: { value: 0 }, burn: { value: 0 } }, paint = carPaint(color, this.tex, x * 0.37 + z, state);
+    const grp = new THREE.Group(), state = { gone: { value: 0 }, burn: { value: 0 } }, paint = dusty(carPaint(color, this.tex, x * 0.37 + z, state));
     c.mesh = {};
     for (const k of Object.keys(G.body)) { const q = c.mesh[k] = new THREE.Mesh(G.body[k], k === 'paint' ? paint : M[k]); q.castShadow = q.receiveShadow = true; q.position.y = -DY; grp.add(q); }
     const cab = c.mesh.cabin = new THREE.Mesh(G.cabin, M.cabin); cab.position.y = -DY; cab.receiveShadow = true; cab.visible = false; grp.add(cab);
@@ -54,7 +56,7 @@ export class Vehicles {
     c.wcol = WHEELS.map(([wx, , wz]) => world.createCollider(R.ColliderDesc.cuboid(0.26, 0.15, 0.085).setTranslation(wx, -0.40, wz).setMass(45).setFriction(0.9), rb));
     c.handles = [...cols, ...c.wcol].map((q) => (this.byHandle.set(q.handle, c), q.handle));
     this.scene.add(grp);
-    Object.assign(c, { grp, rb, paint, state, color, glass: true, own: false, ash: false, fire: null, tank: rr(6, 17), hp: 1, flat: 0, cool: 0 });
+    Object.assign(c, { grp, rb, paint, state, color, glass: true, alarm: 0, lit: false, own: false, ash: false, fire: null, tank: rr(6, 17), hp: 1, flat: 0, cool: 0 });
   }
 
   /** У мятой машины своя копия геометрии. */
@@ -155,7 +157,24 @@ export class Vehicles {
   }
   burnout(c) { if (!c.ash) this.ashes(c); }
 
-  update(dt) { for (const c of this.list) c.cool -= dt; }
+  update(dt) {
+    for (const c of this.list) {
+      c.cool -= dt;
+      if ((c.poise = (c.poise || 0) + dt) > 0.4) { // на носу или на багажнике машина не стоит — валится набок
+        c.poise = 0; const q = c.rb.rotation(), up = 2 * (q.x * q.y + q.z * q.w), v = c.rb.linvel(), w = c.rb.angvel();
+        if (Math.abs(up) > 0.55 && Math.hypot(v.x, v.y, v.z) < 0.6 && Math.hypot(w.x, w.y, w.z) < 0.5) { const a = c.tip ??= rr(0, 6.28), k = 900 + 250 * (c.tips = (c.tips || 0) + 1); c.rb.applyTorqueImpulse({ x: Math.cos(a) * k, y: 0, z: Math.sin(a) * k }, true); if (c.tips % 5 === 0) c.tip += 1.9; } else if (Math.abs(up) < 0.4) { c.tips = 0; c.tip = undefined; }
+      }
+      if (!(c.alarm > 0)) continue;
+      c.alarm -= dt; if (c.ash || c.hp < -0.6) c.alarm = 0;
+      const on = c.alarm > 0 && c.alarm % 0.8 < 0.4; if (on === c.lit) continue; c.lit = on; c.mesh.amber.material = c.ash ? this.M.char : on ? this.M.amberOn : this.M.amber;
+      if (on) { const t = c.rb.translation(); this.hooks.beep([t.x, t.y, t.z], c.voice); }
+    }
+  }
+  /** Сигнализация: срабатывает не у всех и орёт, пока не надоест. */
+  alarms(p, r) {
+    this.list.forEach((c, i) => { const t = c.rb.translation(), d = Math.hypot(t.x - p.x, t.z - p.z); if (c.ash || c.alarm > 0 || d > r || R1() > 0.75) return; c.alarm = rr(9, 20); c.voice = i; c.lit = false; });
+  }
+  hush() { for (const c of this.list) c.alarm = 0.001; }
 
   sync(force) {
     let moved = false;

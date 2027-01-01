@@ -5,6 +5,19 @@
 const KN = 1e9;          // нормальная жёсткость шва, Па/м
 const KS = 0.45 * KN;    // сдвиговая
 
+/** Обратить симметричный блок 6×6 на месте (Гаусс — Жордан). Пустой блок остаётся нулевым. */
+function invert6(K, o) {
+  for (let c = 0; c < 6; c++) {
+    const d = K[o + c * 7]; if (!(Math.abs(d) > 1e-9)) { for (let k = 0; k < 36; k++) K[o + k] = 0; return; }
+    const inv = 1 / d; K[o + c * 7] = 1;
+    for (let k = 0; k < 6; k++) K[o + c * 6 + k] *= inv;
+    for (let r = 0; r < 6; r++) {
+      if (r === c) continue; const f = K[o + r * 6 + c]; K[o + r * 6 + c] = 0;
+      if (f) for (let k = 0; k < 6; k++) K[o + r * 6 + k] -= f * K[o + c * 6 + k];
+    }
+  }
+}
+
 export class StressSolver {
   constructor() { this.n = 0; this.m = 0; this.done = true; }
 
@@ -12,17 +25,20 @@ export class StressSolver {
    * nodes: [{ pos:[x,y,z], load:Н, sol?:Float64Array(6) }]
    * bonds: [{ i, j (-1 = земля), c:[x,y,z], n:[..], t:[..] (вдоль шва), A, I1, I2, ref }]
    */
-  build(nodes, bonds) {
+  build(nodes, bonds) { for (const g = this.buildSteps(nodes, bonds); !g.next().done;); }
+  /** Сборка порциями. */
+  *buildSteps(nodes, bonds) {
     const n = this.n = nodes.length, m = this.m = bonds.length;
     this.nodes = nodes; this.bonds = bonds;
     const N = n * 6;
     this.x = new Float64Array(N); this.r = new Float64Array(N); this.p = new Float64Array(N);
-    this.ap = new Float64Array(N); this.dinv = new Float64Array(N);
+    this.ap = new Float64Array(N); this.z = new Float64Array(N); this.inv = new Float64Array(n * 36);
     const G = this.g = new Float64Array(m * 21);
     this.bi = new Int32Array(m); this.bj = new Int32Array(m);
-    const diag = new Float64Array(N);
+    const K = this.inv;
 
     for (let b = 0; b < m; b++) {
+      if ((b & 127) === 127) yield;
       const B = bonds[b], o = b * 21;
       this.bi[b] = B.i; this.bj[b] = B.j;
       const nx = B.n[0], ny = B.n[1], nz = B.n[2], tx = B.t[0], ty = B.t[1], tz = B.t[2];
@@ -46,36 +62,46 @@ export class StressSolver {
         const k = side ? B.j : B.i;
         if (k < 0) continue;
         const rx = G[o + side * 3], ry = G[o + side * 3 + 1], rz = G[o + side * 3 + 2], q = k * 6;
-        const kn = G[o + 15] - G[o + 16], ks = G[o + 16];
-        diag[q] += ks + kn * nx * nx; diag[q + 1] += ks + kn * ny * ny; diag[q + 2] += ks + kn * nz * nz;
-        // диагональ вращательной части: |r x e|^2 с учётом анизотропии
-        const cx = ry * nz - rz * ny, cy = rz * nx - rx * nz, cz = rx * ny - ry * nx;
-        const a1 = G[o + 17], a2 = G[o + 18], a3 = G[o + 19];
-        diag[q + 3] += ks * (ry * ry + rz * rz) + kn * cx * cx + a3 * nx * nx + a1 * tx * tx + a2 * sx * sx;
-        diag[q + 4] += ks * (rx * rx + rz * rz) + kn * cy * cy + a3 * ny * ny + a1 * ty * ty + a2 * sy * sy;
-        diag[q + 5] += ks * (rx * rx + ry * ry) + kn * cz * cz + a3 * nz * nz + a1 * tz * tz + a2 * sz * sz;
+        // блок 6×6 узла: отклик шва на единичное смещение и поворот узла по каждой оси
+        const kn = G[o + 15] - G[o + 16], ks = G[o + 16], a1 = G[o + 17], a2 = G[o + 18], a3 = G[o + 19];
+        for (let c = 0; c < 6; c++) {
+          const wx = c === 3 ? 1 : 0, wy = c === 4 ? 1 : 0, wz = c === 5 ? 1 : 0;
+          const dx = (c === 0 ? 1 : 0) + wy * rz - wz * ry, dy = (c === 1 ? 1 : 0) + wz * rx - wx * rz, dz = (c === 2 ? 1 : 0) + wx * ry - wy * rx;
+          const dn = (dx * nx + dy * ny + dz * nz) * kn, fx = dx * ks + nx * dn, fy = dy * ks + ny * dn, fz = dz * ks + nz * dn;
+          const m1 = (wx * tx + wy * ty + wz * tz) * a1, m2 = (wx * sx + wy * sy + wz * sz) * a2, m3 = (wx * nx + wy * ny + wz * nz) * a3, e = q * 6 + c * 6;
+          K[e] += fx; K[e + 1] += fy; K[e + 2] += fz;
+          K[e + 3] += ry * fz - rz * fy + tx * m1 + sx * m2 + nx * m3; K[e + 4] += rz * fx - rx * fz + ty * m1 + sy * m2 + ny * m3; K[e + 5] += rx * fy - ry * fx + tz * m1 + sz * m2 + nz * m3;
+        }
       }
     }
 
     let f2 = 0;
     for (let i = 0; i < n; i++) {
+      if ((i & 255) === 255) yield;
       const nd = nodes[i], q = i * 6;
-      for (let k = 0; k < 6; k++) this.dinv[q + k] = diag[q + k] > 0 ? 1 / diag[q + k] : 0;
+      invert6(K, i * 36);
       this.r[q + 1] = -nd.load;
-      f2 += nd.load * nd.load * this.dinv[q + 1];
+      f2 += nd.load * nd.load * K[i * 36 + 7];
       if (nd.sol) for (let k = 0; k < 6; k++) this.x[q + k] = nd.sol[k];
     }
     // невязка с учётом тёплого старта
     this.mul(this.x, this.ap);
-    let rz = 0;
-    for (let i = 0; i < N; i++) {
-      this.r[i] -= this.ap[i];
-      const z = this.r[i] * this.dinv[i];
-      this.p[i] = z; rz += this.r[i] * z;
-    }
+    for (let i = 0; i < N; i++) this.r[i] -= this.ap[i];
+    const rz = this.precond();
+    this.p.set(this.z);
     this.rz = rz; this.tol = f2 * 1e-7;
     this.iter = 0; this.maxIter = 900;
     this.done = n === 0 || rz <= this.tol;
+  }
+
+  /** z = M⁻¹·r поблочно, возвращает r·z. */
+  precond() {
+    const { inv: K, r, z, n } = this; let s = 0;
+    for (let i = 0, q = 0, e = 0; i < n; i++, q += 6, e += 36) {
+      const a = r[q], b = r[q + 1], c = r[q + 2], d = r[q + 3], f = r[q + 4], g = r[q + 5];
+      for (let k = 0, o = e; k < 6; k++, o += 6) { const v = z[q + k] = K[o] * a + K[o + 1] * b + K[o + 2] * c + K[o + 3] * d + K[o + 4] * f + K[o + 5] * g; s += v * r[q + k]; }
+    }
+    return s;
   }
 
   mul(x, out) {
@@ -113,23 +139,20 @@ export class StressSolver {
   /** Крутит итерации, пока не сойдётся или не кончится бюджет (мс). Возвращает true, когда решение готово. */
   iterate(budgetMs) {
     const t0 = performance.now(), N = this.n * 6;
-    const { x, r, p, ap, dinv } = this;
+    const { x, r, p, ap, z } = this;
     while (!this.done) {
       this.mul(p, ap);
       let pap = 0;
       for (let i = 0; i < N; i++) pap += p[i] * ap[i];
       if (!(pap > 0)) { this.done = true; break; }
       const al = this.rz / pap;
-      let rz = 0;
-      for (let i = 0; i < N; i++) {
-        x[i] += al * p[i]; r[i] -= al * ap[i];
-        rz += r[i] * r[i] * dinv[i];
-      }
+      for (let i = 0; i < N; i++) { x[i] += al * p[i]; r[i] -= al * ap[i]; }
+      const rz = this.precond();
       const be = rz / this.rz;
       this.rz = rz;
-      for (let i = 0; i < N; i++) p[i] = r[i] * dinv[i] + be * p[i];
+      for (let i = 0; i < N; i++) p[i] = z[i] + be * p[i];
       if (++this.iter >= this.maxIter || rz <= this.tol) this.done = true;
-      if ((this.iter & 7) === 0 && performance.now() - t0 > budgetMs) break;
+      if ((this.iter & 1) === 0 && performance.now() - t0 > budgetMs) break;
     }
     if (this.done) {
       for (let i = 0; i < this.n; i++) {

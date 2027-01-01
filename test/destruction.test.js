@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import RAPIER from '@dimforge/rapier3d-compat';
+import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { buildKhrushchevka } from '../src/world/khrushchevka.js';
 import { DestructionWorld } from '../src/destruction/DestructionWorld.js';
 import { voronoiSplit, polyArea, rectWithHoles } from '../src/destruction/poly.js';

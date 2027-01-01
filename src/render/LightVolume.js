@@ -103,14 +103,12 @@ export class LightVolume {
     if (this.sootDirty && this.sootWait <= 0) { this.sootDirty = false; this.sootWait = 0.12; this.sootTex.needsUpdate = true; }
     this.wait -= dt;
     if (this.dirty.size && this.wait <= 0) {
-      for (const el of this.dirty) this.mark(el);
-      this.dirty.clear();
-      this.sweeps = 16; this.wait = 0.2;
+      const t0 = performance.now(); for (const el of this.dirty) { this.mark(el); this.dirty.delete(el); if (performance.now() - t0 > 1.5) break; }
+      this.sweeps = 16; this.wait = this.dirty.size ? 0 : 0.2;
     }
     if (this.sweeps > 0) {
-      this.sweep(this.sweeps & 1); this.sweep(~this.sweeps & 1);
-      this.sweeps -= 2;
-      if (this.sweeps % 4 === 0) this.write();
+      this.sweep(this.sweeps & 1); // по проходу за кадр: свет доходит в комнату за четверть секунды, зато без рывка
+      if (--this.sweeps % 4 === 0) this.write();
     }
   }
 

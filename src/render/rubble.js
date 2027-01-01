@@ -6,17 +6,22 @@ import { makeRng, clamp } from '../core/math.js';
 import { L, LAYERS } from '../world/layers.js';
 
 const rgb = (hex) => [((hex >> 16) / 255) ** 2, (((hex >> 8) & 255) / 255) ** 2, ((hex & 255) / 255) ** 2];
-// доля от общего лимита, отбрасывает ли тень, сопротивление воздуха
+// отбрасывает ли тень, сопротивление воздуха; flutter — порхает, grip — сколько скорости остаётся при ударе, life — сколько может лететь
 const KINDS = {
-  concrete: { share: 0.9, shadow: true, drag: 0 }, brick: { share: 0.7, shadow: true, drag: 0 }, glass: { share: 1.1, shadow: false, drag: 0.25 },
-  piece: { share: 0.9, shadow: true, drag: 0.15 }, flake: { share: 1.2, shadow: false, drag: 0.5 }, paper: { share: 0.15, shadow: false, drag: 2.6 },
+  concrete: { shadow: true, drag: 0 }, brick: { shadow: true, drag: 0 }, glass: { shadow: false, drag: 0.25 },
+  piece: { shadow: true, drag: 0.15 }, flake: { shadow: false, drag: 0.5 }, paper: { shadow: false, drag: 2.6, flutter: 2.2, life: 26 },
+  soft: { shadow: true, drag: 1.5, flutter: 0.5, grip: 0.3, life: 18 }, curl: { shadow: true, drag: 2.1, flutter: 1.6, grip: 0.4, life: 20 }, rod: { shadow: true, drag: 0.05 },
 };
 const ROCK = { concrete: [0.46, 0.445, 0.41], brick: [0.62, 0.53, 0.45] };
+// Мелочь хранится страницами по 1024 куска. Страницы добавляются по мере надобности, поэтому старые кучи никуда не деваются,
+// а улёгшиеся страницы отсекаются по видимости и прореживаются вдали.
+const S = 10, PAGE = 1 << S, MASK = PAGE - 1, CELL = 2;
 const R1 = Math.random;
 const rr = (a, b) => a + (b - a) * R1();
 
 export class Rubble {
-  constructor(scene, world, RAPIER, tex, capacity) {
+  constructor(scene, world, RAPIER, tex) {
+    this.scene = scene; this.max = 20000; this.total = 0; this.flow = 0; this.fat = 1; this.cells = new Map(); this.cam = null;
     this.world = world; this.R = RAPIER; this.ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     this.pools = {}; this.turn = 0; this.maxLive = 1600;
     const rng = makeRng(5);
@@ -49,47 +54,83 @@ export class Rubble {
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aLayer; varying vec3 vO, vON; flat varying float vLay;').replace('#include <begin_vertex>', `#include <begin_vertex>
         vO=position*vec3(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),length(instanceMatrix[2].xyz))+float(gl_InstanceID%97)*.137; vON=normal; vLay=aLayer;`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vO, vON; flat varying float vLay; uniform highp sampler2DArray uAlbedo; uniform vec2 uScale[${LAYERS.length}]; vec4 gT;`)
-        .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 an=abs(vON); vec2 cu=an.y>an.x&&an.y>an.z?vO.zx:an.x>an.z?vO.zy:vO.yx; gT=texture(uAlbedo,vec3(cu*uScale[int(vLay+.5)],vLay)); diffuseColor.rgb*=gT.rgb*gT.rgb;')
+        .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 an=abs(vON); vec2 cu=an.y>an.x&&an.y>an.z?vO.zx:an.x>an.z?vO.zy:vO.yx; float la=mod(vLay,100.); gT=texture(uAlbedo,vec3(cu*uScale[int(la+.5)],la)); if(vLay>99.&&gl_FrontFacing){ float w=gT.g; diffuseColor.rgb=vec3(.50,.45,.35)*(.75+.35*w); } else diffuseColor.rgb*=gT.rgb*gT.rgb;') // у обоев изнанка — голая бумага с клеем
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gT.a;');
     };
     const glass = new THREE.MeshStandardMaterial({ roughness: 0.04, metalness: 0.1, envMapIntensity: 2.4, transparent: true, opacity: 0.5, side: THREE.DoubleSide, depthWrite: false });
-    const defs = { concrete: [rock(0.75), stone], brick: [rock(0.7), stone], glass: [plate(4, 0.75, true), glass], piece: [new THREE.BoxGeometry(1, 1, 1), skin], flake: [plate(6, 0.55), skin], paper: [new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), skin] };
+    // клок минваты: рыхлый ком с торчащими прядями; он же, белый, — крошка пенопласта
+    const tuft = () => {
+      const g = rock(0.55), a = [...g.attributes.position.array].map((v) => v * 0.5);
+      for (let i = 0; i < 22; i++) { const t = rng() * 6.28, y = (rng() - 0.5) * 0.5, r0 = 0.25 + rng() * 0.15, r1 = 0.55 + rng() * 0.3, d = 0.1 + rng() * 0.16; a.push(Math.cos(t) * r0, y, Math.sin(t) * r0, Math.cos(t + d) * r0, y + 0.06, Math.sin(t + d) * r0, Math.cos(t + 0.3) * r1, y + (rng() - 0.5) * 0.4, Math.sin(t + 0.3) * r1); }
+      const o = new THREE.BufferGeometry(); o.setAttribute('position', new THREE.Float32BufferAttribute(a, 3)); o.computeVertexNormals(); return o;
+    };
+    // обрывок обоев, свернувшийся трубкой: ширина вдоль X, край рваный
+    const scroll = () => {
+      const pos = [], N = 9, at = (i) => { const t = i / N, a = t * 4.1, q = 0.2 + 0.16 * (1 - t); return [-Math.cos(a) * q + 0.2, Math.sin(a) * q]; }, edge = Array.from({ length: N + 1 }, () => [-0.5 + rng() * 0.16, 0.5 - rng() * 0.16]);
+      for (let i = 0; i < N; i++) { const [y0, z0] = at(i), [y1, z1] = at(i + 1), [a, b] = edge[i], [c, d] = edge[i + 1]; pos.push(a, y0, z0, b, y0, z0, c, y1, z1, b, y0, z0, d, y1, z1, c, y1, z1); }
+      const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
+    };
+    const bar = () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-0.5, 0, 0], [-0.2, 0.03, 0.02], [0.1, 0.0, -0.03], [0.34, 0.09, 0.02], [0.45, 0.24, 0.05]].map((v) => new THREE.Vector3(...v))), 9, 0.011, 5).toNonIndexed();
+    const defs = { concrete: [rock(0.75), stone], brick: [rock(0.7), stone], glass: [plate(4, 0.75, true), glass], piece: [new THREE.BoxGeometry(1, 1, 1), skin], flake: [plate(6, 0.55), skin], paper: [new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), skin], soft: [tuft(), skin], curl: [scroll(), skin], rod: [bar(), skin] };
     for (const k in KINDS) {
-      const d = KINDS[k], cap = Math.max(32, Math.round(capacity * d.share)), [g, m] = defs[k], im = new THREE.InstancedMesh(g, m, cap);
-      if (m === skin) { im.geometry.setAttribute('aLayer', this[`lay_${k}`] = new THREE.InstancedBufferAttribute(new Float32Array(cap), 1)); }
-      im.frustumCulled = false; im.castShadow = d.shadow; im.receiveShadow = true; im.count = 0; if (k === 'glass') im.renderOrder = 1;
-      im.instanceMatrix.setUsage(THREE.DynamicDrawUsage);
-      im.setColorAt(0, new THREE.Color(1, 1, 1));
-      scene.add(im);
-      this.pools[k] = { k, im, cap, max: cap, share: d.share, drag: d.drag, lay: im.geometry.attributes.aLayer, head: 0, items: [], flat: k === 'glass' || k === 'flake' || k === 'paper' };
+      const d = KINDS[k], [geo, mat] = defs[k];
+      const P = this.pools[k] = { k, geo, mat, shadow: d.shadow, lays: mat === skin, drag: d.drag, pages: [], head: 0, items: [], flat: k === 'glass' || k === 'flake' || k === 'paper', flutter: d.flutter || 0, grip: d.grip ?? 0.62, life: d.life || 11 };
+      this.page(P); // первая страница сразу, чтобы шейдер собрался до игры
     }
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.dq = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.s = new THREE.Vector3(); this.c = new THREE.Color(); this.e = new THREE.Euler();
-    this.live = []; this.zones = []; this.scan = { k: 0, i: 0 }; this.skip = undefined; // skip — тело игрока: об него крошка не останавливается
+    this.live = []; this.zones = []; this.touched = new Set(); this.floor = null; // floor(x, z) — высота земли: в воронке она ниже нуля
+    this.scan = { k: 0, i: 0 }; this.skip = undefined; // skip — тело игрока: об него крошка не останавливается
   }
 
-  /** Сколько мелочи держать одновременно. */
+  page(P) {
+    let g = P.geo; if (P.lays) { g = new THREE.BufferGeometry(); for (const n in P.geo.attributes) g.setAttribute(n, P.geo.attributes[n]); if (P.geo.index) g.setIndex(P.geo.index); g.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(PAGE), 1)); }
+    const im = new THREE.InstancedMesh(g, P.mat, PAGE); im.castShadow = P.shadow; im.receiveShadow = true; im.count = 0; if (P.k === 'glass') im.renderOrder = 1;
+    im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.setColorAt(0, new THREE.Color(1, 1, 1)); im.frustumCulled = false; im.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
+    this.scene.add(im); const G = { im, P, n: 0, moved: 1, lay: g.attributes.aLayer }; im.userData.page = G; P.pages.push(G); return G;
+  }
+
+  /** n — сколько мелочи держать всего (Infinity — не убирать ничего), live — сколько считать в полёте каждый кадр. */
   setLimit(n, live) {
-    this.maxLive = live;
-    for (const k in KINDS) {
-      const P = this.pools[k]; P.cap = Math.min(P.max, Math.max(32, Math.round(n * P.share)));
-      if (P.items.length > P.cap) { const cut = new Set(P.items.splice(P.cap)); this.live = this.live.filter((it) => !cut.has(it)); P.im.count = P.cap; }
-      P.head %= P.cap;
+    if (live) this.maxLive = live; this.max = n; if (this.total <= n) return;
+    for (const k in KINDS) { // урезали на ходу: оставляем самое свежее
+      const P = this.pools[k], keep = Math.floor(P.items.length * n / this.total), items = [...P.items.slice(P.head), ...P.items.slice(0, P.head)].slice(-keep || P.items.length), cut = new Set(P.items); items.forEach((it) => cut.delete(it)); if (!keep) { items.length = 0; }
+      for (const it of cut) if (it.rest) this.unfile(it); this.live = this.live.filter((it) => !cut.has(it)); P.items = items; P.head = 0;
+      for (const G of P.pages) { G.n = 0; G.im.count = 0; } items.forEach((it, i) => { it.i = i; this.store(it); this.paint(it); });
     }
+    this.total = Object.values(this.pools).reduce((a, P) => a + P.items.length, 0); this.prune();
+  }
+  /** Лишние пустые страницы отдаём обратно. */
+  prune() { for (const k in KINDS) { const P = this.pools[k]; while (P.pages.length > 1 && !P.pages.at(-1).n) { const { im } = P.pages.pop(); this.scene.remove(im); if (im.geometry !== P.geo) { im.geometry.deleteAttribute('position'); im.geometry.dispose(); } im.dispose(); } } }
+
+  store(it) {
+    const G = it.P.pages[it.i >> S] || this.page(it.P), i = it.i & MASK; if (i >= G.n) { G.n = i + 1; G.im.count = G.n; }
+    G.im.setMatrixAt(i, this.m.compose(this.v.set(it.p[0], it.p[1], it.p[2]), it.q, this.s.set(it.sx, it.sy, it.sz))); this.touched.add(G); G.moved = 1;
+  }
+  paint(it) { const G = it.P.pages[it.i >> S], i = it.i & MASK; G.im.setColorAt(i, this.c.setRGB(it.c[0], it.c[1], it.c[2])); G.im.instanceColor.needsUpdate = true; if (G.lay) { G.lay.array[i] = it.la; G.lay.needsUpdate = true; } }
+
+  // улёгшееся лежит в ячейках 2×2 м: при взрыве перебираем соседей, а не весь двор
+  file(it) { const k = Math.floor(it.p[0] / CELL) * 4096 + Math.floor(it.p[2] / CELL); let c = this.cells.get(k); if (!c) this.cells.set(k, c = []); it.cell = c; it.ci = c.length; c.push(it); }
+  unfile(it) { const c = it.cell; if (!c) return; const l = c.pop(); if (l !== it) { c[it.ci] = l; l.ci = it.ci; } it.cell = null; }
+  near(x, z, r, fn) { for (let i = Math.floor((x - r) / CELL); i <= Math.floor((x + r) / CELL); i++) for (let j = Math.floor((z - r) / CELL); j <= Math.floor((z + r) / CELL); j++) { const c = this.cells.get(i * 4096 + j); if (c) for (let n = c.length - 1; n >= 0; n--) fn(c[n]); } }
+
+  /** Место кончилось: забираем кусок из самой плотной и далёкой кучи. Кучи редеют поровну, и ни одна не исчезает целиком. */
+  spare(P) {
+    const N = P.items.length, c = this.cam; let best = 0, top = -1;
+    for (let k = 0; k < 9; k++) { const i = (R1() * N) | 0, it = P.items[i], d = c ? Math.hypot(it.p[0] - c.x, it.p[2] - c.z) : 0, q = (it.rest ? 1 + (it.cell ? it.cell.length : 0) : 0.5) * (1 + d / 30); if (q > top) { top = q; best = i; } }
+    return best;
   }
 
   /** Низкоуровневый выпуск: размеры sx,sy,sz, цвет [r,g,b] линейный, слой текстуры. */
   emit(kind, x, y, z, vx, vy, vz, sx, sy, sz, col, layer = 0, q = null, spin = 24) {
-    const P = this.pools[kind], i = P.head;
-    P.head = (P.head + 1) % P.cap;
+    const P = this.pools[kind], room = this.total < this.max || P.items.length < 64, i = room ? P.items.length : this.spare(P);
     let it = P.items[i];
-    if (!it) { it = P.items[i] = { P, i, p: [0, 0, 0], v: [0, 0, 0], q: new THREE.Quaternion(), w: new THREE.Vector3(), sx, sy, sz, rest: true }; P.im.count = Math.max(P.im.count, i + 1); }
-    it.p[0] = x; it.p[1] = y; it.p[2] = z; it.v[0] = vx; it.v[1] = vy; it.v[2] = vz;
+    if (!it) { it = P.items[i] = { P, i, p: [0, 0, 0], v: [0, 0, 0], c: [0, 0, 0], la: 0, q: new THREE.Quaternion(), w: new THREE.Vector3(), sx, sy, sz, rest: true, cell: null, ci: 0 }; this.total++; }
+    it.p[0] = x; it.p[1] = y; it.p[2] = z; it.v[0] = vx; it.v[1] = vy; it.v[2] = vz; it.c[0] = col[0]; it.c[1] = col[1]; it.c[2] = col[2]; it.la = layer;
     if (q) it.q.set(q.x, q.y, q.z, q.w); else it.q.set(R1() - 0.5, R1() - 0.5, R1() - 0.5, R1() - 0.5).normalize();
     it.w.set(R1() - 0.5, R1() - 0.5, R1() - 0.5).multiplyScalar(spin);
-    it.sx = sx; it.sy = sy; it.sz = sz; it.r = Math.min(sx, sy, sz) * 0.5 + 0.004; it.age = 0; it.lag = 0;
-    if (it.rest) { it.rest = false; this.live.push(it); }
-    P.im.setColorAt(i, this.c.setRGB(col[0], col[1], col[2])); P.im.instanceColor.needsUpdate = true;
-    if (P.lay) { P.lay.array[i] = layer; P.lay.needsUpdate = true; }
+    it.sx = sx; it.sy = sy; it.sz = sz; it.r = Math.min(sx, sy, sz) * 0.5 + 0.004;
+    if (it.rest) this.rouse(it); else { it.age = it.lag = it.next = 0; it.hit = it.stuck = false; }
+    this.store(it); this.paint(it);
     return it;
   }
 
@@ -99,7 +140,14 @@ export class Rubble {
     this.emit(ROCK[kind] ? kind : 'concrete', x, y, z, vx, vy, vz, size * 0.5 * rr(0.8, 1.3), size * 0.5, size * 0.5 * rr(0.8, 1.3), [t[0] * k, t[1] * k, t[2] * k]);
   }
 
+  /**
+   * Норма на высыпание. Один выстрел получает всё, что просил, а когда рушится целый подъезд, каждому куску достаётся
+   * меньше крошки, зато она крупнее. Без этого одна бомба забивала весь лимит и вытесняла старые кучи.
+   */
+  ration(n) { const k = 1 / (1 + (this.flow / (this.maxLive * 0.9)) ** 1.6), q = Math.floor(n * k + R1()); this.flow += q; this.fat = Math.min(1.6, k ** -0.3); return q; }
+
   burst({ pos, vel = [0, 0, 0], spread = 0.3, count = 6, kind = 'concrete', size = 0.06, fan = 2.4 }) {
+    count = this.ration(count); size *= kind === 'glass' ? 1 : this.fat;
     for (let i = 0; i < count; i++) {
       const a = (R1() - 0.5) * 2, b = (R1() - 0.5) * 2, c = (R1() - 0.5) * 2, k = 0.5 + R1();
       this.spawn(kind, pos[0] + a * spread, pos[1] + b * spread, pos[2] + c * spread, vel[0] * k + a * fan, vel[1] * k + b * fan, vel[2] * k + c * fan, size * (0.35 + R1() ** 2 * 1.1));
@@ -108,11 +156,34 @@ export class Rubble {
 
   /** Плоские ошмётки отделки: штукатурка, обои, кафель. */
   flakes({ pos, vel = [0, 0, 0], spread = 0.4, count = 10, layer = L.WHITEWASH, tint = 0xffffff, size = 0.07, fan = 2, thick = 0.16 }) {
-    const c = rgb(tint);
+    const c = rgb(tint); count = this.ration(count); size *= this.fat;
     for (let i = 0; i < count; i++) {
       const a = (R1() - 0.5) * 2, b = (R1() - 0.5) * 2, d = (R1() - 0.5) * 2, k = 0.4 + R1(), s = size * (0.3 + R1() ** 2 * 1.9), t = 0.75 + R1() * 0.4;
       this.emit('flake', pos[0] + a * spread, pos[1] + b * spread, pos[2] + d * spread, vel[0] * k + a * fan, vel[1] * k + b * fan, vel[2] * k + d * fan, s * rr(0.7, 1.5), clamp(s * thick, 0.003, 0.02), s * rr(0.7, 1.4), [c[0] * t, c[1] * t, c[2] * t], layer);
     }
+  }
+
+  /** Утеплитель: жёлтая стекловата, серая базальтовая, белый пенопласт, рыжая пакля из швов. */
+  wool(pos, count, vel = [0, 0.5, 0], { spread = 0.35, fan = 2.6, size = 0.14, kind = R1() < 0.5 ? 0 : 1 } = {}) {
+    const C = [[0.74, 0.55, 0.20], [0.34, 0.325, 0.23], [0.86, 0.86, 0.83], [0.33, 0.22, 0.11]]; count = this.ration(count); size *= this.fat;
+    for (let i = 0; i < count; i++) {
+      const q = R1() < 0.22 ? 2 : kind, c = C[q], t = rr(0.75, 1.15), s = size * (0.3 + R1() ** 2 * 1.6) * (q === 2 ? 0.5 : 1), k = rr(0.4, 1.4);
+      this.emit('soft', pos[0] + rr(-1, 1) * spread, pos[1] + rr(-1, 1) * spread, pos[2] + rr(-1, 1) * spread, vel[0] * k + rr(-1, 1) * fan, vel[1] * k + rr(-0.6, 1) * fan, vel[2] * k + rr(-1, 1) * fan, s * rr(0.8, 1.7), s * rr(0.6, 1), s * rr(0.8, 1.3), [c[0] * t, c[1] * t, c[2] * t], q === 2 ? L.WHITEWASH : L.CARPET, null, 8);
+    }
+  }
+  /** Свернувшиеся клочья обоев; с layer ROOF — рубероид. */
+  curls(pos, count, vel, layer, tint, size = 0.26, spread = 0.5, fan = 2.2) {
+    const c = rgb(tint); count = this.ration(count);
+    for (let i = 0; i < count; i++) { const s = size * rr(0.45, 1.5), k = rr(0.4, 1.3), t = rr(0.8, 1.05), l = s * rr(0.7, 1.5); this.emit('curl', pos[0] + rr(-1, 1) * spread, pos[1] + rr(-1, 1) * spread, pos[2] + rr(-1, 1) * spread, vel[0] * k + rr(-1, 1) * fan, vel[1] * k + rr(-0.4, 1) * fan, vel[2] * k + rr(-1, 1) * fan, s, l, l, [c[0] * t, c[1] * t, c[2] * t], layer + 100, null, 9); }
+  }
+  /** Гнутые прутки арматуры. */
+  rods(pos, count, vel, spread = 0.4) {
+    count = this.ration(count);
+    for (let i = 0; i < count; i++) { const s = rr(0.35, 1.1), k = rr(0.5, 1.3), t = rr(0.6, 1.3); this.emit('rod', pos[0] + rr(-1, 1) * spread, pos[1] + rr(-1, 1) * spread, pos[2] + rr(-1, 1) * spread, vel[0] * k + rr(-3, 3), vel[1] * k + rr(-1, 3), vel[2] * k + rr(-3, 3), s, s, s, [0.20 * t, 0.105 * t, 0.06 * t], L.WHITEWASH, null, 14).r = 0.02; }
+  }
+  /** Перо из подушек. */
+  feathers(pos, count, vel = [0, 1, 0]) {
+    for (let i = 0; i < count; i++) { const k = rr(0.75, 1), s = rr(0.02, 0.05); this.emit('paper', pos[0] + rr(-0.4, 0.4), pos[1] + rr(-0.2, 0.4), pos[2] + rr(-0.4, 0.4), vel[0] + rr(-4, 4), vel[1] + rr(0, 5), vel[2] + rr(-4, 4), s * 0.5, 1, s * 1.5, [k, k * 0.98, k * 0.93], L.WHITEWASH, null, 7); }
   }
 
   papers(pos, count, vel = [0, 1, 0]) {
@@ -139,7 +210,7 @@ export class Rubble {
         cells.push([e, d, lay, tint]);
       }
     }
-    const keep = Math.min(1, max / cells.length), t0 = (1 - char) ** 2;
+    const keep = this.ration(Math.min(max, cells.length)) / cells.length, t0 = (1 - char) ** 2;
     for (const [e, d, lay, tint] of cells) {
       if (R1() > keep) continue;
       const p = at(e, w), c = rgb(tint), k = rr(0.8, 1.1) * (0.06 + 0.94 * t0);
@@ -151,12 +222,17 @@ export class Rubble {
     }
   }
 
-  update(dt) {
-    const touched = new Set(), ray = this.ray, all = this.live;
-    if (dt <= 0) return false;
+  /**
+   * Полёт мелочи. Луч пускается не каждый кадр, а сразу на путь за следующую восьмую секунды:
+   * пока до встречи далеко, кусок летит по баллистике бесплатно.
+   */
+  /** spent — сколько миллисекунд кадра уже ушло на физику: если много, мелочь считаем реже. */
+  update(dt, spent = 0) {
+    const touched = this.touched, all = this.live;
+    if (dt <= 0) return false; this.lod(); this.flow *= Math.exp(-dt * 0.8);
     this.recheck(dt);
     // при завале считаем мелочь через кадр: глаз не заметит, а процессор — ещё как
-    const stride = all.length > this.maxLive * 2 ? 3 : all.length > this.maxLive ? 2 : 1;
+    const stride = Math.min(4, (all.length > this.maxLive * 2 ? 3 : all.length > this.maxLive ? 2 : 1) + (spent > 9 && all.length > 250 ? 1 : 0));
     this.turn = (this.turn + 1) % stride;
     for (let n = all.length - 1; n >= 0; n--) {
       const it = all[n], { p, v, P } = it;
@@ -166,36 +242,49 @@ export class Rubble {
       it.age += h;
       v[1] -= 9.81 * h;
       if (P.drag) { const k = Math.exp(-P.drag * h); v[0] *= k; v[1] *= k; v[2] *= k; }
-      if (P.k === 'paper') { v[0] += Math.sin(it.age * 5 + it.i) * 2.2 * h + 0.5 * h; v[2] += Math.cos(it.age * 4 + it.i * 2) * 2.2 * h; }
-      const sp = Math.hypot(v[0], v[1], v[2]), step = sp * h, r = it.r;
+      if (P.flutter) { const q = P.flutter * h; v[0] += Math.sin(it.age * 5 + it.i) * q + 0.5 * h; v[2] += Math.cos(it.age * 4 + it.i * 2) * q; }
       let stop = false;
-      if (step > 1e-5) {
-        ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = v[0] / sp; ray.dir.y = v[1] / sp; ray.dir.z = v[2] / sp;
-        const hit = this.world.castRayAndGetNormal(ray, step + r, true, undefined, undefined, undefined, this.skip);
-        if (hit) {
-          const t = hit.timeOfImpact, nn = hit.normal;
-          if (t <= 1e-4) { // родились внутри коллайдера — просто пролетаем
-            if (it.age > 0.6) stop = true; else for (let k = 0; k < 3; k++) p[k] += v[k] * h;
-          } else {
-            const go = Math.max(0, t - r), d = (v[0] * nn.x + v[1] * nn.y + v[2] * nn.z);
-            p[0] += (v[0] / sp) * go; p[1] += (v[1] / sp) * go; p[2] += (v[2] / sp) * go;
-            const e = 1.28, f = 0.62;
-            v[0] = (v[0] - d * nn.x * e) * f; v[1] = (v[1] - d * nn.y * e) * (Math.abs(nn.y) > 0.5 ? 1 : f); v[2] = (v[2] - d * nn.z * e) * f;
-            it.w.multiplyScalar(0.55);
-            if (nn.y > 0.5 && Math.hypot(v[0], v[1], v[2]) < 0.8) stop = true;
-          }
-        } else { p[0] += v[0] * h; p[1] += v[1] * h; p[2] += v[2] * h; }
-      }
-      if (p[1] < r) { p[1] = r; stop = true; }
-      if (it.age > 11) stop = true;
+      if (it.next <= 0) this.plan(it);
+      it.next -= h;
+      if (it.hit && it.next <= 0) {
+        const d = v[0] * it.nx + v[1] * it.ny + v[2] * it.nz, e = 1.28, f = P.grip;
+        p[0] = it.tx; p[1] = it.ty; p[2] = it.tz; it.hit = false; it.next = 0;
+        v[0] = (v[0] - d * it.nx * e) * f; v[1] = (v[1] - d * it.ny * e) * (Math.abs(it.ny) > 0.5 ? 1 : f); v[2] = (v[2] - d * it.nz * e) * f;
+        it.w.multiplyScalar(0.55);
+        if (it.ny > 0.5 && Math.hypot(v[0], v[1], v[2]) < 0.8) stop = true;
+      } else { p[0] += v[0] * h; p[1] += v[1] * h; p[2] += v[2] * h; }
+      if (p[1] < it.r) { const g = this.floor ? this.floor(p[0], p[2]) : 0; if (p[1] < g + it.r) { p[1] = g + it.r; stop = true; } }
+      if (it.age > P.life || it.stuck) stop = true;
       if (stop) this.lay(it);
       else { const wl = it.w.length(); if (wl > 0.01) it.q.premultiply(this.dq.setFromAxisAngle(this.v.copy(it.w).divideScalar(wl), wl * h)); }
-      P.im.setMatrixAt(it.i, this.m.compose(this.v.set(p[0], p[1], p[2]), it.q, this.s.set(it.sx, it.sy, it.sz)));
-      touched.add(P.im);
-      if (stop) { it.rest = true; all[n] = all[all.length - 1]; all.pop(); }
+      this.store(it);
+      if (stop) { it.rest = true; this.file(it); all[n] = all[all.length - 1]; all.pop(); }
     }
-    for (const im of touched) im.instanceMatrix.needsUpdate = true;
-    return touched.size > 0;
+    const moved = touched.size > 0; for (const G of touched) G.im.instanceMatrix.needsUpdate = true; touched.clear();
+    return moved;
+  }
+
+  /** Улёгшейся странице считаем границы: не видна — не рисуем, далеко — рисуем долю, вблизи — всё. */
+  lod() {
+    const c = this.cam; if (!c) return; this.lodAt = (this.lodAt || 0) + 1; let k = 0;
+    for (const kind in KINDS) for (const G of this.pools[kind].pages) {
+      if (!G.n || (k++ + this.lodAt) % 8) continue; const { im } = G, B = im.boundingSphere;
+      if (G.moved) { G.moved = ++G.moved > 6 ? 0 : G.moved; im.frustumCulled = false; im.count = G.n; im.castShadow = G.P.shadow; if (G.moved) continue; // ещё кто-то шевелится
+        let x0 = 1e9, x1 = -1e9, y0 = 1e9, y1 = -1e9, z0 = 1e9, z1 = -1e9; const A = im.instanceMatrix.array; for (let i = 0; i < G.n; i++) { const x = A[i * 16 + 12], y = A[i * 16 + 13], z = A[i * 16 + 14]; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; if (z < z0) z0 = z; if (z > z1) z1 = z; }
+        B.center.set((x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2); B.radius = Math.hypot(x1 - x0, y1 - y0, z1 - z0) / 2 + 1; }
+      im.frustumCulled = true; const d = B.center.distanceTo(c) - B.radius; im.count = Math.ceil(G.n * clamp(1.5 - d / 45, 0.2, 1)); im.castShadow = G.P.shadow && d < 30;
+    }
+  }
+
+  plan(it) {
+    const { p, v, r, P } = it, T = P.flutter ? 0.07 : 0.13, x = v[0] * T, y = v[1] * T - 4.9 * T * T, z = v[2] * T, l = Math.hypot(x, y, z), ray = this.ray;
+    it.hit = false; it.next = T; if (l < 1e-5) return;
+    ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = x / l; ray.dir.y = y / l; ray.dir.z = z / l;
+    const hit = this.world.castRayAndGetNormal(ray, l + r, true, undefined, undefined, undefined, this.skip); if (!hit) return;
+    const t = hit.timeOfImpact, go = Math.max(0, t - r);
+    if (t <= 1e-4) { if (it.age > 0.6) it.stuck = true; else it.next = 0.04; return; } // родились внутри коллайдера — просто пролетаем
+    it.hit = true; it.next = (go / l) * T; it.nx = hit.normal.x; it.ny = hit.normal.y; it.nz = hit.normal.z;
+    it.tx = p[0] + (x / l) * go; it.ty = p[1] + (y / l) * go; it.tz = p[2] + (z / l) * go;
   }
 
   /** Здесь исчезла или сдвинулась опора: мелочь поблизости надо проверить. */
@@ -204,12 +293,14 @@ export class Rubble {
     if (this.zones.length < 40) this.zones.push({ x, y, z, r: r + 0.3, t: 0.06, n: 3 });
   }
 
+  rouse(it) { this.unfile(it); it.rest = it.hit = it.stuck = false; it.age = it.lag = it.next = 0; this.live.push(it); }
+
   /** Лежит ли кусок на чём-нибудь. Если нет — падает дальше. */
   seat(it) {
-    const { p, r } = it, ray = this.ray; if (p[1] < r + 0.03) return true;
+    const { p, r } = it, ray = this.ray; if (p[1] < r + 0.03 && (!this.floor || p[1] < this.floor(p[0], p[2]) + r + 0.03)) return true;
     ray.origin.x = p[0]; ray.origin.y = p[1] + 0.02; ray.origin.z = p[2]; ray.dir.x = 0; ray.dir.y = -1; ray.dir.z = 0;
     if (this.world.castRay(ray, r + 0.11, true, undefined, undefined, undefined, this.skip)) return true;
-    it.rest = false; it.age = 0; it.lag = 0; it.v[0] = it.v[2] = 0; it.v[1] = -0.2; it.w.set(rr(-3, 3), rr(-3, 3), rr(-3, 3)); this.live.push(it);
+    this.rouse(it); it.v[0] = it.v[2] = 0; it.v[1] = -0.2; it.w.set(rr(-3, 3), rr(-3, 3), rr(-3, 3));
     return false;
   }
 
@@ -217,12 +308,11 @@ export class Rubble {
   recheck(dt) {
     const kinds = Object.keys(KINDS), hot = [];
     for (let i = this.zones.length - 1; i >= 0; i--) { const q = this.zones[i]; if ((q.t -= dt) > 0) continue; hot.push(q); q.t = 0.45; if (--q.n <= 0) this.zones.splice(i, 1); }
-    let rays = 700;
-    if (hot.length) for (const k of kinds) for (const it of this.pools[k].items) {
-      if (!it || !it.rest || it.p[1] < 0.06) continue; if (rays <= 0) break;
-      for (const q of hot) { const x = it.p[0] - q.x, y = it.p[1] - q.y, z = it.p[2] - q.z; if (x * x + y * y + z * z < q.r * q.r) { rays--; this.seat(it); break; } }
-    }
-    for (let n = 170; n > 0; n--) {
+    let rays = 160; this.calm = hot.length ? 0 : (this.calm ?? 99) + dt;
+    for (const q of hot) this.near(q.x, q.z, q.r, (it) => {
+      if (rays <= 0 || it.p[1] < 0.06) return; const x = it.p[0] - q.x, y = it.p[1] - q.y, z = it.p[2] - q.z; if (x * x + y * y + z * z < q.r * q.r) { rays--; this.seat(it); }
+    });
+    for (let n = this.calm < 12 ? 60 : 12; n > 0; n--) {
       const P = this.pools[kinds[this.scan.k]], it = P.items[this.scan.i++];
       if (this.scan.i >= P.items.length) { this.scan.i = 0; this.scan.k = (this.scan.k + 1) % kinds.length; }
       if (it?.rest) this.seat(it);
@@ -240,14 +330,16 @@ export class Rubble {
 
   /** Взрыв рядом: осевшую мелочь подбрасывает. */
   unsettle(x, y, z, r, kick = 3) {
-    for (const k in KINDS) for (const it of this.pools[k].items) {
-      if (!it || !it.rest) continue;
-      const dx = it.p[0] - x, dy = it.p[1] - y, dz = it.p[2] - z, d = Math.hypot(dx, dy, dz) + 0.3; if (d > r) continue;
-      const s = kick * rr(0.4, 1.5) * (1 - d / r); if (s < 0.25) continue;
-      it.rest = false; it.age = 0; it.lag = 0; it.v[0] = (dx / d) * s; it.v[1] = s * 0.8; it.v[2] = (dz / d) * s; it.p[1] += 0.02; it.w.set(rr(-9, 9), rr(-9, 9), rr(-9, 9)); this.live.push(it);
-    }
+    this.near(x, z, r, (it) => {
+      const dx = it.p[0] - x, dy = it.p[1] - y, dz = it.p[2] - z, d = Math.hypot(dx, dy, dz) + 0.3; if (d > r) return;
+      const s = kick * rr(0.4, 1.5) * (1 - d / r); if (s < 0.25) return;
+      this.rouse(it); it.v[0] = (dx / d) * s; it.v[1] = s * 0.8; it.v[2] = (dz / d) * s; it.p[1] += 0.02; it.w.set(rr(-9, 9), rr(-9, 9), rr(-9, 9));
+    });
   }
 
-  get count() { let n = 0; for (const k in KINDS) n += this.pools[k].im.count; return n; }
-  clear() { this.live.length = this.zones.length = 0; this.scan.k = this.scan.i = 0; for (const k in KINDS) { const P = this.pools[k]; P.items.length = 0; P.head = 0; P.im.count = 0; } }
+  get count() { return this.total; }
+  clear() {
+    this.live.length = this.zones.length = this.total = this.flow = 0; this.cells.clear(); this.scan.k = this.scan.i = 0;
+    for (const k in KINDS) { const P = this.pools[k]; P.items.length = 0; P.head = 0; for (const G of P.pages) { G.n = 0; G.im.count = 0; G.moved = 1; } } this.prune();
+  }
 }

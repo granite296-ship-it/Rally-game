@@ -71,10 +71,17 @@ export class Audio {
     this.noise(t, { f0: lerp(7000, 1300, far), f1: 90, d: 1.5, g: 1.5 * A, pan, wet: 0.9 });
     this.noise(t + 0.02, { buf: this.brown, f0: 420, f1: 45, d: 2.6, g: 1.9 * A, pan, wet: 0.6 });
     this.tone(t, { f0: 105, f1: 24, d: 1.0, g: 1.25 * A, pan, wet: 0.3 });
+    if (k > 2) { // бомба: давит в грудь, долго катится эхом, потом сыплется
+      this.noise(t, { buf: this.brown, f0: 240, f1: 28, a: 0.01, d: 6.5, g: 2.6 * A, pan, wet: 0.5 }); this.tone(t, { f0: 62, f1: 17, d: 2.4, g: 1.3 * A, pan, wet: 0.2 });
+      for (const q of [0.7, 1.25, 1.95, 2.9]) this.noise(t + q, { buf: this.brown, f0: 320 - q * 60, f1: 40, a: 0.08, d: 1.6, g: 1.1 * A / (1 + q), pan: -pan * 0.7 + (Math.random() - 0.5) * 0.6, wet: 0.9 });
+      for (let i = 0; i < 34; i++) this.noise(t + 1.2 + Math.random() ** 0.8 * 5, { type: 'bandpass', f0: 300 + Math.random() * 1700, q: 1.8, d: 0.04 + Math.random() * 0.14, g: 0.30 * A * Math.random(), pan: (Math.random() - 0.5) * 1.5 });
+    }
     for (let i = 0; i < 16; i++) this.noise(t + 0.25 + Math.random() * 1.9, { type: 'bandpass', f0: 500 + Math.random() * 2600, q: 2.2, d: 0.03 + Math.random() * 0.09, g: 0.20 * A * Math.random(), pan: pan + (Math.random() - 0.5) * 0.6 });
-    if (d < 9) { // контузия
-      const k = 1 - d / 9, n = this.ctx.currentTime; this.ear.frequency.cancelScheduledValues(n); this.ear.frequency.setValueAtTime(lerp(9000, 420, k), n + 0.05); this.ear.frequency.exponentialRampToValueAtTime(20000, n + 1.5 + 3 * k);
-      this.tone(n + 0.05, { f0: 4100, f1: 4080, d: 2.5 + 2 * k, g: 0.05 * k, wet: 0 });
+    if (d > 4 && d < 30 * Math.max(1, k)) for (let i = 2 + Math.random() * 3; i > 0; i--) this.whizz(0.05 + d / 700 + Math.random() * 0.4);
+    const near = 9 * Math.max(1, k) ** 1.1;
+    if (d < near) { // контузия
+      const long = Math.max(1, Math.min(2.6, near / 11)), k = 1 - d / near, n = this.ctx.currentTime; this.ear.frequency.cancelScheduledValues(n); this.ear.frequency.setValueAtTime(lerp(9000, 420, k), n + 0.05); this.ear.frequency.exponentialRampToValueAtTime(20000, n + (1.5 + 3 * k) * long);
+      this.tone(n + 0.05, { f0: 4100, f1: 4080, d: (2.5 + 2 * k) * long, g: 0.05 * k, wet: 0 });
     }
   }
 
@@ -106,6 +113,48 @@ export class Audio {
     this.noise(t, { type: 'bandpass', f0: 1900, f1: 500, q: 1.1, d: 0.16, g: 0.5 * k * att, pan });
   }
   zap(p) { if (!this.ctx || !this.gate('zap', 0.07)) return; const { t, pan, att } = this.at(p); this.noise(t, { type: 'highpass', f0: 3200, f1: 5200, d: 0.05 + Math.random() * 0.07, g: 0.13 * att, pan, wet: 0.1 }); }
+
+  // ---- живой двор
+  splash(p, k) { if (!this.ctx) return; const { t, pan, att } = this.at(p); this.noise(t, { type: 'bandpass', f0: 1500, f1: 1100, q: 0.5, a: 0.5, d: 3.2, g: 0.30 * att * k, pan, wet: 0.15 }); }
+  caw(p) { if (!this.ctx) return; const { t, pan, att } = this.at(p), b = 620 + Math.random() * 260; for (let i = 0; i < 1 + Math.random() * 3; i++) { const q = t + i * 0.34; this.tone(q, { f0: b * 1.15, f1: b * 0.72, d: 0.24, g: 0.07 * att, type: 'sawtooth', pan, wet: 0.6 }); this.noise(q, { type: 'bandpass', f0: b * 2.4, f1: b * 1.7, q: 3, a: 0.03, d: 0.2, g: 0.30 * att, pan, wet: 0.6 }); } }
+  /** Осколок пролетел мимо уха. */
+  whizz(after) { if (!this.ctx) return; const t = this.ctx.currentTime + after, s = Math.random() < 0.5 ? -1 : 1, b = 1800 + Math.random() * 2600; this.noise(t, { type: 'bandpass', f0: b * 1.3, f1: b * 0.35, q: 9, a: 0.05, d: 0.28 + Math.random() * 0.2, g: 0.5, pan: 0.8 * s, wet: 0.2 }); }
+  /** Пожарные где-то за кварталом. */
+  siren(sec) {
+    if (!this.ctx) return; const c = this.ctx, t = c.currentTime, o = c.createOscillator(), l = c.createOscillator(), lg = c.createGain(), f = c.createBiquadFilter(), e = c.createGain(), p = c.createStereoPanner();
+    o.type = 'sawtooth'; o.frequency.value = 700; l.frequency.value = 0.28; lg.gain.value = 260; l.connect(lg); lg.connect(o.frequency); f.type = 'lowpass'; f.frequency.value = 1100; p.pan.setValueAtTime(-0.8, t); p.pan.linearRampToValueAtTime(0.5, t + sec);
+    e.gain.setValueAtTime(0, t); e.gain.linearRampToValueAtTime(0.035, t + sec * 0.6); e.gain.linearRampToValueAtTime(0, t + sec); o.connect(f); f.connect(e); e.connect(p); p.connect(this.master); const w = c.createGain(); w.gain.value = 1.2; e.connect(w); w.connect(this.verb); o.start(t); l.start(t); o.stop(t + sec); l.stop(t + sec);
+  }
+
+  // ---- КАБ и заряды
+  lock() { if (!this.ctx) return; const t = this.ctx.currentTime; for (const q of [0, 0.11, 0.22]) this.tone(t + q, { f0: 1900, f1: 1880, d: 0.07, g: 0.13, type: 'triangle', wet: 0 }); }
+  /** Самолёт высоко: далёкий раскат, который прокатывается мимо. */
+  jet(p, sec) { if (!this.ctx) return; const t = this.ctx.currentTime, { pan } = this.at([p.x, p.y, p.z]); this.noise(t, { buf: this.brown, f0: 190, f1: 420, a: sec * 0.6, d: sec * 0.9, g: 0.85, pan, wet: 0.6 }); this.noise(t + 0.4, { type: 'bandpass', f0: 700, f1: 380, q: 0.6, a: sec * 0.5, d: sec * 0.8, g: 0.10, pan: -pan, wet: 0.7 }); }
+  /** Бомба на подлёте: шелест, который быстро перерастает в рёв. */
+  howl(p, sec) {
+    if (!this.ctx) return; const c = this.ctx, t = c.currentTime, { att, pan } = this.at([p.x, p.y, p.z]), g = 0.35 + 0.9 * att;
+    for (const [type, f0, f1, q, v] of [['bandpass', 500, 2300, 0.9, 1], ['lowpass', 160, 620, 0.7, 1.2]]) {
+      const s = c.createBufferSource(), f = c.createBiquadFilter(), e = c.createGain(), w = c.createStereoPanner(); s.buffer = this.white; f.type = type; f.Q.value = q; w.pan.value = pan;
+      f.frequency.setValueAtTime(f0, t); f.frequency.exponentialRampToValueAtTime(f1, t + sec); e.gain.setValueAtTime(0.002, t); e.gain.exponentialRampToValueAtTime(g * v, t + sec); e.gain.linearRampToValueAtTime(0, t + sec + 0.06);
+      s.connect(f); f.connect(e); e.connect(w); w.connect(this.master); s.start(t); s.stop(t + sec + 0.08);
+    }
+  }
+  toss() { if (this.ctx) this.noise(this.ctx.currentTime, { type: 'bandpass', f0: 500, f1: 1100, d: 0.16, a: 0.05, g: 0.12, wet: 0.05 }); }
+  click() { if (!this.ctx) return; const t = this.ctx.currentTime; this.noise(t, { type: 'bandpass', f0: 2600, q: 4, d: 0.025, g: 0.3, wet: 0 }); this.tone(t + 0.02, { f0: 1500, f1: 1490, d: 0.06, g: 0.1, type: 'square', wet: 0 }); }
+  stick(p) { if (!this.ctx) return; const { t, pan, att } = this.at(p); this.noise(t, { f0: 900, f1: 200, d: 0.07, g: 0.5 * att, pan, wet: 0.1 }); this.tone(t + 0.1, { f0: 2300, f1: 2290, d: 0.05, g: 0.08 * att, pan, wet: 0 }); }
+  /** Автосигнализация: у каждой машины своя песня. */
+  beep(p, voice = 0) {
+    if (!this.ctx || this.voices > 44) return; const { t, pan, att } = this.at(p), v = voice % 3, g = 0.13 * att;
+    if (v === 0) for (const q of [0, 0.2]) this.tone(t + q, { f0: 880 + 220 * (q > 0), f1: 860 + 220 * (q > 0), d: 0.19, g, type: 'square', pan, wet: 0.35 });
+    else if (v === 1) { this.tone(t, { f0: 600, f1: 1500, d: 0.38, g, type: 'sawtooth', pan, wet: 0.35 }); } else for (const q of [0, 0.01]) this.tone(t + q, { f0: 415 + q * 9000, f1: 412 + q * 9000, d: 0.42, g: g * 0.9, type: 'square', pan, wet: 0.35 });
+  }
+  /** Стена, которая вот-вот сдастся. */
+  creak(p, k) {
+    if (!this.ctx || this.voices > 40) return; const { t, pan, att } = this.at(p), b = 70 + Math.random() * 90, d = 0.5 + Math.random() * 1.1;
+    this.tone(t, { f0: b, f1: b * (0.6 + Math.random() * 0.3), d, g: 0.28 * att * k, type: 'sawtooth', pan, wet: 0.5 }); this.noise(t, { type: 'bandpass', f0: b * 5, f1: b * 2.6, q: 9, a: d * 0.4, d, g: 0.5 * att * k, pan, wet: 0.5 });
+    for (let i = 0; i < 4; i++) this.noise(t + Math.random() * d, { type: 'bandpass', f0: 900 + Math.random() * 1500, q: 4, d: 0.03, g: 0.25 * att * k, pan });
+  }
+  hiss(p, sec) { if (!this.ctx) return; const { t, pan, att } = this.at(p); this.noise(t, { type: 'highpass', f0: 4200, f1: 4300, a: 0.2, d: sec, g: 0.10 * att, pan, wet: 0.1 }); }
 
   reload() { if (!this.ctx) return; const t = this.ctx.currentTime; for (const [dt, f, g] of [[0, 900, 0.16], [0.12, 1700, 0.2], [0.34, 2600, 0.22], [0.36, 700, 0.24]]) this.noise(t + dt, { type: 'bandpass', f0: f, q: 3, d: 0.05, g, wet: 0.1 }); }
   step(k) { if (!this.ctx) return; this.noise(this.ctx.currentTime, { type: 'bandpass', f0: 380 + Math.random() * 240, f1: 170, q: 0.8, a: 0.008, d: 0.09, g: 0.12 * k, wet: 0.05 }); }

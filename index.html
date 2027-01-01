@@ -25,6 +25,8 @@
   <button type="button" aria-pressed="true" data-key="1"><svg viewBox="0 0 120 22" aria-hidden="true"><path d="M2 11l6-4h8l4-2.500h36L62 7h37l14-6h5l-5 10 5 10h-5L99 15H62l-6 2.500H20L16 15H8z"/></svg><span>Фугас</span></button>
   <button type="button" aria-pressed="false" data-key="2"><svg viewBox="0 0 120 22" aria-hidden="true"><path d="M2 11l9-3h6l20-7h15l12 6h35l14-6h5l-5 10 5 10h-5L99 15H64l-12 6H37L17 14h-6z"/></svg><span>Кумулятив</span></button>
   <button type="button" aria-pressed="false" data-key="3"><svg viewBox="0 0 120 22" aria-hidden="true"><path d="M2 11l8-3h5l9-6.500h42L74 7h25l14-6h5l-5 10 5 10h-5L99 15H74l-8 5.500H24L15 14h-5z"/></svg><span>Термобар</span></button>
+  <button type="button" aria-pressed="false" data-key="4"><svg viewBox="0 0 120 22" aria-hidden="true"><path d="M4 11l10-5h22l22-5h9l-9 5h28l10-5h8l-5 10 5 10h-8l-10-5H58l9 5h-9l-22-5H14z"/></svg><span>КАБ</span></button>
+  <button type="button" aria-pressed="false" data-key="5"><svg viewBox="0 0 120 22" aria-hidden="true"><path d="M26 7h10v14H26zM40 7h40v14H40zM84 7h10v14H84zM54 2h12v4H54z"/></svg><span>Заряд</span></button>
 </div>
 
 <div id="touch" hidden>
@@ -39,6 +41,7 @@
   <button id="tFire2" class="act-btn" type="button" aria-label="Огонь" hidden><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l5-5M7 13l4 4L20 8l1-5-5 1zM4.500 14.500L9 15l.5 4.500"/></svg></button>
   <button id="tFire" class="act-btn" type="button" aria-label="Огонь"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l5-5M7 13l4 4L20 8l1-5-5 1zM4.500 14.500L9 15l.5 4.500"/></svg></button>
   <button id="tAim" class="act-btn" type="button" aria-label="Прицел"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7"/></svg></button>
+  <button id="tBoom" class="act-btn" type="button" hidden>Подрыв</button>
   <button id="tJump" class="act-btn" type="button" aria-label="Прыжок, в полёте вверх"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l7-7 7 7M12 6v14"/></svg></button>
   <button id="tCrouch" class="act-btn" type="button" aria-label="Присесть, в полёте вниз"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l7 7 7-7M12 4v14"/></svg></button>
 </div>
@@ -46,7 +49,7 @@
 <main id="menu" data-view="main">
   <section class="sheet" data-page="main">
     <h1>Хрущёвка</h1>
-    <p class="lead" id="lead">Двор, две пятиэтажки, РПГ-7 и три вида гранат. Дома держатся на несущих стенах: выбьешь достаточно, и секция сложится сама.</p>
+    <p class="lead" id="lead">Две пятиэтажки, РПГ-7, заряды и управляемые бомбы. Выбьешь достаточно несущих стен, и секция сложится сама.</p>
     <nav>
       <button id="play" type="button" disabled>Загрузка</button>
       <button id="mRebuild" type="button" hidden>Отстроить дома</button>
@@ -58,7 +61,7 @@
   </section>
 
   <section class="sheet panel" data-page="settings" aria-label="Настройки" hidden>
-    <header><button class="back" type="button">Назад</button><div id="tabs" role="tablist" aria-label="Разделы настроек"></div></header>
+    <header><button class="back" type="button" aria-label="Назад"><span>Назад</span></button><div id="tabs" role="tablist" aria-label="Разделы настроек"></div></header>
     <div id="panes"></div>
     <footer><button id="sReset" type="button">Сбросить настройки</button></footer>
   </section>
@@ -69,7 +72,9 @@
       <div><dt>Левая половина</dt><dd>стик появляется под пальцем; вытяни его вверх до упора, чтобы бежать</dd></div>
       <div><dt>Правая половина</dt><dd>обзор</dd></div>
       <div><dt>Огонь</dt><dd>выстрел; не отпуская, можно вести прицел</dd></div>
-      <div><dt>Снаряд</dt><dd>три кнопки слева вверху: фугас ломает стены, кумулятив прошивает насквозь и жжёт машины, термобар взрывается внутри комнаты</dd></div>
+      <div><dt>Чем бить</dt><dd>пять кнопок слева вверху: фугас ломает стены, кумулятив прошивает насквозь и жжёт машины, термобар взрывается внутри комнаты</dd></div>
+      <div><dt>КАБ</dt><dd>наведи красную точку и нажми огонь; бомба прилетит через пять секунд, отойди подальше</dd></div>
+      <div><dt>Заряд</dt><dd>огонь бросает, он прилипает к стене; кнопка «Подрыв» рвёт все по очереди</dd></div>
       <div><dt>Прицел</dt><dd>оптика ПГО-7, нажать ещё раз, чтобы убрать</dd></div>
       <div><dt>Стрелки</dt><dd>прыжок и присед, в полёте вверх и вниз</dd></div>
       <div><dt>Наклон</dt><dd>точная наводка телефоном, включается в настройках управления</dd></div>
@@ -77,7 +82,9 @@
     <dl id="helpKeys">
       <div><dt>W A S D</dt><dd>идти, Shift бежать</dd></div>
       <div><dt>ЛКМ</dt><dd>выстрел</dd></div>
-      <div><dt>1 2 3, колесо</dt><dd>снаряд: фугас ломает стены, кумулятив прошивает насквозь и жжёт машины, термобар взрывается внутри комнаты</dd></div>
+      <div><dt>1 2 3, колесо</dt><dd>фугас ломает стены, кумулятив прошивает насквозь и жжёт машины, термобар взрывается внутри комнаты</dd></div>
+      <div><dt>4</dt><dd>КАБ: наведи красную точку и стреляй; бомба прилетит через пять секунд, отойди подальше</dd></div>
+      <div><dt>5, затем E</dt><dd>заряд прилипает к стене; E рвёт все по очереди</dd></div>
       <div><dt>ПКМ</dt><dd>прицел ПГО-7</dd></div>
       <div><dt>Пробел</dt><dd>прыжок, C присесть; в полёте вверх и вниз</dd></div>
       <div><dt>T</dt><dd>замедлить время</dd></div>

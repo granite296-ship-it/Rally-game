@@ -3,6 +3,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, smoothstep } from '../core/math.js';
+import { designator, charge } from './tools.js';
 
 const canvasTex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; };
 // профиль вращения [[z, r], ...] вдоль оси Z
@@ -89,6 +90,9 @@ export const ROUNDS = [
   { id: 'frag', name: 'ОГ-7В', kind: 'фугасный', v0: 120, vmax: 265 },
   { id: 'heat', name: 'ПГ-7ВЛ', kind: 'кумулятивный', v0: 112, vmax: 295 },
   { id: 'tbg', name: 'ТБГ-7В', kind: 'термобарический', v0: 90, vmax: 205 },
+  // это уже не гранаты: вместо выстрела — onTool(id), cool — пауза после
+  { id: 'kab', name: 'КАБ-500', kind: 'управляемая бомба', tool: designator, cool: 1.6, hip: [0.02, -0.215, -0.40] },
+  { id: 'charge', name: 'Заряд', kind: 'подрыв по кнопке', tool: charge, cool: 0.32, hip: [0.16, -0.19, -0.38] },
 ];
 
 export class RPG7 {
@@ -96,14 +100,14 @@ export class RPG7 {
     Object.assign(this, { scene, camera, physics, player, fx, audio, onHit });
     const M = this.M = materials();
     this.view = new THREE.Group(); this.gun = launcher(M); this.head = new THREE.Group();
-    this.heads = ROUNDS.map((r) => { const h = HEADS[r.id](M); h.visible = false; this.head.add(h); return h; });
-    this.head.position.z = -0.43; this.view.add(this.gun, this.head);
+    this.heads = ROUNDS.map((r) => { const h = r.tool ? r.tool(M) : HEADS[r.id](M); h.visible = false; (r.tool ? this.view : this.head).add(h); return h; });
+    this.head.position.z = -0.43; this.view.add(this.gun, this.head); this.onTool = () => false;
     // модель уменьшена и придвинута к камере — так она не протыкает стены
     this.K = 0.42; this.view.scale.setScalar(this.K);
     camera.add(this.view);
     this.cfg = { power: 1, speed: 1, reload: 2.1, spread: 1, drop: true, salvo: 1, recoil: 1 }; this.salvo = 0; this.salvoT = 0; this.T = 2.1;
     this.loaded = true; this.t = 0; this.kick = 0; this.aim = 0; this.swayX = this.swayY = 0; this.lx = this.ly = null; this.bob = 0;
-    this.rockets = []; this.protos = ROUNDS.map((r) => rocketFlying(M, r.id)); this.select(0, true);
+    this.rockets = []; this.protos = ROUNDS.map((r) => (r.tool ? null : rocketFlying(M, r.id))); this.select(0, true);
     this.motor = new THREE.PointLight(0xffa050, 0, 14, 1.8); scene.add(this.motor);
     this.ray = new physics.R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
     this.v = new THREE.Vector3(); this.tmp = new THREE.Vector3();
@@ -114,14 +118,16 @@ export class RPG7 {
   /** Сменить выстрел: прежний вынимаем, новый вставляем. */
   select(i, now = false) {
     if (i === this.round) return false;
-    this.round = i; if (now) { this.shown = i; this.heads.forEach((h, k) => (h.visible = k === i)); return true; }
-    this.T = Math.min(this.cfg.reload, 1.1); this.t = this.T; this.loaded = this.T <= 0; this.clicked = false; this.swap = true; if (this.loaded) this.show();
+    const quick = ROUNDS[i].tool || ROUNDS[this.round]?.tool; this.round = i; if (now) { this.show(); return true; }
+    this.salvo = 0; this.T = Math.min(this.cfg.reload, quick ? 0.6 : 1.1); this.t = this.T; this.loaded = this.T <= 0; this.clicked = false; this.swap = true; if (this.loaded) this.show();
     return true;
   }
-  show() { this.shown = this.round; this.swap = false; this.heads.forEach((h, k) => (h.visible = k === this.round)); }
+  get tool() { return ROUNDS[this.round].tool ? ROUNDS[this.round].id : null; }
+  show() { this.shown = this.round; this.swap = false; this.heads.forEach((h, k) => (h.visible = k === this.round)); this.gun.visible = !this.tool; }
 
   fire() {
     if (!this.loaded || this.salvo > 0) return false;
+    if (this.tool) { if (!this.onTool(this.tool)) return false; this.T = this.t = ROUNDS[this.round].cool; this.loaded = false; this.clicked = true; this.kick = this.tool === 'kab' ? 0.15 : 0.8; return true; }
     this.salvo = this.cfg.salvo; this.salvoT = 0; this.salvoN = 0;
     this.shoot();
     return true;
@@ -162,7 +168,7 @@ export class RPG7 {
     }
     const r = this.loaded ? 0 : 1 - this.t / this.T; // 0..1
     if (this.shown !== this.round && (!this.swap || this.loaded || r > 0.36)) this.show();
-    const down = this.loaded ? 0 : smoothstep(0.1, 0.32, r) * (1 - smoothstep(0.78, 1, r));
+    const held = this.shown === this.round && !this.swap && this.tool, down = this.loaded || held === 'kab' ? 0 : held ? (1 - r) * 0.8 : smoothstep(0.1, 0.32, r) * (1 - smoothstep(0.78, 1, r));
     const put = this.loaded ? 1 : this.swap ? 1 - smoothstep(0.1, 0.34, r) : smoothstep(0.42, 0.7, r);
     this.head.visible = put > 0; this.head.position.z = -0.43 - (1 - put) * 0.34; this.head.rotation.z = (1 - put) * 1.6;
     // раскачка от мыши и ходьбы
@@ -174,7 +180,7 @@ export class RPG7 {
     this.lx = e.yaw; this.ly = e.pitch;
     this.kick *= Math.exp(-dt * 7);
     const b = e.bobPhase, a = e.bobAmp * (1 - this.aim * 0.8), breathe = Math.sin(performance.now() * 0.0011) * 0.0022;
-    const hip = [0.215, -0.175, -0.24], ads = [0.052, -0.062, -0.06];
+    const T = ROUNDS[this.shown].hip, hip = T || [0.215, -0.175, -0.24], ads = T ? [0, -0.05, -0.14] : [0.052, -0.062, -0.06];
     const x = lerp(hip[0], ads[0], this.aim), y = lerp(hip[1], ads[1], this.aim), z = lerp(hip[2], ads[2], this.aim);
     view.position.set((x + this.swayX + Math.cos(b) * 0.007 * a) * this.K, (y - this.swayY + Math.abs(Math.sin(b)) * 0.009 * a + breathe - down * 0.16) * this.K, (z + this.kick * 0.06) * this.K);
     view.rotation.set(-this.swayY * 0.8 - down * 0.42 + this.kick * 0.035 + e.landDip * 0.25, this.swayX * 1.1 + 0.018 * (1 - this.aim) + down * 0.22, this.swayX * 0.9 + 0.05 * (1 - this.aim) - down * 0.1);

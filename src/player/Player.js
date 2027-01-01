@@ -17,16 +17,17 @@ export class Player {
     this.keys = new Set(); this.move = { x: 0, y: 0 };
     this.vel = new THREE.Vector3(); this.vy = 0; this.pos = new THREE.Vector3();
     this.pitch = 0; this.trauma = 0; this.bobPhase = 0; this.bobAmp = 0; this.landDip = 0; this.eye = EYE; this.air = 0; this.fly = false; this.t = 0;
-    this.kickP = 0; this.kickY = 0; this.run = false; this.shakeK = 1; this.invert = false; this.onStep = () => {};
+    this.kickP = 0; this.kickY = 0; this.run = false; this.shakeK = 1; this.invert = false; this.onStep = () => {}; this.floor = () => 0; // высота земли: двор изрыт воронками
     this.reset();
   }
 
   reset() { this.pos.set(...this.spawn); this.yaw = this.spawnYaw; this.pitch = 0.06; this.vel.set(0, 0, 0); this.vy = 0; this.sync(); }
   sync() { const t = { x: this.pos.x, y: this.pos.y + 0.83, z: this.pos.z }; this.body.setTranslation(t, true); this.body.setNextKinematicTranslation(t); }
   get speed() { return Math.hypot(this.vel.x, this.vel.z); }
-  shake(a) { this.trauma = clamp(this.trauma + a, 0, 1); }
+  /** cap не даёт мелким ударам сложиться в непрерывную тряску. */
+  shake(a, cap = 1) { if (this.trauma < cap) this.trauma = Math.min(cap, this.trauma + a); }
   recoil(p, y) { this.kickP += p; this.kickY += y; }
-  push(x, y, z) { this.vel.x += x; this.vel.z += z; this.vy = Math.max(this.vy, y); }
+  push(x, y, z) { const k = Math.min(1, this.shakeK); if (!k) return; x *= k; y *= k; z *= k; this.vel.x += x; this.vel.z += z; this.vy = Math.max(this.vy, y); }
 
   look(dx, dy, sens) {
     this.turn(-dx * sens, -dy * sens * (this.invert ? -1 : 1));
@@ -42,7 +43,7 @@ export class Player {
       const sp = run ? 22 : 8, cp = Math.cos(this.pitch), up = (K.has('Space') ? 1 : 0) - (crouch ? 1 : 0);
       const tx = ((-sn * cp * f + cs * s) / l) * sp, tz = ((-cs * cp * f - sn * s) / l) * sp, ty = ((Math.sin(this.pitch) * f) / l + up) * sp, k = 1 - Math.exp(-dt * 7);
       this.vel.x = lerp(this.vel.x, tx, k); this.vel.z = lerp(this.vel.z, tz, k); this.vy = lerp(this.vy, ty, k);
-      this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt; this.pos.y = Math.max(0, this.pos.y + this.vy * dt);
+      this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt; this.pos.y = Math.max(this.floor(this.pos.x, this.pos.z), this.pos.y + this.vy * dt);
       this.sync(); this.bobAmp = lerp(this.bobAmp, 0, k);
     } else {
       const sp = crouch ? 1.9 : run ? 6.2 : 3.4, ground = this.air < 0.12, k = 1 - Math.exp(-dt * (ground ? 11 : 1.6));
@@ -59,7 +60,7 @@ export class Player {
       if (g) { if (this.air > 0.25) { this.landDip = Math.min(0.5, -this.vy * 0.045); this.onStep(1); } this.air = 0; if (this.vy < 0) this.vy = -0.5; } else this.air += dt;
       // упёрлись головой
       if (this.vy > 0 && m.y < this.vy * dt * 0.3) this.vy = 0;
-      if (this.pos.y < 0) this.pos.y = 0; // двор плоский
+      if (this.pos.y < 0) this.pos.y = Math.max(this.pos.y, this.floor(this.pos.x, this.pos.z) - 0.05);
       this.body.setNextKinematicTranslation({ x: this.pos.x, y: this.pos.y + 0.83, z: this.pos.z });
       const v = Math.hypot(m.x, m.z) / Math.max(dt, 1e-4), was = this.bobPhase;
       this.bobAmp = lerp(this.bobAmp, g ? clamp(v / 3.4, 0, 1.6) : 0, 1 - Math.exp(-dt * 8));

@@ -53,7 +53,7 @@ export class Element {
     return Math.sqrt(best);
   }
 
-  locate(x, y, cells = this.cells) {
+  locate(x, y, cells = this.cells) { // ячейка под точкой
     for (const c of cells) if (pointInPoly(c.poly, x, y, 2e-3)) return c;
     return null;
   }
@@ -243,6 +243,7 @@ export class Building {
     d.cells = d.anchors.map(([x, y]) => el.locate(x, y));
   }
 
+  cellAlive(c) { return c.el.cells.has(c); }
   /** Все стоящие (не упавшие) ячейки. */
   *standing() { for (const el of this.elements) for (const c of el.cells) if (!c.cluster) yield c; }
 
@@ -252,12 +253,13 @@ export class Building {
    */
   components(cells, grounded) {
     const list = [...cells], els = new Set();
-    const par = new Int32Array(list.length + 1);
+    const par = new Int32Array(list.length + 1), mark = {};
     for (let i = 0; i < par.length; i++) par[i] = i;
-    list.forEach((c, i) => { c._i = i + 1; els.add(c.el); });
+    // целая панель — один узел: её ячейки заведомо вместе
+    list.forEach((c, i) => { const e = c.el; els.add(e); if (grounded && e.pristine) { if (e._st !== mark) { e._st = mark; e._r = i + 1; } c._i = e._r; } else c._i = i + 1; });
     const find = (a) => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
     const uni = (a, b) => { a = find(a); b = find(b); if (a !== b) par[Math.max(a, b)] = Math.min(a, b); };
-    for (const c of list) for (const b of c.nb) {
+    for (const c of list) if (!grounded || !c.el.pristine) for (const b of c.nb) {
       if (b.broken) continue;
       const o = b.a === c ? b.b : b.a;
       if (o._i) uni(c._i, o._i);
@@ -266,7 +268,8 @@ export class Building {
     for (const el of els) for (const J of el.joints) js.add(J);
     for (const J of js) {
       if (!J.b && !grounded) continue;
-      for (const w of J.pts) if (w.ok && w.ca._i && (J.b ? w.cb._i : 1)) uni(w.ca._i, J.b ? w.cb._i : 0);
+      const whole = grounded && J.a.pristine && (!J.b || J.b.pristine);
+      for (const w of J.pts) if (w.ok && w.ca._i && (J.b ? w.cb._i : 1)) { uni(w.ca._i, J.b ? w.cb._i : 0); if (whole) break; }
     }
     const out = new Map();
     for (const c of list) {
@@ -280,8 +283,10 @@ export class Building {
   }
 
   /** Граф для прочностного расчёта стоящей части здания. */
-  graph() {
-    const nodes = [], bonds = [];
+  graph() { const g = this.graphSteps(); for (;;) { const s = g.next(); if (s.done) return s.value; } }
+  /** То же порциями: между yield можно показать кадр. Если дом за это время изменился, начинать надо заново. */
+  *graphSteps() {
+    const nodes = [], bonds = []; let tick = 0;
     for (const el of this.elements) {
       el._n = -1;
       if (el.pristine) {
@@ -297,12 +302,14 @@ export class Building {
       }
     }
     const nodeOf = (c) => (c.el.pristine ? c.el._n : c._n);
+    yield;
     for (const J of this.joints) {
+      if ((++tick & 31) === 0) yield;
       if (J.a._n < 0 && J.a.pristine) continue;
       const groups = new Map();
       for (const w of J.pts) {
         if (!w.ok || w.ca.cluster || (J.b && w.cb.cluster)) continue;
-        const i = nodeOf(w.ca), j = J.b ? nodeOf(w.cb) : -1;
+        const i = nodeOf(w.ca), j = J.b ? nodeOf(w.cb) : -1; if (!(i >= 0) || (J.b && !(j >= 0))) continue;
         const key = i * 100003 + j;
         let g = groups.get(key);
         if (!g) groups.set(key, g = { i, j, pts: [] });

@@ -35,116 +35,170 @@ export function bakePuffs(renderer, size, into) {
   return out;
 }
 
+// Грубая сетка плотности: по ней клубы затеняют друг друга, поэтому густой дым снизу тёмный, а сверху светлый
+const GX = 30, GY = 18, GZ = 30, CELL = 2.4;
+const BINS = 1024, FIELDS = ['life', 'max', 's0', 's1', 'rot', 'rv', 'alpha', 'temp', 'cool', 'drag', 'lift', 'tile', 'kind', 'vis', 'vent', 'top', 'sh', 'ao', 'swirl', 'keep'];
+
+const quadGeo = (cap, attrs) => {
+  const g = new THREE.InstancedBufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]); g.instanceCount = 0;
+  return [g, attrs.map((n) => { const at = new THREE.InstancedBufferAttribute(new Float32Array(cap * 4), 4); at.setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, at); return at; })];
+};
+const BLEND = { transparent: true, depthTest: false, depthWrite: false, premultipliedAlpha: true, toneMapped: false, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation };
+const HEAT = 'vec3 fire(float t){ return vec3(1.,.36,.075)*pow(t,1.6)*9. + vec3(1.,.62,.24)*pow(t,4.)*16. + vec3(1.,.9,.7)*pow(t,10.)*30.; }';
+
 export class Particles {
   constructor(renderer, capacity, puffSize) {
-    this.cap = this.limit = capacity; this.n = 0; this.mult = 1; this.renderer = renderer; this.puffSize = puffSize;
-    this.probe = null; this.turn = 0; // probe(x,y,z) — сколько неба видно из точки
+    this.cap = this.limit = capacity; this.n = 0; this.mult = this.base = 1; this.renderer = renderer; this.puffSize = puffSize;
+    this.probe = null; this.turn = 0; this.time = 0; // probe(x,y,z) — сколько неба видно из точки
     const F = (k) => new Float32Array(capacity * k);
-    this.p = F(3); this.v = F(3); this.life = F(1); this.max = F(1); this.s0 = F(1); this.s1 = F(1); this.rot = F(1); this.rv = F(1);
-    this.col = F(3); this.alpha = F(1); this.temp = F(1); this.cool = F(1); this.drag = F(1); this.lift = F(1); this.tile = F(1); this.kind = new Uint8Array(capacity); this.vis = F(1); this.vent = F(1); this.top = F(1); this.dustK = 0.35;
-    this.order = new Uint32Array(capacity); this.depth = F(1);
-    const g = new THREE.InstancedBufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute([-1, -1, 0, 1, -1, 0, 1, 1, 0, -1, 1, 0], 3)); g.setIndex([0, 1, 2, 0, 2, 3]);
-    this.a = [['aPos', 4], ['aCol', 4], ['aMisc', 4], ['aVel', 4]].map(([n, k]) => { const at = new THREE.InstancedBufferAttribute(F(k), k); at.setUsage(THREE.DynamicDrawUsage); g.setAttribute(n, at); return at; });
+    this.p = F(3); this.v = F(3); this.col = F(3); for (const k of FIELDS) this[k] = F(1); this.kind = new Uint8Array(capacity); this.dustK = 0.35;
+    this.order = new Uint32Array(capacity); this.depth = F(1); this.bin = new Uint16Array(capacity); this.head = new Uint32Array(BINS + 1);
+    this.grid = new Float32Array(GX * GY * GZ); this.g0 = [0, 0, 0];
+    const [g, a] = quadGeo(capacity, ['aPos', 'aCol', 'aMisc', 'aExt']), SPARKS = this.maxSparks = Math.min(1600, capacity), [gs, as] = quadGeo(SPARKS, ['aPos', 'aVel']); this.a = a; this.as = as;
     const [t0, t1] = (this.puffs = bakePuffs(renderer, puffSize)).map((rt) => rt.texture);
-    this.uniforms = { uSh: { value: null }, uShM: { value: new THREE.Matrix4() }, uShOn: { value: 0 }, uA: { value: t0 }, uB: { value: t1 }, uDepth: { value: null }, uNF: { value: new THREE.Vector2(0.05, 1500) }, uRes: { value: new THREE.Vector2(1, 1) }, uSun: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Color(SUN_COLOR).multiplyScalar(2.5) }, uAmb: { value: new THREE.Color(0.47, 0.52, 0.58) }, uFog: { value: new THREE.Color(0.60, 0.625, 0.64) }, uBoom: { value: new THREE.Vector4(0, 0, 0, 0) }, uFire: { value: [0, 1, 2].map(() => new THREE.Vector4()) }, uCam: { value: new THREE.Vector3() } };
+    this.uniforms = { uSh: { value: null }, uShM: { value: new THREE.Matrix4() }, uShOn: { value: 0 }, uA: { value: t0 }, uB: { value: t1 }, uDepth: { value: null }, uNF: { value: new THREE.Vector2(0.05, 1500) }, uRes: { value: new THREE.Vector2(1, 1) }, uSun: { value: new THREE.Vector3() }, uSunC: { value: new THREE.Color(SUN_COLOR).multiplyScalar(2.5) }, uAmb: { value: new THREE.Color(0.47, 0.52, 0.58) }, uFog: { value: new THREE.Color(0.60, 0.625, 0.64) }, uFogD: { value: 0.0042 }, uBoom: { value: new THREE.Vector4(0, 0, 0, 0) }, uFire: { value: [0, 1, 2].map(() => new THREE.Vector4()) }, uCam: { value: new THREE.Vector3() } };
     const mat = new THREE.ShaderMaterial({
-      uniforms: this.uniforms, transparent: true, depthTest: false, depthWrite: false, premultipliedAlpha: true, toneMapped: false,
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation,
+      uniforms: this.uniforms, ...BLEND,
       vertexShader: /* glsl */`
-        attribute vec4 aPos, aCol, aMisc; attribute vec4 aVel; varying vec2 vQ, vT; varying vec2 vSh; uniform sampler2DShadow uSh; uniform mat4 uShM; uniform float uShOn; varying vec4 vC; varying float vTemp, vZ, vSoft, vSpark; varying vec3 vL; varying vec3 vWp; uniform vec3 uSun;
+        attribute vec4 aPos, aCol, aMisc, aExt; varying vec2 vQ, vT, vSh; uniform sampler2DShadow uSh; uniform mat4 uShM; uniform float uShOn; varying vec4 vC; varying float vTemp, vZ, vSoft, vAge; varying vec3 vL; varying vec3 vWp; uniform vec3 uSun;
         float sun(vec3 w){ vec3 s=(uShM*vec4(w,1.)).xyz; if(any(lessThan(s,vec3(0.)))||any(greaterThan(s,vec3(1.)))) return 1.; return texture(uSh,vec3(s.xy,s.z-.0015)); }
         void main(){
           float r=aMisc.x, c=cos(r), s=sin(r); vec2 q=position.xy; vQ=q; vec2 cell=vec2(mod(aMisc.y,${GRID}.),floor(aMisc.y/${GRID}.)); vT=(cell+q*.5+.5)/${GRID}.;
-          vec4 mv=viewMatrix*vec4(aPos.xyz,1.); vSpark=aMisc.w; vWp=aPos.xyz;
-          if(aMisc.w>.5){ vec3 v=(viewMatrix*vec4(aVel.xyz,0.)).xyz; vec2 d=v.xy; float l=length(d); d=l>1e-4?d/l:vec2(0,1); vec2 nrm=vec2(-d.y,d.x); mv.xy+=d*q.y*(aPos.w+min(l*.014,.6))+nrm*q.x*aPos.w; }
-          else mv.xy+=mat2(c,s,-s,c)*q*aPos.w;
-          vC=aCol; vTemp=aMisc.z; vZ=-mv.z; vSoft=aPos.w;
+          vec4 mv=viewMatrix*vec4(aPos.xyz,1.); vWp=aPos.xyz; mv.xy+=mat2(c,s,-s,c)*q*aPos.w;
+          vC=aCol; vTemp=aMisc.z; vZ=-mv.z; vSoft=aPos.w; vAge=aExt.x;
           vec3 L=(viewMatrix*vec4(uSun,0.)).xyz; vL=vec3(mat2(c,-s,s,c)*L.xy,L.z);
-          vSh=vec2(1.,aVel.w);
-          if(uShOn>.5&&aMisc.w<.5){ // солнце по углам клуба: дым в тени дома темнеет, в просветах — лучи
+          vSh=vec2(1.,aMisc.w*aExt.z);
+          if(uShOn>.5){ // солнце по углам клуба: дым в тени дома темнеет, в просветах — лучи
             vec3 X=vec3(viewMatrix[0].x,viewMatrix[1].x,viewMatrix[2].x), Y=vec3(viewMatrix[0].y,viewMatrix[1].y,viewMatrix[2].y), e=(X*q.x+Y*q.y)*aPos.w;
-            vSh.x=.25*(sun(aPos.xyz+e*.85)+sun(aPos.xyz+e*.45)+sun(aPos.xyz+e*.6+uSun*aPos.w*.6)+sun(aPos.xyz+e*.3-uSun*aPos.w*.5)); }
-          gl_Position=projectionMatrix*mv;
+            vSh.x=.333*(sun(aPos.xyz+e*.85)+sun(aPos.xyz+e*.5+uSun*aPos.w*.5)+sun(aPos.xyz+e*.3-uSun*aPos.w*.5)); }
+          vSh.x*=aExt.y; gl_Position=projectionMatrix*mv;
         }`,
       fragmentShader: /* glsl */`
-        varying vec2 vQ, vT; varying vec2 vSh; varying vec4 vC; varying float vTemp, vZ, vSoft, vSpark; varying vec3 vL; varying vec3 vWp;
-        uniform sampler2D uA, uB, uDepth; uniform vec2 uNF, uRes; uniform vec3 uSunC, uAmb, uFog; uniform vec4 uBoom, uFire[3];
-        vec3 fire(float t){ return vec3(1.,.36,.075)*pow(t,1.6)*9. + vec3(1.,.62,.24)*pow(t,4.)*16. + vec3(1.,.9,.7)*pow(t,10.)*30.; }
+        varying vec2 vQ, vT, vSh; varying vec4 vC; varying float vTemp, vZ, vSoft, vAge; varying vec3 vL; varying vec3 vWp;
+        uniform sampler2D uA, uB, uDepth; uniform vec2 uNF, uRes; uniform vec3 uSunC, uAmb, uFog; uniform float uFogD; uniform vec4 uBoom, uFire[3];
+        ${HEAT}
         void main(){
           float z=texture2D(uDepth, gl_FragCoord.xy/uRes).x; float sz=uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x));
-          if(vSpark>.5){ if(vZ>sz) discard; float a=smoothstep(1.,.2,abs(vQ.x))*smoothstep(1.,.3,abs(vQ.y)); gl_FragColor=vec4(fire(vTemp)*a*vC.a,0.); return; }
-          float soft=clamp((sz-vZ)/(vSoft*.55+.02),0.,1.)*smoothstep(.15,.9,vZ); if(soft<=0.) discard;
-          vec4 a=texture2D(uA,vT), b=texture2D(uB,vT); float al=a.a*vC.a*soft; if(al<.003) discard;
-          vec3 L=vL; vec3 w=L*L; float lit=(L.x>0.?a.x:b.x)*w.x+(L.y>0.?a.y:b.y)*w.y+(L.z>0.?a.z:b.z)*w.z;
+          float soft=clamp((sz-vZ)/(vSoft*.55+.02),0.,1.)*smoothstep(.15,.9+min(vSoft*.5,2.),vZ); if(soft<=0.) discard;
+          vec4 a=texture2D(uA,vT); float er=vAge*vAge*.72, al=smoothstep(er,er+.42+.5*(1.-vAge),a.a)*vC.a*soft; if(al<.003) discard; // клуб не гаснет разом, а рвётся на клочья
+          vec4 b=texture2D(uB,vT); vec3 L=vL; vec3 w=L*L; float lit=(L.x>0.?a.x:b.x)*w.x+(L.y>0.?a.y:b.y)*w.y+(L.z>0.?a.z:b.z)*w.z;
           float amb=.35+.45*a.y+.2*a.z; vec3 c=vC.rgb*(uSunC*lit*vSh.x+uAmb*amb*vSh.y);
+          c+=vC.rgb*uSunC*vSh.x*(1.-a.a)*.55*pow(max(-L.z,0.),3.); // против солнца края просвечивают
           vec3 db=uBoom.xyz-vWp; c+=vC.rgb*vec3(1.,.55,.22)*uBoom.w/(1.+dot(db,db));
           for(int i=0;i<3;i++){ vec3 df=uFire[i].xyz-vWp; c+=vC.rgb*vec3(1.,.36,.09)*uFire[i].w*6./(.5+dot(df,df)); }
-          float t=vTemp*(.45+.75*a.z*a.a); vec3 e=fire(clamp(t,0.,1.05));
-          float fg=1.-exp(-vZ*vZ*.0042*.0042); c=mix(c,uFog,fg);
+          vec3 e=vec3(0.); if(vTemp>.02){ float t=vTemp*(.45+.75*a.z*a.a); e=fire(clamp(t,0.,1.05)); }
+          float fg=1.-exp(-vZ*vZ*uFogD*uFogD); c=mix(c,uFog,fg);
           gl_FragColor=vec4(c*al+e*al*(1.-fg),al*mix(1.,.55,smoothstep(.2,.8,vTemp)));
         }`,
     });
-    this.mesh = new THREE.Mesh(g, mat); this.mesh.frustumCulled = false;
-    this.scene = new THREE.Scene(); this.scene.add(this.mesh);
+    this.mesh = new THREE.Mesh(g, mat); this.mesh.frustumCulled = false; this.scene = new THREE.Scene(); this.scene.add(this.mesh);
+    // искры тонкие: рисуются отдельно, в полном разрешении
+    this.sparkU = { uDepth: { value: null }, uRes: { value: new THREE.Vector2(1, 1) }, uNF: this.uniforms.uNF };
+    this.sparkMesh = new THREE.Mesh(gs, new THREE.ShaderMaterial({ uniforms: this.sparkU, ...BLEND,
+      vertexShader: /* glsl */`attribute vec4 aPos, aVel; varying vec2 vQ; varying float vZ, vT;
+        void main(){ vec2 q=position.xy; vQ=q; vT=aVel.w; vec4 mv=viewMatrix*vec4(aPos.xyz,1.); vec2 d=(viewMatrix*vec4(aVel.xyz,0.)).xy; float l=length(d); d=l>1e-4?d/l:vec2(0,1);
+          float w=max(aPos.w,-mv.z*.0011); mv.xy+=d*q.y*(w+min(l*.014,.6))+vec2(-d.y,d.x)*q.x*w; vZ=-mv.z; gl_Position=projectionMatrix*mv; }`,
+      fragmentShader: /* glsl */`varying vec2 vQ; varying float vZ, vT; uniform sampler2D uDepth; uniform vec2 uNF, uRes; ${HEAT}
+        void main(){ float z=texture2D(uDepth, gl_FragCoord.xy/uRes).x; if(vZ>uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x))) discard; float a=smoothstep(1.,.2,abs(vQ.x))*smoothstep(1.,.3,abs(vQ.y)); gl_FragColor=vec4(fire(vT)*a,0.); }` }));
+    this.sparkMesh.frustumCulled = false; this.sparkScene = new THREE.Scene(); this.sparkScene.add(this.sparkMesh); this.sparking = false;
     this.wind = new THREE.Vector3(0.55, 0, 0.25);
     this.lightWp = this.uniforms.uBoom.value;
   }
 
   add(x, y, z, vx, vy, vz, o) {
     let i = this.n;
-    if (i >= this.limit) { i = Math.floor(Math.random() * this.limit); } else this.n++;
+    if (i >= this.limit) { // места нет: уступает тот, кто почти растаял; столб от бомбы (keep) мелкой пыли не уступает
+      let top = -9; for (let k = 0; k < 7; k++) { const j = Math.floor(Math.random() * this.limit), q = this.life[j] / this.max[j] - this.keep[j] * 0.7; if (q > top) { top = q; i = j; } }
+    } else this.n++;
     const a = i * 3;
     this.p[a] = x; this.p[a + 1] = y; this.p[a + 2] = z; this.v[a] = vx; this.v[a + 1] = vy; this.v[a + 2] = vz;
-    this.life[i] = 0; this.max[i] = o.life; this.s0[i] = o.s0; this.s1[i] = o.s1; this.rot[i] = Math.random() * 6.28; this.rv[i] = (Math.random() - 0.5) * (o.spin ?? 0.5);
+    this.life[i] = -(o.wait || 0); this.max[i] = o.life; this.s0[i] = o.s0; this.s1[i] = o.s1; this.rot[i] = Math.random() * 6.28; this.rv[i] = (Math.random() - 0.5) * (o.spin ?? 0.5);
     this.col[a] = o.c[0]; this.col[a + 1] = o.c[1]; this.col[a + 2] = o.c[2]; this.alpha[i] = o.a; this.temp[i] = o.t || 0; this.cool[i] = o.cool || 3; this.drag[i] = o.drag ?? 1.5; this.lift[i] = o.lift ?? 0;
-    this.tile[i] = Math.floor(Math.random() * GRID * GRID); this.kind[i] = o.spark ? 1 : 0;
+    this.tile[i] = Math.floor(Math.random() * GRID * GRID); this.kind[i] = o.spark ? 1 : 0; this.swirl[i] = o.swirl ?? 1; this.keep[i] = o.keep ? 1 : 0; this.sh[i] = this.ao[i] = 1;
     this.vis[i] = this.probe ? this.probe(x, y, z) : 1; this.vent[i] = o.vent || 0; this.top[i] = o.top ?? 1e9;
   }
 
   update(dt, cam) {
-    const { p, v } = this, w = this.wind;
+    const { p, v, life, max, kind, drag, lift, vent, vis, top, rot, rv, swirl, s0, s1, alpha } = this, w = this.wind, T = (this.time += dt), third = (this.turn + 1) % 3;
     for (let i = this.n - 1; i >= 0; i--) {
-      if ((this.life[i] += dt) >= this.max[i]) { this.copy(--this.n, i); continue; }
-      const a = i * 3, k = Math.exp(-this.drag[i] * dt), f = this.kind[i] ? 0 : Math.min(1, this.life[i] * 0.25);
-      v[a] = v[a] * k + w.x * f * dt; v[a + 2] = v[a + 2] * k + w.z * f * dt; v[a + 1] = v[a + 1] * k + (this.lift[i] + this.vent[i] * this.vis[i] ** 2) * dt;
+      if ((life[i] += dt) >= max[i]) { this.copy(--this.n, i); continue; }
+      if (life[i] < 0) continue; // ещё не родилась
+      const a = i * 3, k = Math.exp(-drag[i] * dt), spark = kind[i], f = spark ? 0 : Math.min(1, life[i] * 0.25);
+      if (!spark && i % 3 === third) { // вихри: без них дым расплывается ровными шарами
+        const q = swirl[i] * dt * 3.6, x = p[a] * 0.55, y = p[a + 1] * 0.55, z = p[a + 2] * 0.55;
+        v[a] += (Math.sin(y * 1.3 + T * 0.9) + Math.cos(z * 1.7 - T * 0.6)) * q; v[a + 1] += (Math.sin(z * 1.1 + T * 0.7) + Math.cos(x * 1.6 + T * 0.5)) * q * 0.6; v[a + 2] += (Math.sin(x * 1.4 - T * 0.8) + Math.cos(y * 1.2 + T * 0.4)) * q;
+      }
+      v[a] = v[a] * k + w.x * f * dt; v[a + 2] = v[a + 2] * k + w.z * f * dt; v[a + 1] = v[a + 1] * k + (lift[i] + vent[i] * vis[i] * vis[i]) * dt;
       p[a] += v[a] * dt; p[a + 1] += v[a + 1] * dt; p[a + 2] += v[a + 2] * dt;
-      if (p[a + 1] > this.top[i] && this.vis[i] < 0.62) { p[a + 1] = this.top[i]; v[a + 1] = 0; } // под потолком
-      if (p[a + 1] < 0.05) { p[a + 1] = 0.05; if (this.kind[i]) { v[a + 1] *= -0.35; v[a] *= 0.6; v[a + 2] *= 0.6; } else v[a + 1] = Math.max(0, v[a + 1]); }
-      this.rot[i] += this.rv[i] * dt;
+      if (p[a + 1] > top[i] && vis[i] < 0.62) { p[a + 1] = top[i]; v[a + 1] = 0; } // под потолком
+      if (p[a + 1] < 0.05) { p[a + 1] = 0.05; if (spark) { v[a + 1] *= -0.35; v[a] *= 0.6; v[a + 2] *= 0.6; } else v[a + 1] = Math.max(0, v[a + 1]); }
+      rot[i] += rv[i] * dt;
     }
-    if (this.probe && dt > 0) for (let i = this.turn = (this.turn + 1) % 6; i < this.n; i += 6) this.vis[i] = lerp(this.vis[i], this.probe(p[i * 3], p[i * 3 + 1], p[i * 3 + 2]), 0.5);
     const n = this.n, cp = cam.position, e = cam.matrixWorld.elements, fx = -e[8], fy = -e[9], fz = -e[10], d = this.depth;
-    for (let i = 0; i < n; i++) { this.order[i] = i; d[i] = (p[i * 3] - cp.x) * fx + (p[i * 3 + 1] - cp.y) * fy + (p[i * 3 + 2] - cp.z) * fz; }
-    const ord = this.order.subarray(0, n).sort((i, j) => d[j] - d[i]);
-    const [P, C, M, V] = this.a.map((x) => x.array);
-    let m = 0;
-    for (let q = 0; q < n; q++) {
-      const i = ord[q];
-      if (d[i] < -this.s1[i]) continue;
-      const t = this.life[i] / this.max[i], a = i * 3, sz = lerp(this.s0[i], this.s1[i], 1 - (1 - t) * (1 - t));
-      P[m * 4] = p[a]; P[m * 4 + 1] = p[a + 1]; P[m * 4 + 2] = p[a + 2]; P[m * 4 + 3] = sz;
-      C[m * 4] = this.col[a]; C[m * 4 + 1] = this.col[a + 1]; C[m * 4 + 2] = this.col[a + 2];
-      C[m * 4 + 3] = this.alpha[i] * (this.kind[i] ? 1 - t * t : clamp(t * 14, 0.15, 1) * (1 - t) ** 1.25);
-      M[m * 4] = this.rot[i]; M[m * 4 + 1] = this.tile[i]; M[m * 4 + 2] = this.temp[i] * Math.exp(-this.life[i] * this.cool[i]); M[m * 4 + 3] = this.kind[i];
-      V[m * 4] = v[a]; V[m * 4 + 1] = v[a + 1]; V[m * 4 + 2] = v[a + 2]; V[m * 4 + 3] = this.vis[i];
-      m++;
+    if (dt > 0) this.shade(cp, fx, fz);
+    // сортировка по глубине раскладкой в корзины: линейная, без сравнений
+    let lo = 1e9, hi = -1e9, m = 0, ms = 0;
+    const [SP, SV] = this.as.map((x) => x.array), { head, bin, order: ord, col, temp, cool, tile, sh, ao } = this;
+    for (let i = 0; i < n; i++) {
+      const a = i * 3, t = life[i] / max[i];
+      if (t < 0) { d[i] = 1e9; continue; }
+      if (kind[i]) {
+        d[i] = 1e9; if (ms >= this.maxSparks) continue;
+        const o = ms++ * 4; SP[o] = p[a]; SP[o + 1] = p[a + 1]; SP[o + 2] = p[a + 2]; SP[o + 3] = lerp(s0[i], s1[i], t); SV[o] = v[a]; SV[o + 1] = v[a + 1]; SV[o + 2] = v[a + 2]; SV[o + 3] = temp[i] * Math.exp(-life[i] * cool[i]) * (1 - t * t * 0.7);
+        continue;
+      }
+      const q = d[i] = (p[a] - cp.x) * fx + (p[a + 1] - cp.y) * fy + (p[a + 2] - cp.z) * fz; if (q < -s1[i]) { d[i] = 1e9; continue; }
+      if (q < lo) lo = q; if (q > hi) hi = q;
     }
-    for (const at of this.a) { at.clearUpdateRanges(); at.addUpdateRange(0, m * at.itemSize); at.needsUpdate = true; }
-    this.mesh.geometry.instanceCount = m;
-    this.visible = m > 0;
+    const K = (BINS - 1) / Math.max(0.01, hi - lo); head.fill(0);
+    for (let i = 0; i < n; i++) if (d[i] < 1e8) head[(bin[i] = ((hi - d[i]) * K) | 0) + 1]++;
+    for (let b = 0; b < BINS; b++) head[b + 1] += head[b];
+    m = head[BINS];
+    for (let i = 0; i < n; i++) if (d[i] < 1e8) ord[head[bin[i]]++] = i;
+    const [P, C, M, V] = this.a.map((x) => x.array);
+    for (let q = 0; q < m; q++) {
+      const i = ord[q], t = life[i] / max[i], a = i * 3, o = q * 4, u = 1 - t;
+      P[o] = p[a]; P[o + 1] = p[a + 1]; P[o + 2] = p[a + 2]; P[o + 3] = s0[i] + (s1[i] - s0[i]) * (1 - u * u);
+      C[o] = col[a]; C[o + 1] = col[a + 1]; C[o + 2] = col[a + 2]; C[o + 3] = alpha[i] * Math.min(1, Math.max(0.15, t * 14)) * Math.min(1, u * 3.2) * (1 - t * 0.55);
+      M[o] = rot[i]; M[o + 1] = tile[i]; M[o + 2] = temp[i] > 0 ? temp[i] * Math.exp(-life[i] * cool[i]) : 0; M[o + 3] = vis[i];
+      V[o] = t; V[o + 1] = sh[i]; V[o + 2] = ao[i];
+    }
+    for (const [L, c] of [[this.a, m], [this.as, ms]]) if (c) for (const at of L) { at.clearUpdateRanges(); at.addUpdateRange(0, c * 4); at.needsUpdate = true; }
+    this.mesh.geometry.instanceCount = m; this.sparkMesh.geometry.instanceCount = ms;
+    this.visible = m > 0; this.sparking = ms > 0;
     this.uniforms.uSun.value.copy(SUN_DIR); this.uniforms.uCam.value.copy(cp); this.uniforms.uNF.value.set(cam.near, cam.far);
     this.uniforms.uBoom.value.w *= Math.exp(-dt * 9);
   }
 
+  /** Плотность дыма раскладываем по сетке и для каждого клуба смотрим, сколько дыма между ним и солнцем, между ним и небом. */
+  shade(cp, fx, fz) {
+    const { p, n, grid: G, g0, vis, sh, ao, life, max, s0, s1, alpha, kind } = this, turn = (this.turn = (this.turn + 1) % 12) % 4;
+    g0[0] = cp.x + fx * 18 - GX * CELL / 2; g0[1] = -1; g0[2] = cp.z + fz * 18 - GZ * CELL / 2;
+    G.fill(0);
+    for (let i = 0; i < n; i++) {
+      if (kind[i] || life[i] < 0) continue;
+      const a = i * 3, x = ((p[a] - g0[0]) / CELL) | 0, y = ((p[a + 1] - g0[1]) / CELL) | 0, z = ((p[a + 2] - g0[2]) / CELL) | 0; if (x < 0 || y < 0 || z < 0 || x >= GX || y >= GY || z >= GZ) continue;
+      const t = life[i] / max[i], s = s0[i] + (s1[i] - s0[i]) * t; G[(z * GY + y) * GX + x] += alpha[i] * (1 - t) * Math.min(s * s, 9);
+    }
+    const S = SUN_DIR;
+    for (let i = turn; i < n; i += 4) {
+      if (kind[i]) continue; const a = i * 3; let sum = 0, up = 0;
+      for (let k = 1; k <= 5; k++) { const q = k * CELL * 0.95, x = ((p[a] + S.x * q - g0[0]) / CELL) | 0, y = ((p[a + 1] + S.y * q - g0[1]) / CELL) | 0, z = ((p[a + 2] + S.z * q - g0[2]) / CELL) | 0; if (x < 0 || y < 0 || z < 0 || x >= GX || y >= GY || z >= GZ) break; sum += G[(z * GY + y) * GX + x]; }
+      for (let k = 1; k <= 3; k++) { const x = ((p[a] - g0[0]) / CELL) | 0, y = ((p[a + 1] + k * CELL - g0[1]) / CELL) | 0, z = ((p[a + 2] - g0[2]) / CELL) | 0; if (x < 0 || y < 0 || z < 0 || x >= GX || y >= GY || z >= GZ) break; up += G[(z * GY + y) * GX + x]; }
+      sh[i] = lerp(sh[i], 0.10 + 0.90 * Math.exp(-sum * 0.075), 0.35); ao[i] = lerp(ao[i], 0.42 + 0.58 * Math.exp(-up * 0.05), 0.35);
+      if (this.probe && ((i / 4) | 0) % 3 === ((this.turn / 4) | 0)) vis[i] = lerp(vis[i], this.probe(p[a], p[a + 1], p[a + 2]), 0.6);
+    }
+  }
+
   copy(s, d) {
     if (s === d) return;
-    for (const k of ['p', 'v', 'col']) for (let j = 0; j < 3; j++) this[k][d * 3 + j] = this[k][s * 3 + j];
-    for (const k of ['life', 'max', 's0', 's1', 'rot', 'rv', 'alpha', 'temp', 'cool', 'drag', 'lift', 'tile', 'kind', 'vis', 'vent', 'top']) this[k][d] = this[k][s];
+    for (let j = 0; j < 3; j++) { this.p[d * 3 + j] = this.p[s * 3 + j]; this.v[d * 3 + j] = this.v[s * 3 + j]; this.col[d * 3 + j] = this.col[s * 3 + j]; }
+    for (const k of FIELDS) this[k][d] = this[k][s];
   }
 
   setLevel({ limit, mult, puff }) {
-    this.limit = Math.min(this.cap, limit); this.n = Math.min(this.n, this.limit); this.mult = mult;
+    this.limit = Math.min(this.cap, limit); this.n = Math.min(this.n, this.limit); this.mult = this.base = mult;
     if (puff !== this.puffSize) { this.puffSize = puff; bakePuffs(this.renderer, puff, this.puffs); }
   }
 
@@ -167,6 +221,10 @@ export class Particles {
     for (let i = 0; i < N(20 * smoke); i++) { // чёрно-серый дым
       const a = r(), b = r(), c = r(), tone = 0.7 + Math.random() * 1.3;
       this.add(x + a * 1.2, y + b, z + c * 1.2, a * 7 - dx * 2.5, 1.2 + b * 4, c * 7 - dz * 2.5, { life: 2.4 + Math.random() * 3.4, s0: 0.7 * S, s1: (2.2 + Math.random() * 2) * S, c: [0.10 * tone, 0.095 * tone, 0.09 * tone], a: 0.46, t: 0.35, cool: 7, drag: 2.3, lift: 0.5 });
+    }
+    for (let i = 0; i < N(7); i++) { // острые струи: взрыв не бывает круглым
+      const a = r(), b = r() + 0.15, c = r(), l = Math.hypot(a, b, c) + 0.01, w = 0.10 + Math.random() * 0.12;
+      for (let j = 0; j < 4; j++) { const sp = (9 + j * 8) * S; this.add(x, y, z, (a / l) * sp - dx * 2, (b / l) * sp, (c / l) * sp - dz * 2, { life: 1 + Math.random() * 1.4, s0: 0.12, s1: (1 - j * 0.16) * S, c: [w, w * 0.95, w * 0.9], a: 0.6, t: 0.7, cool: 9, drag: 5, lift: 0.1 }); }
     }
     for (let i = 0; i < N(46); i++) { // искры
       const a = r(), b = r() + 0.25, c = r(), l = Math.hypot(a, b, c) + 0.01, sp = 8 + Math.random() * 26;
@@ -211,6 +269,22 @@ export class Particles {
     }
     for (let i = 0; i < N(20); i++) { const a = r(), b = r(), c = r(), t = 0.6 + Math.random(); this.add(x + a * 3 * S, y + b * 2 * S, z + c * 3 * S, a * 6, 2 + b * 3, c * 6, { life: 3.5 + Math.random() * 4, s0: 1.1 * S, s1: (2.8 + Math.random() * 2) * S, c: [0.06 * t, 0.055 * t, 0.05 * t], a: 0.5, t: 0.5, cool: 3.5, drag: 1.7, lift: 0.9 }); }
     this.sparks(x, y, z, N(70), { speed: 26 * S, size: 0.022, life: 1.6, cool: 1 });
+  }
+
+  /** Авиабомба: вспышка, огненный ком, пылевой вал по земле, столб дыма и долгая дымка. */
+  bomb(x, y, z, k, open) {
+    const r = () => Math.random() - 0.5, rr = (a, b) => a + (b - a) * Math.random(), N = (q) => Math.round(q * this.mult), g = Math.max(0.4, y);
+    this.lightWp.set(x, y + 1, z, 900);
+    for (let i = N(44); i > 0; i--) { const a = r(), b = r() * 0.9 + 0.12, c = r(), l = Math.hypot(a, b, c) + 0.01, s = rr(10, 44) * k, w = rr(0.03, 0.06); this.add(x, y, z, (a / l) * s, (b / l) * s, (c / l) * s, { life: rr(0.6, 1.5), s0: 1.1 * k, s1: rr(3.2, 6) * k, c: [w, w * 0.9, w * 0.8], a: 0.95, t: 1.15, cool: rr(2.2, 4.5), drag: 4.6, lift: 3, swirl: 2 }); }
+    // фронт волны: влага в воздухе на миг сгущается в белый купол
+    for (let i = N(34); i > 0; i--) { const a = r(), b = Math.abs(r()), c = r(), l = Math.hypot(a, b, c) + 0.01, s = 78 * k; this.add(x + a / l * 3, y + b / l * 3, z + c / l * 3, (a / l) * s, (b / l) * s, (c / l) * s, { life: rr(0.16, 0.30), s0: 2.2 * k, s1: 5.5 * k, c: [0.8, 0.82, 0.85], a: 0.16, drag: 1.5, lift: 0, swirl: 0 }); }
+    // столб: тёмное ядро, снизу подпитывается ещё пару секунд и тянется вверх
+    for (let i = N(92); i > 0; i--) { const q = Math.random(), a = rr(0, 6.28), e = rr(0, 2.6) * k, w = rr(0.07, 0.17) * (0.8 + q * 0.9), up = rr(5, 21) * k * (1 - q * 0.45); this.add(x + Math.cos(a) * e, g + rr(0, 1.5), z + Math.sin(a) * e, Math.cos(a) * rr(0, 3.5), up, Math.sin(a) * rr(0, 3.5), { wait: q * q * 2.4, life: rr(8, 19), s0: rr(1, 2.2) * k, s1: rr(4.5, 9) * k, c: [w * 1.12, w, w * 0.86], a: rr(0.5, 0.78), t: q < 0.25 ? 0.75 : 0, cool: 1.6, keep: true, drag: 0.85, lift: 0.5, swirl: 2.4 }); }
+    // вал пыли бежит по двору
+    const n = N(open ? 84 : 62); for (let i = 0; i < n; i++) { const a = (i / n) * 6.28 + r() * 0.2, s = rr(20, 62) * k, w = rr(0.30, 0.44); this.add(x + Math.cos(a) * 1.5, rr(0.3, 1.6), z + Math.sin(a) * 1.5, Math.cos(a) * s, rr(0.2, 3.5), Math.sin(a) * s, { life: rr(6, 15), s0: rr(0.9, 1.8), s1: rr(3.2, 7.2) * k, c: [w, w * 0.92, w * 0.80], a: rr(0.26, 0.5), keep: true, drag: 1.45, lift: 0.04, swirl: 1.6 }); }
+    // дымка, которая долго не оседает
+    for (let i = N(16); i > 0; i--) { const a = rr(0, 6.28), d = rr(3, 20) * k, w = rr(0.36, 0.44); this.add(x + Math.cos(a) * d, rr(1, 7), z + Math.sin(a) * d, r() * 1.2, rr(0, 0.25), r() * 1.2, { wait: rr(1, 4), life: rr(20, 34), s0: 5, s1: rr(9, 14), c: [w, w * 0.93, w * 0.82], a: 0.10, drag: 0.5, lift: 0, swirl: 0.6, spin: 0.15 }); }
+    this.sparks(x, y, z, N(150), { speed: 46 * k, size: 0.035, life: 2.2, cool: 0.8 });
   }
 
   trail(x, y, z, vx, vy, vz, hot) {

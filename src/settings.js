@@ -1,8 +1,15 @@
 // Настройки: схема, пресеты графики, определение устройства, сохранение.
 
-const KEY = 'khr.settings.1';
+const KEY = 'khr.settings.2', OLD = 'khr.settings.1';
 const store = {
-  get() { try { return JSON.parse(localStorage.getItem(KEY)) || null; } catch { return null; } },
+  get() {
+    try {
+      const v = JSON.parse(localStorage.getItem(KEY)); if (v) return v;
+      // уровни графики поменяли смысл, поэтому из прошлой версии берём всё, кроме них
+      const o = JSON.parse(localStorage.getItem(OLD)); if (!o) return null;
+      for (const k of [...PRESET_KEYS, 'preset', 'autoRes', 'round']) delete o[k]; return o;
+    } catch { return null; }
+  },
   set(v) { try { localStorage.setItem(KEY, JSON.stringify(v)); } catch { /* хранилище недоступно — живём без него */ } },
 };
 
@@ -13,19 +20,23 @@ export const RES_MAX = dpr < 1.6 ? 150 : 100;
 const res = (px) => Math.min(RES_MAX, Math.max(25, Math.round((Math.min(px, dpr) / dpr) * 20) * 5));
 
 // Что стоит за каждым уровнем
-export const SHADOW = [{ res: 1024, half: 34 }, { res: 2048, half: 42 }, { res: 3072, half: 46 }, { res: 4096, half: 52 }];
-export const SMOKE = [{ limit: 800, mult: 0.6, puff: 512 }, { limit: 2000, mult: 1, puff: 1024 }, { limit: 3600, mult: 1.3, puff: 1024 }, { limit: 6000, mult: 1.7, puff: 2048 }];
-export const DEBRIS = [{ rubble: 600, live: 500, bodies: 260, awake: 150 }, { rubble: 1600, live: 900, bodies: 420, awake: 240 }, { rubble: 3200, live: 1300, bodies: 600, awake: 320 }, { rubble: 5500, live: 1800, bodies: 900, awake: 420 }];
+// every — раз в сколько кадров перерисовывать тени, пока что-то движется
+export const SHADOW = [{ res: 1024, half: 32, every: 3 }, { res: 2048, half: 40, every: 2 }, { res: 2560, half: 44, every: 2 }, { res: 4096, half: 52, every: 1 }];
+// res — во сколько раз дым рисуется мельче картинки
+export const SMOKE = [{ limit: 900, mult: 0.55, puff: 512, res: 0.4 }, { limit: 1800, mult: 0.8, puff: 1024, res: 0.5 }, { limit: 3000, mult: 1, puff: 1024, res: 0.5 }, { limit: 5500, mult: 1.5, puff: 2048, res: 0.6 }];
+export const DEBRIS = [{ live: 450, bodies: 240, awake: 90 }, { live: 800, bodies: 380, awake: 140 }, { live: 1200, bodies: 520, awake: 200 }, { live: 1800, bodies: 800, awake: 340 }];
+// сколько мусора остаётся лежать: bits — мелочь, lumps — куски бетона
+export const LITTER = [[3e3, 300], [8e3, 700], [2e4, 1500], [4e4, 3000], [8e4, 6000], [Infinity, Infinity]].map(([bits, lumps]) => ({ bits, lumps }));
 export const DUST = [0.06, 0.3, 0.7, 1.3];
-export const GRASS = [0, 16000, 42000, 90000];
+export const GRASS = [0, 12000, 28000, 80000];
 export const TEX = [256, 512, 1024];
 export const REFLECT = [0, 0.35, 0.65];
 
 export const PRESETS = {
-  low: { res: isTouch ? res(1) : 75, shadow: 0, ao: 0, mirror: 0, smoke: 0, debris: 0, tex: 0, grass: 0, bloom: true, smaa: false, film: true },
-  mid: { res: res(1.35), shadow: 1, ao: 1, mirror: 0, smoke: 1, debris: 1, tex: 1, grass: 1, bloom: true, smaa: true, film: true },
-  high: { res: res(1.9), shadow: 2, ao: 1, mirror: 1, smoke: 2, debris: 2, tex: 2, grass: 2, bloom: true, smaa: true, film: true },
-  ultra: { res: res(2.6), shadow: 3, ao: 2, mirror: 2, smoke: 3, debris: 3, tex: 2, grass: 3, bloom: true, smaa: true, film: true },
+  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, smoke: 0, debris: 0, litter: 0, tex: 0, grass: 0, bloom: true, smaa: false, film: true },
+  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, smoke: 1, debris: 1, litter: 1, tex: 1, grass: 1, bloom: true, smaa: true, film: true },
+  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, smoke: 2, debris: 2, litter: 3, tex: 2, grass: 2, bloom: true, smaa: true, film: true },
+  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, smoke: 3, debris: 3, litter: 4, tex: 2, grass: 3, bloom: true, smaa: true, film: true },
 };
 const PRESET_KEYS = Object.keys(PRESETS.low);
 
@@ -34,8 +45,10 @@ const pct = (v) => `${Math.round(v)} %`;
 
 /** Описание экрана настроек: из него строится меню. only: 'touch' | 'desktop' */
 export const SCHEMA = [
-  { id: 'rpg', title: 'РПГ', items: [
-    { k: 'round', label: 'Снаряд', hint: 'В игре меняется кнопками под названием снаряда', type: 'seg', wide: true, opts: [{ v: 0, t: 'Фугасный' }, { v: 1, t: 'Кумулятивный' }, { v: 2, t: 'Термобарический' }] },
+  { id: 'rpg', title: 'Оружие', items: [
+    { k: 'round', label: 'Чем бить', hint: 'В игре меняется кнопками под названием снаряда', type: 'seg', wide: true, opts: [{ v: 0, t: 'Фугас' }, { v: 1, t: 'Кумулятив' }, { v: 2, t: 'Термобар' }, { v: 3, t: 'КАБ' }, { v: 4, t: 'Заряд' }] },
+    { k: 'kabSize', label: 'Калибр КАБ', type: 'seg', opts: [{ v: 250, t: '250 кг' }, { v: 500, t: '500 кг' }, { v: 1500, t: '1500 кг' }] },
+    { k: 'fuse', label: 'Взрыватель КАБ', hint: 'С задержкой бомба пробивает перекрытия и рвётся внутри дома', type: 'seg', opts: [{ v: 0, t: 'Сразу' }, { v: 1, t: 'С задержкой' }] },
     { k: 'power', label: 'Мощность взрыва', type: 'range', min: 50, max: 300, step: 10, fmt: pct },
     { k: 'salvo', label: 'Гранат за выстрел', type: 'seg', opts: [1, 3, 5].map((v) => ({ v, t: `${v}` })) },
     { k: 'reload', label: 'Перезарядка', type: 'range', min: 0, max: 4, step: 0.1, fmt: (v) => (v ? `${v.toFixed(1).replace('.', ',')} с` : 'нет') },
@@ -44,27 +57,31 @@ export const SCHEMA = [
     { k: 'rspeed', label: 'Скорость гранаты', type: 'range', min: 30, max: 200, step: 10, fmt: pct },
     { k: 'spread', label: 'Разброс', type: 'range', min: 0, max: 300, step: 10, fmt: pct },
     { k: 'drop', label: 'Граната падает по дуге', type: 'switch' },
-    { k: 'recoil', label: 'Отдача', type: 'range', min: 0, max: 200, step: 10, fmt: pct },
   ] },
   { id: 'gfx', title: 'Графика', items: [
     { k: 'preset', label: 'Качество', type: 'seg', wide: true, opts: [{ v: 'low', t: 'Низкое' }, { v: 'mid', t: 'Среднее' }, { v: 'high', t: 'Высокое' }, { v: 'ultra', t: 'Ультра' }] },
     { k: 'res', label: 'Разрешение', type: 'range', min: 25, max: RES_MAX, step: 5, note: 'px' },
-    { k: 'autoRes', label: 'Держать частоту', hint: 'Если кадров меньше, чёткость ненадолго снизится', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 30, t: '30' }, { v: 45, t: '45' }, { v: 60, t: '60' }] },
+    { k: 'autoRes', label: 'Держать частоту', hint: 'Если не хватает скорости, ненадолго упадёт чёткость или число обломков', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 30, t: '30' }, { v: 60, t: '60' }, { v: 120, t: '120' }] },
     { k: 'shadow', label: 'Тени', type: 'seg', opts: LVL },
     { k: 'ao', label: 'Затенение в углах', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Лёгкое' }, { v: 2, t: 'Полное' }] },
     { k: 'mirror', label: 'Отражения в лужах', type: 'seg', opts: [{ v: 0, t: 'Небо' }, { v: 1, t: 'Двор' }, { v: 2, t: 'Двор, чётко' }] },
     { k: 'tex', label: 'Текстуры', type: 'seg', opts: [{ v: 0, t: 'Низко' }, { v: 1, t: 'Средне' }, { v: 2, t: 'Высоко' }] },
     { k: 'smoke', label: 'Качество дыма', type: 'seg', opts: LVL },
     { k: 'dust', label: 'Пыль', hint: 'Сколько пыли поднимают обломки', type: 'seg', opts: [{ v: 0, t: 'Почти нет' }, { v: 1, t: 'Мало' }, { v: 2, t: 'Средне' }, { v: 3, t: 'Много' }] },
-    { k: 'debris', label: 'Обломки', hint: 'Сколько кусков остаётся лежать и двигаться', type: 'seg', opts: LVL },
+    { k: 'debris', label: 'Обломки в движении', hint: 'Сколько кусков честно падает и сталкивается', type: 'seg', opts: LVL },
+    { k: 'litter', label: 'Мусор на земле', hint: 'Сколько осколков остаётся навсегда. Когда место кончается, редеют самые плотные кучи', type: 'range', min: 0, max: 5, step: 1, fmt: (v) => ['3 тыс.', '8 тыс.', '20 тыс.', '40 тыс.', '80 тыс.', 'без лимита'][v] },
     { k: 'grass', label: 'Трава', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редкая' }, { v: 2, t: 'Густая' }, { v: 3, t: 'Ультра' }] },
     { k: 'smaa', label: 'Сглаживание', type: 'switch' },
     { k: 'bloom', label: 'Свечение огня и солнца', type: 'switch' },
     { k: 'film', label: 'Зерно и виньетка', type: 'switch' },
     { k: 'bright', label: 'Яркость', type: 'range', min: 60, max: 160, step: 5, fmt: pct },
-    { k: 'fov', label: 'Угол обзора', type: 'range', min: 50, max: 90, step: 1, fmt: (v) => `${v}°` },
-    { k: 'shake', label: 'Тряска камеры', type: 'range', min: 0, max: 150, step: 10, fmt: pct },
     { k: 'perf', label: 'Счётчик кадров', type: 'switch' },
+  ] },
+  { id: 'cam', title: 'Камера', items: [
+    { k: 'shake', label: 'Тряска от взрывов и обвалов', hint: 'На нуле камера не дёргается совсем, и взрывная волна не толкает', type: 'range', min: 0, max: 200, step: 10, fmt: (v) => (v ? pct(v) : 'выкл') },
+    { k: 'recoil', label: 'Отдача гранатомёта', type: 'range', min: 0, max: 200, step: 10, fmt: (v) => (v ? pct(v) : 'выкл') },
+    { k: 'daze', label: 'Контузия от близкого взрыва', hint: 'Двоится в глазах, звенит в ушах', type: 'switch' },
+    { k: 'fov', label: 'Угол обзора', type: 'range', min: 50, max: 90, step: 1, fmt: (v) => `${v}°` },
   ] },
   { id: 'ctl', title: 'Управление', items: [
     { k: 'sens', label: 'Чувствительность', type: 'range', min: 20, max: 300, step: 5, fmt: pct },
@@ -85,9 +102,10 @@ export const SCHEMA = [
 ];
 
 const COMMON = {
-  autoRes: isTouch ? 45 : 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
+  autoRes: 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
   vol: 85, amb: 60, dust: 1,
+  kabSize: 500, fuse: 1, daze: true,
   round: 0, power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
 };
 
@@ -98,9 +116,9 @@ export function detectPreset(gl) {
   if (/swiftshader|llvmpipe|software|basic render/i.test(gpu)) return 'low';
   if (isTouch) {
     const ad = /adreno\D*(\d{3})/i.exec(gpu);
-    if (ad) return +ad[1] >= 740 ? 'ultra' : +ad[1] >= 660 ? 'high' : +ad[1] >= 630 ? 'mid' : 'low';
+    if (ad) return +ad[1] >= 740 ? 'high' : +ad[1] >= 650 ? 'mid' : 'low';
     if (/immortalis|xclipse 9|apple gpu/i.test(gpu)) return 'high';
-    return (navigator.deviceMemory || 4) >= 8 ? 'high' : 'mid';
+    return 'mid';
   }
   if (/RTX|RX (6|7|9)\d{3}|Apple M|Arc/i.test(gpu)) return 'ultra';
   if (/Intel/i.test(gpu)) return 'mid';

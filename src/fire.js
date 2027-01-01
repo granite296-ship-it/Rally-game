@@ -87,6 +87,9 @@ export class Fire {
     const h = this.world.castRay(r, d + 0.15, true); return h ? { y: y + 0.15 - h.timeOfImpact, obj: this.D.byCollider.get(h.collider.handle) } : null;
   }
 
+  /** Залило водой. */
+  quench(x, y, z, r) { for (const n of this.nodes) if (n.y < y && Math.hypot(n.x - x, n.z - z) < r) { n.fuel = Math.min(n.fuel, 0.4); n.heat *= 0.5; } }
+
   /** Взрыв поджигает всё горючее вокруг: чем ближе, тем вернее. */
   blast(P, r, chance) {
     if (!this.level) return;
@@ -124,7 +127,7 @@ export class Fire {
   /** Потолок над огнём и сторона, куда тянет дым. */
   probe(n) {
     const r = this.ray; Object.assign(r.origin, { x: n.x, y: n.y + n.ey + 0.1, z: n.z }); Object.assign(r.dir, { x: 0, y: 1, z: 0 });
-    const h = this.world.castRay(r, 4, false); n.top = h ? n.y + n.ey + 0.1 + h.timeOfImpact : 1e9;
+    const h = this.world.castRay(r, 4, n.host.kind === 'decor'); n.top = h ? n.y + n.ey + 0.1 + h.timeOfImpact : 1e9;
     n.out = null; n.view = null;
     for (const [b, v] of this.views) {
       const q = b.toRest([n.x, n.y, n.z]); if (q[0] < -3 || q[0] > b.size.len + 3 || Math.abs(q[2]) > b.size.depth + 4 || q[1] > b.size.height + 2) continue;
@@ -210,7 +213,7 @@ export class Fire {
       for (let j = 0; j < q && m < MAXQ; j++) {
         const a = hash(j, n.seed * 1e6, 1), b = hash(j, n.seed * 1e6, 2), c = hash(j, n.seed * 1e6, 3), fl = 0.82 + 0.18 * Math.sin(this.t * (7 + a * 5) + b * 30), k = n.heat * (0.55 + 0.45 * b) * fl, o = m++ * 4;
         P[o] = n.x + (a * 2 - 1) * n.ex * 0.85; P[o + 1] = n.y - n.ey * 0.95 + (n.ey > 0.25 ? n.ey * 1.8 * c * (0.35 + 0.65 * n.heat) : 0); P[o + 2] = n.z + (hash(j, n.seed * 1e6, 4) * 2 - 1) * n.ez * 0.85;
-        const hgt = Math.min(hs * (0.7 + 0.8 * c) * (0.25 + 0.9 * k), n.top - P[o + 1] + 0.5); P[o + 3] = (n.gas ? 0.14 : 0.24 + 0.46 * hs * (0.5 + b)) * (0.4 + 0.65 * k);
+        const hgt = Math.min(hs * (0.7 + 0.8 * c) * (0.25 + 0.9 * k), n.top - P[o + 1] + (n.host.kind === 'decor' ? 0.1 : 0.5)); P[o + 3] = (n.gas ? 0.14 : 0.24 + 0.46 * hs * (0.5 + b)) * (0.4 + 0.65 * k);
         H[o] = Math.max(0.1, hgt); H[o + 1] = a + b * 3; H[o + 2] = clamp(k * 1.5, 0, 1); H[o + 3] = n.gas;
       }
     }
