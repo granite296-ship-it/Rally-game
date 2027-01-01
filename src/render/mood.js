@@ -1,5 +1,6 @@
 // Сезон и время суток. Всё, что от них зависит, берёт числа отсюда: небо, солнце, туман, земля, листва, окна.
 import * as THREE from 'three';
+import { MAP } from '../world/plan.js';
 
 export const SNOW = { value: 0 }, GREEN = { value: 0 }, LAMP = { value: 0 }, BOUNCE = { value: new THREE.Color() }; // снег, зелень, свет в окнах, отражённое солнце
 export const SUN_DIR = new THREE.Vector3(-0.60, 0.44, 0.67).normalize(), SUN_COLOR = new THREE.Color(1.0, 0.80, 0.58), FOG_COLOR = new THREE.Color(0.60, 0.625, 0.64);
@@ -24,6 +25,7 @@ export const MOOD = { season: 0, time: 0, expo: 1, light: 1, lamp: 0, star: 0, m
 export function setMood(season, time) {
   const m = { expo: 1, light: 1, lamp: 0, star: 0, mist: 0.0034, ...[DAY[season], DUSK, NIGHT, GREY, MIST][time], season, time };
   if ((time === 1 || time === 2) && season === 2) { m.light *= 1.3; if (time === 1) { m.hor = [0.74, 0.52, 0.46]; m.zen = [0.16, 0.19, 0.32]; } }
+  if (time !== 4) m.mist *= MAP.haze || 1; // на большой карте воздух прозрачнее, иначе дальних домов не видно
   Object.assign(MOOD, m); SUN_DIR.set(...m.dir).normalize(); SUN_COLOR.setRGB(...m.sun); FOG_COLOR.setRGB(...m.fog);
   SNOW.value = season === 2 ? 1 : 0; GREEN.value = season === 1 ? 1 : 0; LAMP.value = m.lamp; BOUNCE.value.copy(SUN_COLOR).multiplyScalar(m.k * 0.16);
   return MOOD;

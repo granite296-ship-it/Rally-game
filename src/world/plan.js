@@ -1,104 +1,63 @@
-// План города: дома, улицы, дворы, магазины, завод, частный сектор. Координаты в метрах, x — на восток, z — на юг.
-// Двенадцать девятиэтажек стоят строчками: семь на западе, одна поперёк, четыре по другую сторону от неё.
+// План выбранной карты: данные лежат в maps/, здесь общее для всех карт — где дорога, где фундамент, куда можно посадить дерево.
+// Карта выбирается один раз при загрузке страницы; смена карты — перезагрузка.
 
-const HALF = 15.4, PI = Math.PI; // половина длины дома в две секции
-const site = (type, x, z, yaw, seed, name) => ({ type, seed, name, yaw, c: [x, z], pos: [x - HALF * Math.cos(yaw), 0, z + HALF * Math.sin(yaw)] });
-// первыми идут дома у места старта. Чертежей четыре (вид и зерно), поэтому дальние дома рисуются общими моделями
-export const SITES = [
-  site('brick', -60, 28, PI + 0.025, 11, 'Кирова, 4'), site('panel', -60, -28, -0.02, 3, 'Кирова, 3'), site('brick', -18, 0, PI / 2 + 0.03, 21, 'Кирова, 8'), site('panel', -106, 28, PI - 0.03, 33, 'Кирова, 2'),
-  site('brick', -106, -28, 0.03, 11, 'Кирова, 1'), site('panel', 28, -28, 0.02, 33, 'Мира, 3'), site('brick', 28, 28, PI - 0.025, 21, 'Мира, 4'), site('brick', -60, -76, 0.03, 21, 'Кирова, 6'),
-  site('panel', -60, 76, PI - 0.02, 33, 'Кирова, 7'), site('panel', -106, -76, -0.025, 3, 'Кирова, 5'), site('brick', 74, -28, -0.03, 11, 'Мира, 1'), site('panel', 74, 28, PI + 0.03, 3, 'Мира, 2'),
-];
-/** Точка у дома: u — вдоль фасада от середины, d — от оси дома в сторону подъездов. */
-export const at = ({ c, yaw }, u, d) => [c[0] + u * Math.cos(yaw) + d * Math.sin(yaw), c[1] - u * Math.sin(yaw) + d * Math.cos(yaw)];
-export const DOORS = SITES.flatMap((s) => [-7.7, 7.7].map((u) => ({ s, u })));
-const ACROSS = SITES[2];
+import { PI, BAY, at, doors } from './maps/kit.js';
+import { CITY } from './maps/city.js';
+import { RAYON } from './maps/rayon.js';
 
-// ---------------------------------------------------------------- улицы: плавная кривая через точки
-const line = (w, pts, o = {}) => ({ w, pts, ...o }), M = { main: true };
-export const ROADS = [
-  line(10, [[-175, 99.5], [-90, 97.5], [0, 98.5], [90, 97], [175, 99]], M), line(7, [[-175, -102], [-80, -101], [10, -102.3], [90, -101], [175, -103]], M), // проспект и Заводская
-  line(6, [[-130.5, -101.4], [-130, -40], [-131, 30], [-130, 97.8]], M), line(6, [[-35, -101.4], [-34.4, -50], [-35.2, 0], [-34.4, 50], [-35, 97.8]], M), line(6, [[3, -102], [3.8, -45], [2.8, 0], [3.8, 45], [3, 98]], M), line(7, [[98, -101], [98.8, -40], [97.8, 30], [98.4, 97.2]], M),
-  ...[-63.5, -15.5, 15.5, 63.5].map((z) => line(5, [[-130.4, z], [-108, z + 0.3], [-83, z], [-58, z - 0.3], [-34.8, z]])), ...[-15.5, 15.5].map((z) => line(5, [[3.2, z], [28, z + 0.3], [51, z], [74, z - 0.3], [98.2, z]])),
-  line(4.5, [[-83, -63.5], [-82.4, -40], [-83, -15.5]]), line(4.5, [[-83, 15.5], [-83.6, 40], [-83, 63.5]]), line(4.5, [[51, 15.5], [51.6, 42], [50.6, 66], [60, 71.5], [80, 71], [98.3, 71.5]]),
-  line(4, [[3.5, -73], [30, -72.4], [60, -73.4], [98.5, -73]], { dirt: true }), line(7, [[98.2, 1], [110, 1], [121, 1]]), line(6, [[121, 1], [121.5, -30], [122, -48]]), line(6, [[121, 1], [121, 30], [122, 50]]),
-];
+export const MAPS = [RAYON, CITY];
+const KEY = 'khr.map', known = (id) => MAPS.find((m) => m.id === id);
+const mem = { get: (k) => { try { return localStorage.getItem(k); } catch { return null; } }, set: (k, v) => { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch { /* память браузера закрыта */ } } }, L = globalThis.location;
+/** Сколько раз подряд большая карта не дозагрузилась: после двух раз открываем обычную, иначе игра не запустится никогда. */
+const fails = +mem.get('khr.load') || 0; export const FELL = fails >= 2;
+/** Какая карта сейчас: из адреса (#map=…), из памяти браузера или первая по списку. */
+export const MAP = (FELL && known('city')) || known(/map=(\w+)/.exec(L?.hash || '')?.[1]) || known(/map=(\w+)/.exec(L?.search || '')?.[1]) || known(mem.get(KEY)) || known('city');
+/** Перейти на другую карту: страница загрузится заново. Адрес запоминает выбор, даже если память браузера закрыта. */
+export function travel(id) { if (id === MAP.id || !known(id)) return false; mem.set(KEY, id); L.hash = `map=${id}&pick`; L.reload(); return true; }
+export const loading = () => mem.set('khr.load', MAP.id === 'city' ? null : fails + 1), loaded = () => mem.set('khr.load', null);
+
+export { at, doors, BAY };
+export const { SITES, ROADS, LOTS, PLAYS, RINKS, GARAGES, HUTS, KIOSKS, SHOPS, MARKET, FACTORY, COTTAGES, FAR, HORIZON, TRAILS, BEDS, LINES, RIDES, SPAWN, SPAWN_YAW } = MAP;
+/** Подъезды: дом и сдвиг вдоль фасада. */
+export const DOORS = SITES.flatMap((s) => doors(s).map((u) => ({ s, u })));
+
+// ---------------------------------------------------------------- улицы
 const CELL = 8, near = new Map(); // точки дорог по клеткам: проверок «далеко ли дорога» тысячи
 for (const r of ROADS) { // точки через метр
   const P = r.pts, n = P.length, out = [], g = (i) => P[Math.max(0, Math.min(n - 1, i))];
-  for (let i = 0; i < n - 1; i++) { const a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2), m = Math.max(2, Math.round(Math.hypot(c[0] - b[0], c[1] - b[1]))); for (let k = 0; k < m; k++) { const t = k / m, f = (q) => 0.5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t * t + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t ** 3); out.push([f(0), f(1)]); } }
+  for (let i = 0; i < n - 1; i++) {
+    const a = g(i - 1), b = g(i), c = g(i + 1), d = g(i + 2), m = Math.max(MAP.curve ? 2 : 1, Math.round(Math.hypot(c[0] - b[0], c[1] - b[1])));
+    for (let k = 0; k < m; k++) { const t = k / m, f = MAP.curve ? (q) => 0.5 * (2 * b[q] + (c[q] - a[q]) * t + (2 * a[q] - 5 * b[q] + 4 * c[q] - d[q]) * t * t + (3 * b[q] - a[q] - 3 * c[q] + d[q]) * t ** 3) : (q) => b[q] + (c[q] - b[q]) * t; out.push([f(0), f(1)]); }
+  }
   out.push(P[n - 1]); r.line = out;
-  for (const p of out) { const k = `${Math.floor(p[0] / CELL)},${Math.floor(p[1] / CELL)}`; let q = near.get(k); if (!q) near.set(k, q = []); q.push([p[0], p[1], r]); }
+  for (const p of out) { const k = Math.floor(p[0] / CELL) * 4096 + Math.floor(p[1] / CELL); let q = near.get(k); if (!q) near.set(k, q = []); q.push([p[0], p[1], r]); }
 }
 /** Насколько точка вне дороги: меньше нуля — на асфальте. Дальше 8 м точность не нужна. */
-export const toRoad = (x, z, skip = null) => { let m = 9; const i = Math.floor(x / CELL), j = Math.floor(z / CELL); for (let a = i - 2; a <= i + 2; a++) for (let b = j - 2; b <= j + 2; b++) for (const p of near.get(`${a},${b}`) || []) if (p[2] !== skip) { const d = Math.hypot(p[0] - x, p[1] - z) - p[2].w / 2; if (d < m) m = d; } return m; };
+export const toRoad = (x, z, skip = null) => { let m = 9; const i = Math.floor(x / CELL), j = Math.floor(z / CELL); for (let a = i - 2; a <= i + 2; a++) for (let b = j - 2; b <= j + 2; b++) { const q = near.get(a * 4096 + b); if (q) for (const p of q) if (p[2] !== skip) { const d = Math.hypot(p[0] - x, p[1] - z) - p[2].w / 2; if (d < m) m = d; } } return m; };
 
-// ---------------------------------------------------------------- парковки, площадки, постройки
-export const LOTS = [[-106, -10, 7], [-58, 10, 7], [-60, -58, 7], [-106, 58, 7], [30, -10, 7], [72, 10, 7], [-16, 87, 8], [84, 65.8, 6]].map(([x, z, n]) => ({ c: [x, z], yaw: 0, n }));
-export const BAY = 2.55;
-export const PLAYS = [[-84, 0, 0.1], [-58, -2.5, 2.9], [-106, -47, 0.2], [-58, -46, -0.3], [-58, 47, 2.8], [-106, 43, 0.4], [-18, 36, 1.5], [-18, -37, -1.4], [30, 3, 0.2], [72, -3.5, 3], [28, 54, -0.2]]; // [x, z, угол]
-export const RINKS = [{ c: [-110, 3.2], yaw: 0.05, hx: 9.5, hz: 4.9 }, { c: [76, 54], yaw: -0.06, hx: 9.5, hz: 4.9 }];
-export const GARAGES = [{ c: [-16, -90], yaw: 0, n: 8 }, { c: [-16, -74.5], yaw: PI, n: 8 }];
-export const HUTS = { tp: [[-122, -50, 0], [52, -42, 0.1], [-27.5, 26, 1.6]], stop: [[-50, 90.3, 0], [54, 90.2, 0], [20, 106, PI]] };
-/** Ларьки: [x, z, угол, вывеска, цвет]. */
-export const KIOSKS = [[-40.8, 2, PI / 2, 'ПРОДУКТЫ', '#b02318'], [-40.6, -6.5, PI / 2, 'ОВОЩИ', '#2f7a3a'], [-41, 88, 0, 'ШАУРМА', '#c8641c'], [9.5, 3.5, -PI / 2, 'ЦВЕТЫ', '#a03a78'], [91.6, -5, PI / 2, 'ПИВО', '#8a6a1c'], [-69, 90.5, 0, 'ПЕЧАТЬ', '#1f5a9a']];
-/** Магазины из секций по 5 м: [x, z, угол, секций, вывеска, цвет вывески, оттенок стен]. */
-export const SHOPS = [[-106, 80, 0, 6, 'УНИВЕРСАМ', '#b02318', 0xe4e2da], [22, 82, 0, 4, 'ХОЗТОВАРЫ', '#1f5a9a', 0xdcd3c0], [45, 82.4, 0, 3, 'АПТЕКА', '#2f8a4a', 0xe8eee8], [70, 82, 0, 4, 'ХЛЕБ И ВЫПЕЧКА', '#c8641c', 0xefe0c4]];
-export const MARKET = { c: [-17, 65], yaw: 0, nx: 5, nz: 4, dx: 4.4, dz: 5 };
-export const FACTORY = { hall: { c: [137, -16], yaw: PI / 2, n: 8 }, shed: { c: [138, 34], yaw: 0, n: 5 }, chimney: [[152, -48], [152, 14]], tanks: [[113, -44], [113, -35], [113, -26]], office: [112, 24, -PI / 2, 3], box: [105.5, -60, 161, 56], gate: [105.5, 1, 9] };
-/** Частный сектор: [x, z, угол, вид]. */
-export const COTTAGES = [[15, -87, 0.03, 0], [37, -86.6, -0.04, 1], [60, -87.2, 0.02, 2], [82, -86.8, 0, 3], [15, -58, PI, 2], [37, -57.6, PI + 0.04, 3], [60, -58.6, PI - 0.03, 0], [82, -58, PI + 0.02, 1]];
-
-const HOUSES = SITES.map((s) => [...s.c, 16.3, 7.2, s.yaw]), shopBox = ([x, z, a, n]) => [x, z, n * 2.5 + 0.3, 4.9, a];
+// ---------------------------------------------------------------- фундаменты: [x, z, пол-длины, пол-ширины, угол]
+const HOUSES = SITES.map((s) => [...s.c, s.n * 7.7 + 0.9, 7.2, s.yaw]), shopBox = ([x, z, a, n]) => [x, z, n * 2.5 + 0.3, 4.9, a];
 const PADS = [...GARAGES.map((g) => [...g.c, g.n * 1.55 + 0.2, 3.3, g.yaw]), ...HUTS.tp.map(([x, z, a]) => [x, z, 1.9, 1.9, a]), ...KIOSKS.map(([x, z, a]) => [x, z, 3.2, 1.9, a]), ...SHOPS.map(shopBox), ...COTTAGES.map(([x, z, a]) => [x, z, 5, 4.4, a]),
-  [...FACTORY.hall.c, 24.5, 10.5, FACTORY.hall.yaw], [...FACTORY.shed.c, 15.5, 7.5, 0], [FACTORY.office[0], FACTORY.office[1], 7.8, 4.9, FACTORY.office[2]], ...FACTORY.tanks.map(([x, z]) => [x, z, 3.8, 3.8, 0]), ...FACTORY.chimney.map(([x, z]) => [x, z, 2, 2, 0])];
+  ...(FACTORY ? [[...FACTORY.hall.c, 24.5, 10.5, FACTORY.hall.yaw], [...FACTORY.shed.c, 15.5, 7.5, 0], [FACTORY.office[0], FACTORY.office[1], 7.8, 4.9, FACTORY.office[2]], ...FACTORY.tanks.map(([x, z]) => [x, z, 3.8, 3.8, 0]), ...FACTORY.chimney.map(([x, z]) => [x, z, 2, 2, 0])] : []), ...(MAP.PADS || [])];
 export const SHELTERS = HOUSES, SOLIDS = [...HOUSES, ...PADS];
 
-// дома второго ряда, они не рушатся: [x, z, длина, этажей, поворот, вид]
-export const FAR = [
-  [-122, 124, 61.6, 5, 0.03, 0], [-46, 126, 46.2, 9, -0.03, 1], [20, 123, 61.6, 5, 0.02, 2], [92, 125, 46.2, 9, 0.04, 1], [150, 122, 46.2, 5, 0, 0],
-  [-154, -66, 46.2, 9, 1.55, 1], [-153, -4, 61.6, 5, 1.58, 0], [-155, 62, 46.2, 5, 1.55, 2], [-112, -126, 61.6, 5, 0.02, 2], [-44, -127, 46.2, 9, -0.04, 1], [26, -128, 43.1, 3, 0.02, 4], [88, -126, 61.6, 5, 0.03, 0], [150, -128, 46.2, 5, 0, 2],
-];
-export const HORIZON = [[-210, -110, 50, 27, 0.4], [-60, -215, 40, 27, 0], [60, -225, 70, 15, 0.1], [215, -110, 40, 27, 0.2], [222, 80, 70, 27, 1.5], [-225, 110, 70, 15, 1.3], [-80, 215, 50, 27, 0.1], [90, 210, 60, 15, -0.1], [212, -10, 60, 15, 1.57]];
-
 const inside = (b, x, z, m = 0) => { const dx = x - b[0], dz = z - b[1], c = Math.cos(b[4]), s = Math.sin(b[4]); return Math.abs(dx * c - dz * s) < b[2] + m && Math.abs(dx * s + dz * c) < b[3] + m; };
+/** Список прямоугольников, разложенный по клеткам 32 м: на большой карте перебирать все подряд долго. */
+const lookup = (list, skirt = 6) => {
+  const G = new Map(), Q = 32; for (const b of list) { const r = Math.hypot(b[2], b[3]) + skirt; for (let i = Math.floor((b[0] - r) / Q); i <= Math.floor((b[0] + r) / Q); i++) for (let j = Math.floor((b[1] - r) / Q); j <= Math.floor((b[1] + r) / Q); j++) { const k = i * 4096 + j; let a = G.get(k); if (!a) G.set(k, a = []); a.push(b); } }
+  return (x, z, m = 0) => { const a = G.get(Math.floor(x / Q) * 4096 + Math.floor(z / Q)); return !!a && a.some((b) => inside(b, x, z, m)); };
+};
 /** Здесь фундамент: травы и воронок нет. */
-export const solid = (x, z, m = 0) => HOUSES.some((b) => inside(b, x, z, m)) || PADS.some((b) => inside(b, x, z, m));
-const LOT = LOTS.map((l) => [...l.c, (l.n * BAY) / 2, 3.0, l.yaw]), F = FACTORY.box;
-export const inLot = (x, z, m = 0) => LOT.some((b) => inside(b, x, z, m));
-const APRON = [[-16, -82.2, 13.2, 4.6, 0], [132, -2, 22, 3.2, 0]], SQUARE = [[...MARKET.c, 12.6, 11.4, 0]]; // между гаражами, у цеха; рынок вымощен плиткой
+export const solid = lookup(SOLIDS);
+const LOT = LOTS.map((l) => [...l.c, (l.n * BAY) / 2, 3.0, l.yaw]), { APRON } = MAP, B = MAP.ban;
+export const inLot = lookup(LOT), inApron = lookup(APRON);
+const SQUARE = MARKET ? [[...MARKET.c, 12.6, 11.4, 0]] : []; // рынок вымощен плиткой
 export const PAVED = [...LOT, ...APRON, ...RINKS.map((r) => [...r.c, r.hx, r.hz, r.yaw])];
-export const TILED = [...SQUARE, ...SHOPS.map(([x, z, a, n]) => [x + 6.6 * Math.sin(a), z + 6.6 * Math.cos(a), n * 2.5 + 1, 1.9, a]), ...HUTS.stop.map(([x, z]) => [x, z, 3.4, 1.8, 0]), ...KIOSKS.map(([x, z, a]) => [x + 2.5 * Math.sin(a), z + 2.5 * Math.cos(a), 3.6, 1.3, a])];
-export const inApron = (x, z, m) => APRON.some((b) => inside(b, x, z, m));
+export const TILED = [...SQUARE, ...SHOPS.map(([x, z, a, n]) => [x + 6.6 * Math.sin(a), z + 6.6 * Math.cos(a), n * 2.5 + 1, 1.9, a]), ...HUTS.stop.map(([x, z, a]) => [x, z, 3.4, 1.8, MAP.curve ? 0 : a]), ...KIOSKS.map(([x, z, a]) => [x + 2.5 * Math.sin(a), z + 2.5 * Math.cos(a), 3.6, 1.3, a])];
+const paved = lookup(PAVED), tiled = lookup(TILED), distant = lookup([...FAR.map((f) => [f[0], f[1], f[2] / 2, 7, f[4]]), ...(MAP.around?.boxes || [])], 8);
 const inPlay = (x, z) => PLAYS.some(([a, b]) => Math.hypot((x - a) / 7.2, (z - b) / 6) < 1);
 /** Можно ли посадить дерево: m — запас в метрах. */
-export const free = (x, z, m) => toRoad(x, z) > m && !solid(x, z, m + 1.6) && !PAVED.some((b) => inside(b, x, z, m)) && !TILED.some((b) => inside(b, x, z, m)) && !FAR.some((f) => inside([f[0], f[1], f[2] / 2, 7, f[4]], x, z, m + 1.5)) && !inPlay(x, z) && !(x > F[0] - 2 && x < F[2] + 2 && z > F[1] - 2 && z < F[3] + 2);
+export const free = (x, z, m) => toRoad(x, z) > m && !solid(x, z, m + 1.6) && !paved(x, z, m) && !tiled(x, z, m) && !distant(x, z, m + 1.5) && !inPlay(x, z) && !(B && x > B[0] && x < B[2] && z > B[1] && z < B[3]);
 
-// ---------------------------------------------------------------- дорожки: [ширина, точки]
-export const PATHS = [
-  ...SITES.map((s) => [1.3, [at(s, -16.4, 6.9), at(s, 16.4, 6.9)]]), ...DOORS.map(({ s, u }) => [2.4, [at(s, u, 7), at(s, u, s === ACROSS ? 17.5 : 10)]]),
-  [1.8, [[-126, 91], [-88, 90], [-60, 90.6], [-31, 91]]], [1.8, [[6, 91], [40, 90.8], [70, 90], [95, 90.4]]], [1.6, [[-126.4, -96], [-126, -40], [-126.8, 30], [-126, 90]]], [1.6, [[-39.4, -96], [-39, -50], [-38.6, 0], [-39, 50], [-39.4, 90]]], [1.6, [[7.4, -96], [8, -45], [7, 0], [8, 45], [7.4, 90]]],
-  ...[[-84, 0], [-58, -2.5]].map(([x, z]) => [1.5, [[x - 11, z - 13], [x - 6, z - 7], [x + 7, z + 6], [x + 10, z + 13.5]]]), [1.5, [[18, -13], [22, -3], [38, 7], [44, 13]]], [1.5, [[62, -13], [64, 0], [82, 2], [88, 13]]], [1.5, [[-96, -7], [-94, 2], [-74, 4], [-70, 12]]],
-  [1.5, [[-31, 17], [-27, 24], [-18, 29], [-10, 40], [-15, 53]]], [1.5, [[-30.5, -20], [-26, -28], [-18, -44], [-14, -62]]], [1.5, [[-119, -61], [-116, -50], [-96, -44], [-88, -38]]], [1.5, [[-74, 61], [-68, 52], [-48, 42], [-40, 38]]],
-];
-export const TRAILS = [[0.9, [[-72, -12], [-70, -4], [-64, 8], [-66, 13]]], [0.8, [[-124, 12], [-121, 0], [-124, -12]]], [0.8, [[-96, -60], [-98, -48], [-90, -37]]], [0.9, [[-44, -60], [-48, -48], [-42, -36]]], [0.8, [[-30, 45], [-25, 52], [-28, 60]]], [0.9, [[12, 44], [22, 62], [18, 76]]], [0.9, [[50, 40], [60, 46], [64, 62]]], [0.8, [[56, -12], [50, 0], [54, 13]]],
-  ...COTTAGES.map(([x, z, a]) => [1.1, [[x + 1.6, z + 4 * Math.cos(a)], [x + 1.9, -73 + (a < 1 ? -1 : 1) * 2]]]), [2.6, [[110, -40], [121, -44], [140, -52]]], [2.2, [[124, 20], [130, 24], [150, 22]]]];
-/** Вскопанные грядки за домами частного сектора: [x, z, пол-ширины, пол-глубины]. */
-export const BEDS = COTTAGES.map(([x, z, a]) => [x - 4, z + (a < 1 ? -7.2 : 9), 3.4, a < 1 ? 1.6 : 3]);
-
-// ---------------------------------------------------------------- машины: [x, z, угол, цвет, масштаб]
-let q = 77; const rnd = () => ((q = (q * 16807) % 2147483647) / 2147483647);
-const COLORS = [0x8c2f22, 0xc9c3ad, 0x2f5d6e, 0x6d7a4c, 0xb9b9b4, 0x3d5a3c, 0x7a8f9c, 0xa8843c, 0x1f2c3f, 0xd8d6cf, 0x5a1e1e, 0x8a8d8f, 0x24262a, 0x4f7f95];
-const SIZES = [[1, 1, 1], [1, 1, 1], [0.93, 1.07, 0.99], [1.07, 1.02, 1.03], [1.03, 1, 1.02]];
-const cars = [], put = ([x, z], a) => cars.push([x, z, a + (rnd() - 0.5) * 0.07, COLORS[Math.floor(rnd() * COLORS.length)], SIZES[Math.floor(rnd() * SIZES.length)]]);
-for (const s of SITES) if (s !== ACROSS) for (const u of [-12, -2.2, 3.4, 13.2]) if (rnd() < 0.62) put(at(s, u + rnd() * 1.2, 14.1), s.yaw + (rnd() < 0.5 ? PI : 0));
-for (const l of LOTS) for (let i = 0; i < l.n; i++) if (rnd() < 0.55) put(at(l, (i - (l.n - 1) / 2) * BAY, (rnd() - 0.5) * 0.5), l.yaw + (rnd() < 0.6 ? 1 : -1) * PI / 2);
-for (const [x, z, a] of [[-10, -82, 1.5], [0.9, -14, PI / 2], [0.8, 8, PI / 2], [0.9, 15, -PI / 2], [-32.6, 30, PI / 2], [21.5, -77.6, PI / 2], [66, -66.5, PI / 2], [124.6, 14, PI / 2], [116, 6.5, 0.2], [-24, 101.4, 0], [38, 94.8, PI], [-98, 94.6, PI]]) put([x, z], a);
-export const CARS = cars;
-
-// фонари: [x, z, куда смотрит плечо]
-const lamp = (s, u) => [...at(s, u, 16.2), Math.atan2(Math.cos(s.yaw), -Math.sin(s.yaw))], row = (n, f) => Array.from({ length: n }, (_, i) => f(i));
-export const LAMPS = [...SITES.filter((s) => s !== ACROSS).flatMap((s) => [lamp(s, -9), lamp(s, 7)]), ...row(7, (i) => [-112 + i * 34, 92.2, -PI / 2]), ...row(5, (i) => [-38.6, -84 + i * 40, 0]), ...row(5, (i) => [7.3, -66 + i * 36, PI]), ...row(5, (i) => [-126.3, -80 + i * 40, PI]), ...row(4, (i) => [102.6, -74 + i * 46, PI]), [118, 9, 1.57], [128, -42, 1.57]].filter(([x, z]) => toRoad(x, z) > 0.2 && !solid(x, z, 0.5));
-// столбы с проводами
-export const LINES = [[[9, -77], [26, -76.4], [48, -77.4], [71, -77], [94, -77]], [[-30.6, -96], [-30, -66], [-30.4, -33], [-30.6, 16]], [[103, -94], [103.3, -66], [103, -36], [103, -12]], [[-124.6, 40], [-124.8, 66], [-124.4, 90]]];
-export const SPAWN = [-44.5, 0, 6.5], SPAWN_YAW = 1.15;
+const done = MAP.finish({ toRoad, solid, free, inLot, distant, DOORS });
+export const LAMPS = done.LAMPS, CARS = done.CARS || MAP.CARS, PATHS = done.PATHS || MAP.PATHS, BINS = done.BINS || MAP.BINS, RACKS = done.RACKS || MAP.RACKS, ZEBRAS = done.ZEBRAS, SIGNS = done.SIGNS, ADS = done.ADS;

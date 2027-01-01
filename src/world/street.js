@@ -7,7 +7,7 @@ import { LAYERS, L } from './layers.js';
 import { boxesMesh } from '../destruction/geometry.js';
 import { toBufferGeometry } from '../render/batch.js';
 import { dusty } from '../render/gust.js';
-import { DOORS, LAMPS, SITES, PLAYS, at } from './plan.js';
+import { BINS, DOORS, LAMPS, PLAYS, RACKS, at } from './plan.js';
 import { Herd } from '../render/herd.js';
 
 const WOOD = 0x8d9a80, CAST = 0xbdbab1;
@@ -38,10 +38,8 @@ export class Street {
     const pm = this.clad('CONCRETE', 0xa9a79f, 1.3);
     for (const [x, z, a] of LAMPS) this.item({ kind: 'pole', x, z, a, h: 7, mesh: [[pole, pm]], boxes: [], box: [0.08, 3.5, 0.08], cy: 3.5, m: 220, near: 0, far: 2.5, head: [1.3, 7.1] });
     const bin = geo(BIN), skin = [0x6f9a76, 0x7390b0].map((t) => [t, this.clad('METAL', t, 1)]), rack = geo(RACK), rm = this.clad('METAL', 0x86a9c4, 2);
-    SITES.forEach((h, n) => { // у каждого дома площадка с баками и ковровая перекладина
-      for (let i = 0; i < 3; i++) { const [t, m] = skin[(n + i) % 2], [x, z] = at(h, 17.6, -7.5 - i * 1.5); this.item({ kind: 'bin', x, z, a: h.yaw + Math.PI / 2 + 0.06 * (i - 1), h: 1.2, mesh: [[bin, m]], boxes: BIN.map((q) => [...q, L.METAL, t]), box: [0.6, 0.55, 0.43], cy: 0.6, m: 90, near: 1.5, far: 7 }); }
-      const [x, z] = at(h, n % 2 ? -5 : 5, -14.5); this.item({ kind: 'rack', x, z, a: h.yaw + 0.3, h: 2, mesh: [[rack, rm]], boxes: RACK, box: [1.3, 1, 0.04], cy: 1, m: 60, near: 1.8, far: 4.5 });
-    });
+    BINS.forEach(([x, z, a], i) => { const [t, m] = skin[(i + Math.floor(i / 3)) % 2]; this.item({ kind: 'bin', x, z, a, h: 1.2, mesh: [[bin, m]], boxes: BIN.map((q) => [...q, L.METAL, t]), box: [0.6, 0.55, 0.43], cy: 0.6, m: 90, near: 1.5, far: 7 }); });
+    for (const [x, z, a] of RACKS) this.item({ kind: 'rack', x, z, a, h: 2, mesh: [[rack, rm]], boxes: RACK, box: [1.3, 1, 0.04], cy: 1, m: 60, near: 1.8, far: 4.5 }); // ковровая перекладина
   }
 
   /** Дерево, бетон, металл: слой общей текстуры, натянутый по главной оси нормали. */

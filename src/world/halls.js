@@ -7,14 +7,14 @@ import { L } from './layers.js';
 import { F } from './flats.js';
 import { COTTAGES, FACTORY, GARAGES, SHOPS } from './plan.js';
 
-const BRICK = { core: L.BRICKCORE, reinf: false, dens: 1800, side: L.CONCRETE, front: L.SILICATE, back: L.WHITEWASH, tint: 0xf1ead8, tint2: 0xe9e6da };
+export const BRICK = { core: L.BRICKCORE, reinf: false, dens: 1800, side: L.CONCRETE, front: L.SILICATE, back: L.WHITEWASH, tint: 0xf1ead8, tint2: 0xe9e6da };
 const BETON = { core: L.CORE, reinf: true, dens: 2400, side: L.CONCRETE, front: L.CONCRETE, back: L.CONCRETE, tint: 0xd6d2c6, tint2: 0xc8c6be };
-const WOODEN = { core: L.WOOD, reinf: false, dens: 700, side: L.WOOD, front: L.WOOD, back: L.WOOD };
+export const WOODEN = { core: L.WOOD, reinf: false, dens: 700, side: L.WOOD, front: L.WOOD, back: L.WOOD };
 const SHEET = { soft: true, reinf: false, dens: 1500, core: L.METAL, side: L.METAL, front: L.METAL, back: L.METAL, t: 0.05, kind: 'gate' };
 const GOODS = [0xc04030, 0xe0c040, 0x3f78b0, 0x5f9a4a, 0xe8e4d8, 0xd87a2a, 0x8a3f7a, 0x2f6a6a];
 
 /** Конструктор: стены вдоль x и z, плиты, окна, двери и вывески в координатах дома. */
-class Kit {
+export class Kit {
   constructor({ x, z, yaw, len, depth, name, kind, seed = 1, skin }) {
     const B = this.B = new Building({ name, seed, yaw, pos: [x - (len / 2) * Math.cos(yaw), 0, z + (len / 2) * Math.sin(yaw)] }); B.signs = []; B.small = true; B.kind = kind; this.R = B.rng; this.skin = skin; this.len = len; this.D = depth;
   }
@@ -44,22 +44,29 @@ class Kit {
   deco(el, boxes, at, o = {}) { el.decor.push({ boxes, anchors: at.map((p) => this.loc(el, p)), need: 1, kind: 'rail', ...o }); }
   put(it, x, y, z, yaw = 0) { this.B.props.push({ ...it, pos: [x, y + 0.004, z], yaw }); }
 
+  /** Якорь мог попасть в проём: такие выкинуть. */
+  anchor() { for (const el of this.B.elements) for (const d of el.decor) { const A = d.anchors.filter(([x, y]) => el.locate(x, y)); if (!A.length) { const c = [...el.cells][0]; A.push([c.cx, c.cy]); } d.anchors = A; d.need = Math.min(d.need, A.length); } }
+
   done({ height, roof = height, TE = 0.25, floors = 1 }) {
-    const B = this.B; for (const el of B.elements) for (const d of el.decor) { const A = d.anchors.filter(([x, y]) => el.locate(x, y)); if (!A.length) { const c = [...el.cells][0]; A.push([c.cx, c.cy]); } d.anchors = A; d.need = Math.min(d.need, A.length); } // якорь мог попасть в проём
+    const B = this.B; this.anchor();
     B.brick = !this.skin.reinf; B.size = { len: this.len, depth: this.D, height, roof, TE, floors }; return B.finalize();
   }
 }
 
 // ---------------------------------------------------------------- вещи
+/** Котельная: генератор на раме, котёл с горелкой и щит с приборами. */
+export const generator = () => ({ name: 'generator', metal: true, size: [2.5, 1.5, 1.05], m: 420, boxes: [[0, 0.1, 0, 2.5, 0.16, 1, L.METAL, 0x3a3e40], [-0.45, 0.72, 0, 1.25, 0.95, 0.7, L.METAL, 0x3f6a4a], [-0.45, 1.24, 0, 1, 0.14, 0.5, L.METAL, 0x2c4a36], [0.62, 0.66, 0, 0.8, 0.78, 0.78, L.METAL, 0xb8742a], [1.1, 0.66, 0, 0.18, 0.5, 0.5, L.METAL, 0x55595a], [-1.14, 0.7, 0, 0.1, 0.9, 0.84, L.METAL, 0x22262a], [-0.2, 1.4, 0.2, 0.9, 0.12, 0.12, L.METAL, 0x6a5a50], ...[-0.8, -0.45, -0.1].map((x) => [x, 0.75, 0.38, 0.2, 0.3, 0.08, L.METAL, 0x24282a]), [0.62, 1.16, 0, 0.5, 0.3, 0.4, L.METAL, 0xc8ccca]] });
+export const boiler = () => ({ name: 'boiler', metal: true, size: [1.5, 2.2, 1.6], m: 480, boxes: [[0, 0.12, 0, 1.4, 0.2, 1.4, L.CONCRETE, 0x9a968c], [0, 1.12, 0, 1.06, 1.8, 1.44, L.METAL, 0x5f87a6], [0, 1.12, 0, 1.44, 1.8, 1.06, L.METAL, 0x5f87a6], [0, 1.12, 0, 1.28, 1.9, 1.28, L.METAL, 0x557a96], [0, 0.72, 0.78, 0.5, 0.5, 0.14, L.METAL, 0x2a2e30], [0, 1.5, 0.75, 0.24, 0.24, 0.08, L.WHITEWASH, 0xf0f0ea], [0.4, 2.12, 0, 0.16, 0.3, 0.16, L.METAL, 0xb03428], [-0.4, 2.12, 0, 0.16, 0.3, 0.16, L.METAL, 0x3f74a8]] });
+export const board = () => ({ name: 'board', metal: true, size: [1.1, 1.9, 0.45], m: 110, boxes: [[0, 0.95, 0, 1.1, 1.9, 0.42, L.METAL, 0xa8b0ac], [-0.27, 0.95, 0.22, 0.5, 1.7, 0.02, L.METAL, 0x9aa29e], [0.27, 0.95, 0.22, 0.5, 1.7, 0.02, L.METAL, 0x9aa29e], ...[0xb03428, 0x3f8a4a, 0xd8a826].map((c, i) => [-0.35 + i * 0.16, 1.5, 0.24, 0.07, 0.07, 0.03, L.METAL, c]), [0.27, 1.45, 0.24, 0.3, 0.2, 0.02, L.WHITEWASH, 0xe8e8e0]] });
 /** Стеллаж с товаром. */
-const rack = (R, w, h = 1.7) => { const b = [[-w / 2, h / 2, 0, 0.04, h, 0.5, L.METAL, 0xd8dad8], [w / 2, h / 2, 0, 0.04, h, 0.5, L.METAL, 0xd8dad8], [0, h / 2, 0, w, h, 0.02, L.METAL, 0xc4c8c8]], n = Math.round(h / 0.42); for (let k = 0; k < n; k++) { const y = 0.1 + (k * (h - 0.2)) / (n - 0.4); b.push([0, y, 0, w, 0.03, 0.5, L.METAL, 0xe4e6e4]); for (const s of [-1, 1]) for (let x = -w / 2 + 0.1; x < w / 2 - 0.15;) { const q = R.range(0.16, 0.42), c = R.pick(GOODS); if (R() < 0.9) b.push([x + q / 2, y + 0.14, s * 0.13, q - 0.02, R.range(0.17, 0.27), 0.2, L.WHITEWASH, c]); x += q; } } return { name: 'goods', fuel: 30, size: [w, h, 0.5], m: 60 * w, boxes: b }; };
-const cooler = () => ({ name: 'fridge', metal: true, size: [1.2, 2, 0.7], m: 110, boxes: [[0, 1, -0.3, 1.2, 2, 0.1, L.METAL, 0xe8eaea], [0, 0.15, 0, 1.2, 0.3, 0.7, L.METAL, 0xd0d4d6], [0, 1.9, 0, 1.2, 0.2, 0.7, L.METAL, 0xb02a24], [-0.57, 1, 0, 0.06, 1.7, 0.7, L.METAL, 0xe8eaea], [0.57, 1, 0, 0.06, 1.7, 0.7, L.METAL, 0xe8eaea], ...[0.6, 1, 1.4].flatMap((y) => [[0, y, 0, 1.08, 0.02, 0.5, L.METAL, 0xd8dcdc], ...[-0.4, -0.2, 0, 0.2, 0.4].map((x, i) => [x, y + 0.14, 0.05, 0.1, 0.26, 0.1, L.WHITEWASH, GOODS[(i + Math.round(y * 5)) % 8]])])] });
-const till = () => ({ name: 'cabinet', fuel: 20, size: [1.8, 1.1, 0.6], m: 70, boxes: [[0, 0.45, 0, 1.8, 0.9, 0.6, L.WOOD, 0xb8a078], [0, 0.92, 0, 1.86, 0.04, 0.66, L.WHITEWASH, 0xd0d2d2], [0.5, 1.08, 0, 0.36, 0.28, 0.34, L.METAL, 0x35393c], [0.5, 1.3, -0.1, 0.3, 0.2, 0.04, L.METAL, 0x1c2022]] });
-const crate = (R) => { const s = R.range(0.7, 1.15), c = R.pick([0xa8825a, 0x8c6a46, 0xb8976a]); return { name: 'crate', fuel: 26, size: [s, s, s], m: 90 * s, boxes: [[0, s / 2, 0, s - 0.06, s - 0.06, s - 0.06, L.WOOD, c], ...[-1, 1].flatMap((k) => [0.08, s - 0.08].flatMap((y) => [[0, y, (k * (s - 0.03)) / 2, s, 0.12, 0.03, L.WOOD, c - 0x141008], [(k * (s - 0.03)) / 2, y, 0, 0.03, 0.12, s, L.WOOD, c - 0x141008]]))] }; };
+export const rack = (R, w, h = 1.7) => { const b = [[-w / 2, h / 2, 0, 0.04, h, 0.5, L.METAL, 0xd8dad8], [w / 2, h / 2, 0, 0.04, h, 0.5, L.METAL, 0xd8dad8], [0, h / 2, 0, w, h, 0.02, L.METAL, 0xc4c8c8]], n = Math.round(h / 0.42); for (let k = 0; k < n; k++) { const y = 0.1 + (k * (h - 0.2)) / (n - 0.4); b.push([0, y, 0, w, 0.03, 0.5, L.METAL, 0xe4e6e4]); for (const s of [-1, 1]) for (let x = -w / 2 + 0.1; x < w / 2 - 0.15;) { const q = R.range(0.16, 0.42), c = R.pick(GOODS); if (R() < 0.9) b.push([x + q / 2, y + 0.14, s * 0.13, q - 0.02, R.range(0.17, 0.27), 0.2, L.WHITEWASH, c]); x += q; } } return { name: 'goods', fuel: 30, size: [w, h, 0.5], m: 60 * w, boxes: b }; };
+export const cooler = () => ({ name: 'fridge', metal: true, size: [1.2, 2, 0.7], m: 110, boxes: [[0, 1, -0.3, 1.2, 2, 0.1, L.METAL, 0xe8eaea], [0, 0.15, 0, 1.2, 0.3, 0.7, L.METAL, 0xd0d4d6], [0, 1.9, 0, 1.2, 0.2, 0.7, L.METAL, 0xb02a24], [-0.57, 1, 0, 0.06, 1.7, 0.7, L.METAL, 0xe8eaea], [0.57, 1, 0, 0.06, 1.7, 0.7, L.METAL, 0xe8eaea], ...[0.6, 1, 1.4].flatMap((y) => [[0, y, 0, 1.08, 0.02, 0.5, L.METAL, 0xd8dcdc], ...[-0.4, -0.2, 0, 0.2, 0.4].map((x, i) => [x, y + 0.14, 0.05, 0.1, 0.26, 0.1, L.WHITEWASH, GOODS[(i + Math.round(y * 5)) % 8]])])] });
+export const till = () => ({ name: 'cabinet', fuel: 20, size: [1.8, 1.1, 0.6], m: 70, boxes: [[0, 0.45, 0, 1.8, 0.9, 0.6, L.WOOD, 0xb8a078], [0, 0.92, 0, 1.86, 0.04, 0.66, L.WHITEWASH, 0xd0d2d2], [0.5, 1.08, 0, 0.36, 0.28, 0.34, L.METAL, 0x35393c], [0.5, 1.3, -0.1, 0.3, 0.2, 0.04, L.METAL, 0x1c2022]] });
+export const crate = (R) => { const s = R.range(0.7, 1.15), c = R.pick([0xa8825a, 0x8c6a46, 0xb8976a]); return { name: 'crate', fuel: 26, size: [s, s, s], m: 90 * s, boxes: [[0, s / 2, 0, s - 0.06, s - 0.06, s - 0.06, L.WOOD, c], ...[-1, 1].flatMap((k) => [0.08, s - 0.08].flatMap((y) => [[0, y, (k * (s - 0.03)) / 2, s, 0.12, 0.03, L.WOOD, c - 0x141008], [(k * (s - 0.03)) / 2, y, 0, 0.03, 0.12, s, L.WOOD, c - 0x141008]]))] }; };
 const lathe = (c) => ({ name: 'machine', metal: true, size: [2.4, 1.5, 1], m: 900, boxes: [[0, 0.35, 0, 2.3, 0.7, 0.8, L.METAL, c], [-0.85, 1, 0, 0.6, 0.7, 0.85, L.METAL, c], [0.2, 0.78, 0, 1.6, 0.16, 0.5, L.METAL, 0x8a8e8e], [0.85, 1, 0, 0.3, 0.4, 0.4, L.METAL, c], [-0.45, 1.05, 0, 0.18, 0.34, 0.34, L.METAL, 0xa8acac], [-0.85, 1.38, 0.3, 0.3, 0.14, 0.2, L.METAL, 0x2c3032]] });
 const press = (c) => ({ name: 'machine', metal: true, size: [1.5, 2.9, 1.3], m: 1700, boxes: [[0, 0.5, 0, 1.5, 1, 1.3, L.METAL, c], [-0.58, 1.7, 0, 0.3, 1.5, 1, L.METAL, c], [0.58, 1.7, 0, 0.3, 1.5, 1, L.METAL, c], [0, 2.55, 0, 1.5, 0.7, 1.2, L.METAL, c], [0, 1.95, 0, 0.6, 0.6, 0.6, L.METAL, 0x9a9e9e], [0.5, 1.25, 0.56, 0.3, 0.4, 0.14, L.METAL, 0xc8b020]] });
 const drum = (c) => ({ name: 'drum', metal: true, size: [0.58, 0.88, 0.58], m: 60, boxes: [0, 0.785].map((a) => a).flatMap((a) => (a ? [[0, 0.44, 0, 0.42, 0.88, 0.56, L.METAL, c]] : [[0, 0.44, 0, 0.56, 0.88, 0.42, L.METAL, c]])).concat([[0, 0.3, 0, 0.58, 0.04, 0.45, L.METAL, c], [0, 0.6, 0, 0.58, 0.04, 0.45, L.METAL, c]]) });
-const desk = () => ({ name: 'table', fuel: 18, size: [1.4, 0.76, 0.7], m: 35, boxes: [[0, 0.74, 0, 1.4, 0.04, 0.7, L.WOOD, 0xa47a50], [-0.5, 0.36, 0, 0.36, 0.72, 0.62, L.WOOD, 0x8c6440], [0.66, 0.36, 0, 0.04, 0.72, 0.62, L.WOOD, 0x8c6440], [0.15, 0.98, -0.12, 0.5, 0.36, 0.05, L.METAL, 0x1d2224], [0.15, 0.79, -0.12, 0.2, 0.06, 0.16, L.METAL, 0x2a2e30]] });
+export const desk = () => ({ name: 'table', fuel: 18, size: [1.4, 0.76, 0.7], m: 35, boxes: [[0, 0.74, 0, 1.4, 0.04, 0.7, L.WOOD, 0xa47a50], [-0.5, 0.36, 0, 0.36, 0.72, 0.62, L.WOOD, 0x8c6440], [0.66, 0.36, 0, 0.04, 0.72, 0.62, L.WOOD, 0x8c6440], [0.15, 0.98, -0.12, 0.5, 0.36, 0.05, L.METAL, 0x1d2224], [0.15, 0.79, -0.12, 0.2, 0.06, 0.16, L.METAL, 0x2a2e30]] });
 
 // ---------------------------------------------------------------- магазин и контора
 function shop([x, z, yaw, n, text, bg, wall], i) {
@@ -167,7 +174,7 @@ function stack([x, z], i) {
 
 /** Чертежи всей невысокой застройки: имя и функция, которая строит. */
 export const HALLS = [
-  ...SHOPS.map((s, i) => () => shop(s, i)), () => office(FACTORY.office),
-  () => hall(FACTORY.hall, { D: 10, H: 9, kind: 'hall', name: 'Цех', gates: [[0, -1], [5, -1]], crane: true }), () => hall(FACTORY.shed, { D: 7, H: 6.4, kind: 'shed', name: 'Склад', gates: [[1, -1], [3, -1]], crane: false }),
-  ...GARAGES.map((g, i) => () => garages(g, i)), ...COTTAGES.map((c, i) => () => cottage(c, i)), ...FACTORY.chimney.map((p, i) => () => stack(p, i)),
+  ...SHOPS.map((s, i) => () => shop(s, i)), ...(FACTORY ? [() => office(FACTORY.office),
+  () => hall(FACTORY.hall, { D: 10, H: 9, kind: 'hall', name: 'Цех', gates: [[0, -1], [5, -1]], crane: true }), () => hall(FACTORY.shed, { D: 7, H: 6.4, kind: 'shed', name: 'Склад', gates: [[1, -1], [3, -1]], crane: false })] : []),
+  ...GARAGES.map((g, i) => () => garages(g, i)), ...COTTAGES.map((c, i) => () => cottage(c, i)), ...(FACTORY?.chimney || []).map((p, i) => () => stack(p, i)),
 ];

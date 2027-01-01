@@ -2,6 +2,7 @@
 
 import { SCHEMA, isTouch } from '../settings.js';
 import { NOTES, CREDITS } from './notes.js';
+import { MAP, MAPS, travel } from '../world/plan.js';
 
 const $ = (id) => document.getElementById(id);
 const el = (tag, cls, text) => { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; };
@@ -24,7 +25,7 @@ export class Menu {
     $('helpTouch').hidden = !isTouch; $('helpKeys').hidden = isTouch;
     this.build(); this.notes();
     for (const it of SCHEMA.flatMap((g) => g.items)) if (it.k === 'season' || it.k === 'time') $('modeOpts').append(this.row(it)); // те же настройки мира, но под рукой
-    settings.onChange(() => this.sync());
+    settings.onChange(() => this.sync()); this.maps();
     this.view('main');
   }
 
@@ -41,6 +42,14 @@ export class Menu {
     this.root.dataset.view = name;
     for (const s of this.root.querySelectorAll('[data-page]')) s.hidden = s.dataset.page !== name;
     if (name === 'settings' || name === 'modes') this.sync();
+  }
+
+  /** Карты: другая карта — другая загрузка, страница откроется заново. */
+  maps() {
+    for (const m of MAPS) {
+      const b = el('button', 'map'), im = el('img'); b.type = 'button'; im.src = `./map/${m.card}`; im.alt = ''; im.width = 640; im.height = 300; b.append(im, el('b', null, m.title), el('span', null, m.about)); b.setAttribute('aria-pressed', m === MAP);
+      b.onclick = () => { if (m === MAP) return; b.classList.add('busy'); b.querySelector('b').textContent = `${m.title}: загружаю`; travel(m.id); }; $('maps').append(b);
+    }
   }
 
   /** История версий: новые сверху. */

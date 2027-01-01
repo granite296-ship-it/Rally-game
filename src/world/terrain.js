@@ -2,20 +2,21 @@
 // или на него падает плита, он получает собственную сетку высот: по ней и рисуем, и сталкиваемся.
 
 import * as THREE from 'three';
+import { MAP } from './plan.js';
 import { clamp, smoothstep, noise2 } from '../core/math.js';
 
-const TILE = 8, CELLS = 25, STEP = TILE / CELLS, TX = 40, TZ = 28, X0 = -144, Z0 = -112, BL = 4, BX = TX / BL, W = TX * CELLS + 1, H = TZ * CELLS + 1, DEEP = -4.4;
+const TILE = 8, CELLS = 25, STEP = TILE / CELLS, [X0, Z0, TX, TZ] = MAP.dig, FAR = MAP.reach, BL = 4, BX = TX / BL, W = TX * CELLS + 1, H = TZ * CELLS + 1, DEEP = -4.4;
 
 export class Terrain {
   /** solids — места, где рыть нельзя (фундаменты): [x, z, пол-длины, пол-ширины, угол]. */
   constructor({ scene, world, R, material, mask, solids }) {
     Object.assign(this, { scene, world, R, material, mask });
-    this.h = new Float32Array(W * H); this.dirt = new Float32Array(W * H); this.hard = new Uint8Array(W * H); this.tiles = Array.from({ length: TX * TZ }, () => ({ col: null, mesh: null })); this.dirty = new Set(); this.touched = false;
+    this.h = new Float32Array(W * H); this.dirt = new Float32Array(W * H); this.hard = new Uint8Array(W * H); this.tiles = Array.from({ length: TX * TZ }, () => ({ col: null, mesh: null })); this.dirty = new Set(); this.stirred = new Set(); this.touched = false;
     for (let i = 0; i < W; i++) this.hard[i] = this.hard[(H - 1) * W + i] = 1; for (let j = 0; j < H; j++) this.hard[j * W] = this.hard[j * W + W - 1] = 1;
     for (const [x, z, hx, hz, a] of solids) { const c = Math.cos(a), s = Math.sin(a), q = Math.hypot(hx, hz), at = (v, o) => Math.round((v - o) / STEP); for (let j = Math.max(0, at(z - q, Z0)); j <= Math.min(H - 1, at(z + q, Z0)); j++) for (let i = Math.max(0, at(x - q, X0)); i <= Math.min(W - 1, at(x + q, X0)); i++) { const dx = X0 + i * STEP - x, dz = Z0 + j * STEP - z; if (Math.abs(dx * c - dz * s) < hx && Math.abs(dx * s + dz * c) < hz) this.hard[j * W + i] = 1; } }
     const slab = (x0, z0, x1, z1) => world.createCollider(R.ColliderDesc.cuboid((x1 - x0) / 2, 20, (z1 - z0) / 2).setTranslation((x0 + x1) / 2, -20, (z0 + z1) / 2).setFriction(0.9));
     this.slab = slab; const X1 = X0 + TX * TILE, Z1 = Z0 + TZ * TILE;
-    slab(-400, -400, 400, Z0); slab(-400, Z1, 400, 400); slab(-400, Z0, X0, Z1); slab(X1, Z0, 400, Z1);
+    slab(-FAR, -FAR, FAR, Z0); slab(-FAR, Z1, FAR, FAR); slab(-FAR, Z0, X0, Z1); slab(X1, Z0, FAR, Z1);
     this.blocks = []; for (let b = 0; b < BX * (TZ / BL); b++) this.whole(b); // нетронутая земля — плиты 32×32 м, на квадраты плита делится, когда её роют
     world.createCollider(R.ColliderDesc.cuboid(TX * TILE / 2, 3, TZ * TILE / 2).setTranslation(X0 + TX * TILE / 2, DEEP - 3.9, Z0 + TZ * TILE / 2)); // дно на случай, если что-то проскочит сквозь сетку
   }
@@ -41,7 +42,7 @@ export class Terrain {
   }
   touch(i, j) {
     const a = Math.floor(i / CELLS), b = Math.floor(j / CELLS);
-    for (const tx of i % CELLS ? [a] : [a - 1, a]) for (const tz of j % CELLS ? [b] : [b - 1, b]) if (tx >= 0 && tz >= 0 && tx < TX && tz < TZ) this.dirty.add(tz * TX + tx);
+    for (const tx of i % CELLS ? [a] : [a - 1, a]) for (const tz of j % CELLS ? [b] : [b - 1, b]) if (tx >= 0 && tz >= 0 && tx < TX && tz < TZ) { this.dirty.add(tz * TX + tx); this.stirred.add(tz * TX + tx); }
   }
 
   /** Воронка радиуса r: чаша, вал по краю, разбросанный грунт вокруг. */
@@ -86,7 +87,8 @@ export class Terrain {
   }
 
   clear() {
-    if (!this.touched) return; this.touched = false; this.h.fill(0); this.dirt.fill(0); this.dirty.clear();
+    if (!this.touched) return; this.touched = false; this.dirty.clear();
+    this.tiles.forEach((T, k) => { if (!T.mesh && !this.stirred.has(k)) return; const i = (k % TX) * CELLS, j0 = Math.floor(k / TX) * CELLS; for (let j = j0; j <= j0 + CELLS; j++) { this.h.fill(0, j * W + i, j * W + i + CELLS + 1); this.dirt.fill(0, j * W + i, j * W + i + CELLS + 1); } }); this.stirred.clear(); // на большой карте чистим только перерытое
     this.tiles.forEach((T, k) => { if (T.mesh) { this.scene.remove(T.mesh); T.mesh.geometry.dispose(); T.mesh = null; this.mask.image.data[k] = 0; } if (T.col) { this.world.removeCollider(T.col, false); T.col = null; } }); this.mask.needsUpdate = true;
     this.blocks.forEach((q, b) => { if (!q) this.whole(b); });
   }

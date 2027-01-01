@@ -214,6 +214,10 @@ export class Building {
       }
     }
     yield; for (const el of els) for (const d of [...el.decor]) this.anchorDecor(el, d);
+    if (this.sliver) this.joints = this.joints.filter((J) => { // скаты в ендове касаются краешком: такой шов ничего не держит, а считается перегруженным
+      if (!J.b || (J.a.outer !== 'pitch' && J.b.outer !== 'pitch') || J.pts.reduce((v, w) => v + w.area, 0) > this.sliver) return true;
+      for (const e of [J.a, J.b]) e.joints.splice(e.joints.indexOf(J), 1); return false;
+    });
     for (const J of this.joints) if (J.a.soft && J.b) J.b.carry += J.a.mass / J.b.mass / J.a.joints.length;
     for (const el of els) el.brace = this.held(el);
     yield; yield* this.designJoints();

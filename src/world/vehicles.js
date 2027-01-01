@@ -4,14 +4,12 @@ import { dusty } from '../render/gust.js';
 import * as THREE from 'three';
 import { clamp, lerp, rigidAt, quatRotate } from '../core/math.js';
 import { softSun } from '../render/BuildingView.js';
-import { CARS, ROADS } from './plan.js';
+import { CARS, RIDES, ROADS } from './plan.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Herd } from '../render/herd.js';
 import { carGeometry, carPaint, dent, crush, warp, PANELS, WHEELS } from './car.js';
 
 const M4 = new THREE.Matrix4(), W4 = new THREE.Matrix4(), V3 = new THREE.Vector3(), Q4 = new THREE.Quaternion(), S3 = new THREE.Vector3();
-// кто ездит по улицам: [дорога, направление, где сейчас, скорость, цвет, масштаб]
-const RIDES = [[0, 1, 30, 9, 0xd8d6cf], [0, 1, 150, 8.4, 0x8c2f22], [0, 1, 262, 9.6, 0x24262a], [0, -1, 70, 9.2, 0x7a8f9c], [0, -1, 205, 8.2, 0xc9c3ad], [1, 1, 90, 7.4, 0x3d5a3c], [1, -1, 240, 7.8, 0xa8843c]];
 const DY = 0.55; // модель стоит на земле, центр тела — на этой высоте
 const SOFT = ['paint', 'chrome', 'black', 'lamp', 'red', 'amber', 'plate'];
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();

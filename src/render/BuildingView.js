@@ -52,6 +52,9 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         #ifdef USE_BATCHING
           mm = mm * batchingMatrix;
         #endif
+        #ifdef USE_INSTANCING
+          mm = mm * instanceMatrix;
+        #endif
         vWN = mat3(mm) * normal; vUp = normal.y;
         #ifdef SHELL
           vVisP = position + normal*.3;

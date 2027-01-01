@@ -151,6 +151,8 @@ body.touch #perf { top: calc(122px + var(--st)); font-size: 11px; }
 .pick button { display: block; width: 100%; padding: 10px 14px 12px; text-align: left; background: var(--fill); border-left: 4px solid var(--accent); }
 .pick b { display: block; font-size: 22px; line-height: 1.2; } .pick span { display: block; line-height: 1.3; color: var(--dim); }
 .pick img { display: block; width: calc(100% + 28px); height: auto; aspect-ratio: 32 / 15; object-fit: cover; margin: -10px -14px 10px; }
+#maps { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; } .pick.maps { grid-column: 1 / -1; }
+.pick button[aria-pressed=false] { border-left-color: transparent; } .pick button[aria-pressed=false] img { filter: brightness(.72) saturate(.8); } .pick button.busy b { color: var(--accent); }
 #modes .row { grid-template-columns: 1fr; }
 .panel footer #go { min-height: 52px; margin: 6px 0; padding: 6px 34px 8px; font-size: 24px; font-weight: 700; background: var(--accent); color: #fff; }
 
@@ -168,7 +170,7 @@ body.touch #hint { top: calc(60px + var(--st)); left: 50%; right: auto; transfor
 body.touch #perf { top: calc(60px + var(--st)); left: calc(12px + var(--sl)); }
 @media (min-width: 561px) and (max-height: 480px) {
   .panel[data-page=modes] { position: relative; width: min(100%, 720px); } .panel[data-page=modes] footer { position: absolute; top: 4px; right: 20px; padding: 0; border: 0; } #modes { grid-template-columns: 1fr 1fr; padding-top: 10px; } #modeOpts { display: contents; }
-  .pick h3, .pick .map span { display: none; } .pick button { height: 100%; } .pick img { aspect-ratio: 32 / 7; margin-bottom: 2px; } .pick b { font-size: 20px; } .pick button { padding-block: 10px 6px; } #modes .row small { display: none; } #modes .row { min-height: 0; padding: 4px 0; border: 0; } .panel footer #go { min-height: 42px; margin: 0; padding: 3px 30px 5px; font-size: 21px; }
+  .pick h3, .pick .map span { display: none; } .pick:not(.maps) { grid-column: 1 / -1; } .pick:not(.maps) b, .pick:not(.maps) span { display: inline; margin-right: 10px; } .pick button { height: 100%; } .pick img { aspect-ratio: 32 / 9; margin-bottom: 2px; } .pick b { font-size: 20px; } .pick button { padding-block: 10px 6px; } #modes .row small { display: none; } #modes .row { min-height: 0; padding: 4px 0; border: 0; } .panel footer #go { min-height: 42px; margin: 0; padding: 3px 30px 5px; font-size: 21px; }
 }
 @media (max-width: 560px) {
   #tTop { left: auto; right: calc(10px + var(--sr)); } body.touch #rounds { top: calc(58px + var(--st)); right: 10px; } body.touch #rounds button { flex: 1; } body.touch #hint { top: calc(112px + var(--st)); max-width: 88%; } body.touch #perf { top: calc(112px + var(--st)); }

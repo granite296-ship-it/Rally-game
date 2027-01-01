@@ -1,49 +1,50 @@
-// Оболочка спящего дома: только то, что видно с улицы. Одна на все дома одного чертежа, поэтому двенадцать девятиэтажек
+// Оболочка спящего дома: только то, что видно с улицы. Одна на все дома одного чертежа, поэтому десятки высоток
 // стоят в кадре как обычные модели, без тысяч панелей, мебели и физики внутри.
 
 import * as THREE from 'three';
 import { elementMesh } from '../destruction/geometry.js';
 import { toBufferGeometry } from './batch.js';
 import { makeBuildingMaterial, softSun } from './BuildingView.js';
-import { share } from './herd.js';
+import { Herd, share } from './herd.js';
 import { LAMP } from './mood.js';
 
 const SHADE = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
-const FAR = 65, FINE = 0.05; // с какого расстояния хватает упрощённой оболочки; мельче скольких м² грани в ней нет
+const FAR = 65, LOW = 190, DARK = 95, FINE = 0.05, BIG = 0.3; // с какого расстояния хватает упрощённой оболочки, с какого — самой простой, докуда нужна тень; мельче скольких м² граней в них нет
 
-/** Вырезать оболочку из целого дома. Порциями, вернёт { near, far, panes }. */
+/** Вырезать оболочку из целого дома. Порциями, вернёт { near, far, low }. */
 export function* carve(b) {
-  const { len, depth: D, roof, TE } = b.size, top = roof - 0.6, parts = []; let n = 0, near = 0, far = 0;
+  const { len, depth: D, roof, TE } = b.size, top = roof - 0.6, parts = []; let n = 0, near = 0, far = 0, low = 0;
   for (const el of b.elements) {
     if (++n % 20 === 0) yield;
-    if (el.lo[0] > 0.02 && el.hi[0] < len - 0.02 && el.lo[2] > -D + 0.02 && el.hi[2] < D - 0.02 && el.hi[1] < top && !el.decor.some((d) => d.boxes.some((q) => Math.abs(q[2]) > D))) continue;
-    const d = elementMesh(el), P = d.position, N = d.normal, keep = []; let big = 0;
+    if (b.outer) { if (!el.outer) continue; } else if (el.lo[0] > 0.02 && el.hi[0] < len - 0.02 && el.lo[2] > -D + 0.02 && el.hi[2] < D - 0.02 && el.hi[1] < top && !el.decor.some((d) => d.boxes.some((q) => Math.abs(q[2]) > D))) continue;
+    const d = elementMesh(el), P = d.position, N = d.normal, keep = [], size = []; let big = 0;
     for (let i = 0; i < d.count; i += 3) {
       const a = i * 3, x = (P[a] + P[a + 3] + P[a + 6]) / 3, y = (P[a + 1] + P[a + 4] + P[a + 7]) / 3, z = (P[a + 2] + P[a + 5] + P[a + 8]) / 3, nx = N[i * 4], ny = N[i * 4 + 1], nz = N[i * 4 + 2], az = Math.abs(z);
       if (y < 0.01) continue;
+      if (b.outer) { const out = nx * el.n[0] + ny * el.n[1] + nz * el.n[2]; if (el.outer === 'pitch' ? out < -60 : el.outer === 'roof' ? ny < 60 && y < roof : out < -60 && y < top) continue; } else {
       const wall = az > D + TE * 0.15, end = x < -TE * 0.15 || x > len + TE * 0.15, lid = y > top; if (!wall && !end && !lid) continue;
       if (wall && az < D + TE * 1.02 && nz * Math.sign(z) < -60 && !lid) continue; if (end && !wall && nx * Math.sign(x) < -60) continue; // изнанка стены
-      if (lid && ny < -60) continue;
-      const ux = P[a + 3] - P[a], uy = P[a + 4] - P[a + 1], uz = P[a + 5] - P[a + 2], vx = P[a + 6] - P[a], vy = P[a + 7] - P[a + 1], vz = P[a + 8] - P[a + 2], A = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2, L = A > FINE; if (L) big++;
+      if (lid && ny < -60) continue; }
+      const ux = P[a + 3] - P[a], uy = P[a + 4] - P[a + 1], uz = P[a + 5] - P[a + 2], vx = P[a + 6] - P[a], vy = P[a + 7] - P[a + 1], vz = P[a + 8] - P[a + 2], A = Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) / 2, L = A > FINE; if (L) big++; if (A > BIG) low++; size.push(A);
       keep.push(L ? i : -i - 1);
     }
-    if (keep.length) { parts.push([d, keep]); near += keep.length; far += big; }
+    if (keep.length) { parts.push([d, keep, size]); near += keep.length; far += big; }
   }
-  const make = (tris, all) => {
+  const make = (tris, min) => {
     const o = { count: tris * 3, position: new Float32Array(tris * 9), normal: new Int8Array(tris * 12), uv: new Float32Array(tris * 6), aSurf: new Uint8Array(tris * 12), aEdge: new Uint16Array(tris * 6) }; let k = 0;
-    for (const [d, keep] of parts) for (let q of keep) { if (q < 0) { if (!all) continue; q = -q - 1; } for (const [f, s] of [['position', 3], ['normal', 4], ['uv', 2], ['aSurf', 4], ['aEdge', 2]]) o[f].set(d[f].subarray(q * s, (q + 3) * s), k * s); k += 3; }
+    for (const [d, keep, size] of parts) for (let j = 0; j < keep.length; j++) { let q = keep[j]; if (size[j] <= min) continue; if (q < 0) q = -q - 1; for (const [f, s] of [['position', 3], ['normal', 4], ['uv', 2], ['aSurf', 4], ['aEdge', 2]]) o[f].set(d[f].subarray(q * s, (q + 3) * s), k * s); k += 3; }
     const g = toBufferGeometry(o); g.computeBoundingSphere(); return g;
   };
-  yield; const A = make(near, true); yield; const B = make(far, false); return { near: A, far: B };
+  yield; const A = make(near, -1); yield; const B = make(far, FINE); yield; return { near: A, far: B, low: make(low, BIG) };
 }
 
 /** Окна: снаружи видно отражение неба, занавеску и тёмную комнату; вечером в тех же окнах, что и у настоящего дома, горит свет. */
-function windowMaterial(brick) {
+function windowMaterial(brick, many) {
   const mat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, ior: 2.1, envMapIntensity: 1.1, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
     sh.uniforms.uLamp = LAMP; sh.uniforms.uBrick = { value: brick ? 1 : 0 };
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aBroke; flat varying vec3 vC; flat varying float vB; varying vec2 vQ;')
-      .replace('#include <project_vertex>', '#include <project_vertex>\nvC = instanceMatrix[3].xyz; vB = aBroke; vQ = position.xy + .5;');
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aBroke; attribute vec3 aC; flat varying vec3 vC; flat varying float vB; varying vec2 vQ;')
+      .replace('#include <project_vertex>', many ? '#include <project_vertex>\nvC = aC; vB = 0.; vQ = uv;' : '#include <project_vertex>\nvC = instanceMatrix[3].xyz; vB = aBroke; vQ = position.xy + .5;'); mat.defines.USE_UV = '';
     sh.fragmentShader = softSun(sh.fragmentShader).replace('#include <common>', `#include <common>
       uniform float uLamp, uBrick; flat varying vec3 vC; flat varying float vB; varying vec2 vQ;
       float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }`)
@@ -69,8 +70,17 @@ export class Shell {
     this.mat = makeBuildingMaterial(tex, { uniforms: () => U }, new THREE.Matrix4(), b.brick); this.mat.defines = { ...this.mat.defines, SHELL: '' };
     this.geo = geo; this.glass = windowMaterial(b.brick);
     const { depth: D, len } = b.size; this.panes = b.elements.flatMap((el) => el.glass); const A = view.rest.slice();
-    this.panes.forEach((g, i) => { if (Math.abs(g.c[2]) < D - 0.05 && g.c[0] > 0 && g.c[0] < len) A.fill(0, i * 16, i * 16 + 15); });
-    this.at = new THREE.InstancedBufferAttribute(A, 16); this.pane = new THREE.PlaneGeometry(1, 1); this.c = this.panes.map((g) => g.c); this.wh = this.panes.map((g) => [g.w, g.h]);
+    this.panes.forEach((g, i) => { if (!b.outer && Math.abs(g.c[2]) < D - 0.05 && g.c[0] > 0 && g.c[0] < len) A.fill(0, i * 16, i * 16 + 15); });
+    this.at = new THREE.InstancedBufferAttribute(A, 16); this.pane = new THREE.PlaneGeometry(1, 1); this.c = this.panes.map((g) => g.c); this.wh = this.panes.map((g) => [g.w, g.h]); this.make = () => { const m = makeBuildingMaterial(tex, { uniforms: () => U }, new THREE.Matrix4(), b.brick); m.defines = { ...m.defines, SHELL: '' }; return m; }; this.brick = b.brick;
+  }
+
+  /** Дальние целые дома этого чертежа — одной отрисовкой, стёкла вместе с ними. */
+  crowd(scene, stands) {
+    const A = this.at.array, N = this.panes.length, P = [], U = [], C = [], O = [], I = [], v = new THREE.Vector3(), m = new THREE.Matrix4(), q = new THREE.Vector3();
+    for (let i = 0; i < N; i++) { if (!A[i * 16 + 15]) continue; m.fromArray(A, i * 16); const k = P.length / 3; q.set(0, 0, 1).transformDirection(m); for (const [x, y] of [[-0.5, -0.5], [0.5, -0.5], [0.5, 0.5], [-0.5, 0.5]]) { v.set(x, y, 0).applyMatrix4(m); P.push(v.x, v.y, v.z); O.push(q.x, q.y, q.z); U.push(x + 0.5, y + 0.5); C.push(A[i * 16 + 12], A[i * 16 + 13], A[i * 16 + 14]); } I.push(k, k + 1, k + 2, k, k + 2, k + 3); }
+    const g = new THREE.BufferGeometry(); for (const [n, a, s] of [['position', P, 3], ['normal', O, 3], ['uv', U, 2], ['aC', C, 3]]) g.setAttribute(n, new THREE.Float32BufferAttribute(a, s)); g.setIndex(I);
+    const mat = this.make(), glass = windowMaterial(this.brick, true), h = new Herd(scene, stands.length, [{ to: LOW, parts: [[this.geo.far, mat], [g, glass]], cast: false }, { to: 2000, parts: [[this.geo.low, mat], [share(g), glass]], cast: false }], { r: 34 });
+    stands.forEach((s, i) => { s.crowd = h; s.i = i; s.mine = true; });
   }
 
   /** Поставить оболочку на место. */
@@ -86,10 +96,15 @@ export class Shell {
 
 /** Оболочка на участке. */
 class Stand {
-  constructor(near, far, win, broke, dark) { Object.assign(this, { near, far, win, broke, dark, on: true }); this.look(0); }
+  constructor(near, far, win, broke, dark) { Object.assign(this, { near, far, win, broke, dark, on: true, own: true, hurt: false, mine: true }); this.look(0); }
   /** d — метров до камеры. */
-  look(d) { const q = d > FAR; this.near.visible = this.on && !q; this.far.visible = this.on && q; this.win.visible = this.on; }
+  look(d) {
+    const q = d > FAR, mine = !(this.crowd && q && !this.hurt); if (this.crowd && (mine || !this.on) !== this.gone) { this.gone = mine || !this.on; if (this.gone) this.crowd.hide(this.i); else this.crowd.set(this.i, this.near.matrixWorld); }
+    this.near.visible = this.on && !q; this.far.visible = this.on && q && mine; this.win.visible = this.on && mine; this.dark.visible = this.own && d < DARK;
+  }
+  /** Чья тень: оболочки или настоящего дома. */
+  shade(own) { this.own = own; if (!own) this.dark.visible = false; }
   show(on, d = 0) { this.on = on; this.look(d); }
-  break(i) { this.broke.setX(i, 1); this.broke.needsUpdate = true; }
-  heal() { this.broke.array.fill(0); this.broke.needsUpdate = true; }
+  break(i) { this.hurt = true; this.broke.setX(i, 1); this.broke.needsUpdate = true; }
+  heal() { this.hurt = false; this.broke.array.fill(0); this.broke.needsUpdate = true; }
 }

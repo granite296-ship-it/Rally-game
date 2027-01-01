@@ -8,7 +8,7 @@ import RAPIER from '@dimforge/rapier3d-simd-compat';
 import { bakeTextures, developPhotos } from './render/textures.js';
 import { createSky, bakeSky, fitSun } from './render/sky.js';
 import { MOOD, setMood, SUN_COLOR, LAMP } from './render/mood.js';
-import { SPAWN, SPAWN_YAW } from './world/plan.js';
+import { FELL, MAP, SPAWN, SPAWN_YAW, loaded, loading } from './world/plan.js';
 import { City } from './world/city.js';
 import { LightVolume } from './render/LightVolume.js';
 import { Particles, bakePuffs } from './render/particles.js';
@@ -695,9 +695,9 @@ class Game {
 
   /** Облёт двора за главным меню. */
   fly(t) {
-    const a = t * 0.06, c = this.camera;
-    c.position.set(-43.6 + Math.sin(a) * 1.3, 2.6 + Math.sin(a * 0.7) * 0.5, 7.4 + Math.cos(a * 0.8) * 1.2);
-    c.lookAt(this.v3.set(-74.3 + Math.sin(a * 0.9 + 1) * 5, c.aspect > 1 ? 9.1 : 7.1, -6.2)); c.updateMatrixWorld();
+    const a = t * 0.06, c = this.camera, [[x, y, z], [X, Y, Z]] = MAP.VIEW;
+    c.position.set(x + Math.sin(a) * 1.3, y + Math.sin(a * 0.7) * 0.5, z + Math.cos(a * 0.8) * 1.2);
+    c.lookAt(this.v3.set(X + Math.sin(a * 0.9 + 1) * 5, c.aspect > 1 ? Y : Y - 2, Z)); c.updateMatrixWorld();
   }
 
   /** Кольцо преломления от взрыва расходится по экрану. */
@@ -722,5 +722,5 @@ class Game {
 
 const game = new Game();
 window.game = game;
-game.init().then(() => { const b = $('play'); b.disabled = false; b.textContent = 'Играть'; document.documentElement.dataset.ready = '1'; })
+loading(); game.init().then(() => { loaded(); if (/pick/.test(location.hash)) game.menu.view('modes'); if (FELL) $('status').textContent = 'Карта «Бровары» дважды не догрузилась, поэтому открыт «Город»'; const b = $('play'); b.disabled = false; b.textContent = 'Играть'; document.documentElement.dataset.ready = '1'; })
   .catch((e) => { console.error(e); $('play').textContent = 'Не запустилось'; $('status').textContent = `Ошибка: ${e.message}. Нужен браузер с WebGL2.`; });

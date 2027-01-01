@@ -8,7 +8,8 @@ import { toBufferGeometry } from '../render/batch.js';
 import { dusty } from '../render/gust.js';
 import { makeRng, clamp } from '../core/math.js';
 import { LAYERS, L } from './layers.js';
-import { FAR, ROADS, LOTS, BAY, PLAYS, RINKS, HUTS, KIOSKS, MARKET, FACTORY, COTTAGES, SHOPS, DOORS, LINES, SITES, at, toRoad, inLot, inApron, solid } from './plan.js';
+import { MAP, FAR, ROADS, LOTS, BAY, PLAYS, RINKS, HUTS, KIOSKS, MARKET, FACTORY, COTTAGES, SHOPS, DOORS, LINES, SITES, ZEBRAS, SIGNS, ADS, at, toRoad, inLot, inApron, solid } from './plan.js';
+import { Around } from './around.js';
 import { Herd } from '../render/herd.js';
 
 const H = 2.7, BASE = 1.05, geo = (b) => toBufferGeometry(boxesMesh(b)), WOODY = 0xb98a58;
@@ -69,7 +70,7 @@ export class Quarter {
       for (const w of K.win) W.push(pm.copy(me.matrixWorld).multiply(m.makeRotationY(w[5] > 0 ? 0 : Math.PI).scale(new THREE.Vector3(w[3], w[4], 1)).setPosition(w[0], w[1], w[2])).clone());
     }
     // стёкла всех домов — одна отрисовка
-    const g = new THREE.PlaneGeometry(1, 1), aG = this.aG = new THREE.InstancedBufferAttribute(new Float32Array(W.length * 2), 2); g.setAttribute('aG', aG); this.uV = { value: new THREE.Vector2(1, 0) };
+    const g = new THREE.PlaneGeometry(1, 1), aG = this.aG = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, W.length) * 2), 2); g.setAttribute('aG', aG); this.uV = { value: new THREE.Vector2(1, 0) };
     const gm = new THREE.MeshStandardMaterial({ color: 0x0d1318, roughness: 0.07, envMapIntensity: 1.25 });
     gm.onBeforeCompile = (sh) => {
       sh.uniforms.uV = this.uV; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aG; flat varying vec2 vG; varying vec2 vQ;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG=aG; vQ=uv;');
@@ -78,7 +79,8 @@ export class Quarter {
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(roughness,.9,vG.y);')
         .replace('#include <emissivemap_fragment>', 'float on=step(mix(.90,.46,uV.y),vG.x)*uV.x; totalEmissiveRadiance+=mix(vec3(1.,.62,.28),vec3(.9,.86,.72),fract(vG.x*31.))*on*(.22+1.5*uV.y)*(.55+.45*vQ.y)*mix(1.,.45,cur);');
     };
-    const im = this.glass = new THREE.InstancedMesh(g, gm, W.length); W.forEach((w, i) => { im.setMatrixAt(i, w); aG.setX(i, Math.random()); }); im.frustumCulled = false; scene.add(im); this.win = W.map((w) => [w.elements[12], w.elements[14]]);
+    const im = this.glass = new THREE.InstancedMesh(g, gm, Math.max(1, W.length)); im.count = W.length; W.forEach((w, i) => { im.setMatrixAt(i, w); aG.setX(i, Math.random()); }); im.frustumCulled = false; scene.add(im); this.win = W.map((w) => [w.elements[12], w.elements[14]]);
+    if (MAP.around) this.around = new Around({ scene, world, RAPIER: R, tex, list: MAP.around.list, uV: this.uV });
     this.signs(); this.decals(); this.yard(); this.wires(); this.curbs();
   }
 
@@ -95,12 +97,14 @@ export class Quarter {
     for (let i = 0; i < 60; i++) { const a = R() * 6.28, r = R() * 40, q = 14 + R() * 34; g.fillStyle = `rgba(${q},${q * 0.94},${q * 0.86},.85)`; g.beginPath(); g.ellipse(128 + Math.cos(a) * r, 128 + Math.sin(a) * r, 5 + R() * 15, 5 + R() * 12, R() * 3, 0, 7); g.fill(); }
     const map = new THREE.CanvasTexture(cv); map.colorSpace = THREE.SRGBColorSpace; const im = this.dec = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map, transparent: true, roughness: 0.97, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -4, polygonOffsetUnits: -4 }), 60); im.count = 0; im.frustumCulled = false; this.nd = 0; this.scene.add(im);
   }
+  stamp(P, yaw, r) { const i = this.nd++ % 60, k = r * rr(1.9, 2.4); this.dec.setMatrixAt(i, new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationZ(rr(0, 6.28))).scale(new THREE.Vector3(k, k, 1)).setPosition(...P)); this.dec.count = Math.min(60, this.nd); this.dec.instanceMatrix.needsUpdate = true; }
   /** Взрыв радиуса r у стены дальнего дома. Возвращает точку и нормаль, если задело. */
   scar(p, r) {
+    const far = this.around?.hit(p, r * 0.6); if (far) { this.stamp(far.p, far.yaw, r); return { p: far.p, n: [Math.sin(far.yaw), 0, Math.cos(far.yaw)] }; }
     for (const h of this.list) {
       const c = Math.cos(h.a), s = Math.sin(h.a), dx = p.x - h.x, dz = p.z - h.z, x = dx * c - dz * s, z = dx * s + dz * c, ox = Math.abs(x) - h.len / 2, oz = Math.abs(z) - 6, end = ox > oz; if (Math.max(ox, oz) > r * 0.6 || p.y > h.h + 1) continue;
       const lx = end ? Math.sign(x) * (h.len / 2 + 0.03) : clamp(x, -h.len / 2 + 1, h.len / 2 - 1), lz = end ? clamp(z, -5, 5) : Math.sign(z) * 6.09, yaw = h.a + (end ? Math.sign(x) * Math.PI / 2 : z > 0 ? 0 : Math.PI), y = clamp(p.y, r * 0.4, h.h - 0.3), P = [h.x + lx * c + lz * s, y, h.z - lx * s + lz * c];
-      const i = this.nd++ % 60, k = r * rr(1.9, 2.4); this.dec.setMatrixAt(i, new THREE.Matrix4().makeRotationY(yaw).multiply(new THREE.Matrix4().makeRotationZ(rr(0, 6.28))).scale(new THREE.Vector3(k, k, 1)).setPosition(...P)); this.dec.count = Math.min(60, this.nd); this.dec.instanceMatrix.needsUpdate = true;
+      this.stamp(P, yaw, r);
       const A = this.aG; this.win.forEach(([wx, wz], n) => { if (Math.hypot(wx - p.x, wz - p.z) < r * 4) A.setY(n, 1); }); A.needsUpdate = true; return { p: P, n: [Math.sin(yaw), 0, Math.cos(yaw)] };
     }
     return null;
@@ -110,7 +114,7 @@ export class Quarter {
   /** Поставить одинаковые предметы: list — [x, z, угол], boxes — коробки со слоем и цветом, extra — готовые куски геометрии. */
   same(kind, list, boxes, o, extra = []) {
     const g = boxes.length || extra.length ? mergeGeometries([...(boxes.length ? [geo(boxes)] : []), ...extra]) : null;
-    return list.map(([x, z, a]) => this.street.item({ kind, x, z, a, h: o.h || 2 * o.box[1], mesh: [[g, o.mat || this.mat]], boxes: [...boxes, ...(o.more || [])], box: o.box, cy: o.cy ?? o.box[1], m: o.m || 200, near: o.near ?? 2, far: o.far ?? 5, tough: o.tough, big: o.big, see: o.see }));
+    return list.map(([x, z, a]) => this.street.item({ kind, x, z, a, h: o.h || 2 * o.box[1], mesh: [[g, o.mat || this.mat], ...(o.also || [])], boxes: [...boxes, ...(o.more || [])], box: o.box, cy: o.cy ?? o.box[1], m: o.m || 200, near: o.near ?? 2, far: o.far ?? 5, tough: o.tough, big: o.big, see: o.see }));
   }
 
   yard() {
@@ -131,7 +135,7 @@ export class Quarter {
     });
 
     // рынок: ряды прилавков под полосатыми навесами
-    const Mk = MARKET, rows = []; for (let i = 0; i < Mk.nx; i++) for (let j = 0; j < Mk.nz; j++) rows.push([...at(Mk, (i - (Mk.nx - 1) / 2) * Mk.dx, (j - (Mk.nz - 1) / 2) * Mk.dz), j % 2 ? Math.PI : 0]);
+    const Mk = MARKET || { nx: 0, nz: 0 }, rows = []; for (let i = 0; i < Mk.nx; i++) for (let j = 0; j < Mk.nz; j++) rows.push([...at(Mk, (i - (Mk.nx - 1) / 2) * Mk.dx, (j - (Mk.nz - 1) / 2) * Mk.dz), j % 2 ? Math.PI : 0]);
     [[0xc23a2c, 0], [0x2f6fa8, 1], [0x3f8a4a, 2]].forEach(([c, n]) => {
       const fruit = [[0xd06a20, 0xc02a20, 0x8ab03a], [0xe0c030, 0x5a8a30, 0x7a2a4a], [0xb8763a, 0xd8d0b8, 0xc02a20]][n], roof = []; for (let i = 0; i < 6; i++) for (const s of [-1, 1]) roof.push(turn([[0, 0, 0, 0.6, 0.02, 1.3, L.FABRIC, i % 2 ? 0xe8e4d8 : c]], Rx(s * 0.32, -1.5 + i * 0.6, 2.42, s * 0.6)));
       this.same('play', rows.filter((_, i) => i % 3 === n), [...[-1.75, 1.75].flatMap((x) => [-1.1, 1.1].map((z) => bar(x, 1.1, z, 0.05, 2.2, 0.05, 0xb0b4b4))), bar(0, 2.62, 0, 3.6, 0.05, 0.05, 0xb0b4b4), bar(0, 2.2, 1.1, 3.6, 0.04, 0.04, 0xb0b4b4), bar(0, 2.2, -1.1, 3.6, 0.04, 0.04, 0xb0b4b4), [0, 0.8, 0.5, 3.4, 0.05, 0.9, L.WOOD, WOODY], [0, 0.42, 0.9, 3.4, 0.72, 0.03, L.FABRIC, c], ...grid(5, (i) => [-1.36 + i * 0.68, 0.94, 0.5, 0.58, 0.2, 0.78, L.WOOD, 0xa88858]), ...grid(5, (i) => [-1.36 + i * 0.68, 1.05, 0.5, 0.5, 0.06, 0.7, L.WHITEWASH, fruit[i % 3]]), [1.2, 0.25, -0.7, 0.6, 0.5, 0.5, L.WOOD, 0x9a7a50], [0.4, 0.2, -0.8, 0.5, 0.4, 0.4, L.WOOD, 0xb08a58]], { box: [1.8, 1.25, 1.15], m: 130, near: 2.4, far: 6, h: 2.5, see: 130 }, roof);
@@ -153,22 +157,26 @@ export class Quarter {
     this.same('play', tires.filter(([x, z]) => !this.env.surface(x, z)[1] || true), [], { mat: dusty(new THREE.MeshStandardMaterial({ roughness: 0.85, vertexColors: true })), box: [0.33, 0.2, 0.09], cy: 0.2, h: 0.5, m: 14, near: 1.2, far: 7, more: [[0, 0.2, 0, 0.6, 0.35, 0.12, L.ROOF, 0x555555]] }, [ring]);
 
     // палисадники под окнами
-    const beds = []; for (const s of SITES) for (const u of [-14.3, -11.9, -3.5, -1.1, 1.3, 3.7, 11.9, 14.3]) beds.push([...at(s, u, 9.5), s.yaw]);
+    const beds = []; for (const s of SITES) for (const u of s.n > 1 ? [-14.3, -11.9, -3.5, -1.1, 1.3, 3.7, 11.9, 14.3] : [-6.6, -4.2, 4.2, 6.6]) beds.push([...at(s, u, 9.5), s.yaw]);
     this.same('play', beds, [bar(0, 0.62, 0, 2.3, 0.04, 0.03, G), bar(0, 0.2, 0, 2.3, 0.04, 0.03, G), ...grid(12, (i) => bar(-1.1 + i * 0.2, 0.38, 0, 0.022, 0.66, 0.022, G)), bar(-1.15, 0.4, 0, 0.06, 0.8, 0.06, G)], { box: [1.15, 0.38, 0.04], m: 28, near: 1.5, far: 6, h: 1 });
     // хоккейные коробки
     const side = [], goals = []; for (const r of RINKS) { const { hx, hz } = r; for (let i = 0; i < 8; i++) for (const s of [-1, 1]) side.push([...at(r, -hx + 1.19 + i * 2.375, s * hz), r.yaw]); for (let i = 0; i < 4; i++) for (const s of [-1, 1]) if (i !== 1 || s < 0) side.push([...at(r, s * hx, -hz + 1.23 + i * 2.45), r.yaw + Math.PI / 2]); for (const s of [-1, 1]) goals.push([...at(r, s * (hx - 1.4), 0), r.yaw + (s * Math.PI) / 2]); }
     this.same('play', side, [[0, 0.3, 0, 2.36, 0.34, 0.035, L.WOOD, 0x4f86a8], [0, 0.66, 0, 2.36, 0.34, 0.035, L.WOOD, 0xe6e2d6], [0, 1.02, 0, 2.36, 0.34, 0.035, L.WOOD, 0x4f86a8], [0, 1.22, 0, 2.38, 0.05, 0.07, L.WOOD, 0xb03428], ...[-1.1, 0, 1.1].map((x) => [x, 0.6, 0.06, 0.07, 1.2, 0.07, L.WOOD, 0x8a7a62])], { box: [1.18, 0.62, 0.06], m: 55, near: 2, far: 5.5, see: 130 });
     this.same('play', goals, [bar(-0.9, 0.62, 0, 0.06, 1.24, 0.06, Rd), bar(0.9, 0.62, 0, 0.06, 1.24, 0.06, Rd), bar(0, 1.24, 0, 1.86, 0.06, 0.06, Rd), bar(0, 0.03, 0.7, 1.8, 0.04, 0.04, 0xcccccc), bar(-0.9, 0.4, 0.45, 0.03, 0.8, 0.5, 0xcccccc), bar(0.9, 0.4, 0.45, 0.03, 0.8, 0.5, 0xcccccc)], { box: [0.95, 0.63, 0.35], m: 45, near: 2, far: 6 });
     // сушилки с бельём за домами
-    this.same('play', SITES.filter((_, i) => i % 2 === 0).map((s, i) => [...at(s, i % 2 ? 9 : -9, -15), s.yaw + 0.2]).filter(([x, z]) => toRoad(x, z) > 2.4 && !inLot(x, z, 2)), [bar(-2, 1, 0, 0.07, 2, 0.07, B), bar(2, 1, 0, 0.07, 2, 0.07, B), bar(-2, 1.98, 0, 0.05, 0.05, 1.1, B), bar(2, 1.98, 0, 0.05, 0.05, 1.1, B), ...[-0.5, 0, 0.5].map((z) => bar(0, 1.97, z, 4, 0.012, 0.012, 0x888888)), [-1.1, 1.35, 0.5, 1.3, 1.2, 0.015, L.FABRIC, 0xf2f2ee], [0.5, 1.5, 0.5, 1.0, 0.9, 0.015, L.FABRIC, 0xa9c4dc], [-0.9, 1.55, 0, 0.5, 0.8, 0.015, L.FABRIC, 0xc86a5a], [-0.1, 1.6, 0, 0.5, 0.7, 0.015, L.FABRIC, 0xf0e2b8], [1.1, 1.3, -0.5, 1.2, 1.3, 0.015, L.FABRIC, 0xe8dcd8]], { box: [2.05, 1, 0.5], m: 50, near: 1.8, far: 6 });
+    this.same('play', SITES.filter((_, i) => i % 2 === 0).map((s, i) => [...at(s, (i % 2 ? 4.5 : -4.5) * s.n, -15), s.yaw + 0.2]).filter(([x, z]) => toRoad(x, z) > 2.4 && !inLot(x, z, 2) && !solid(x, z, 1.5)), [bar(-2, 1, 0, 0.07, 2, 0.07, B), bar(2, 1, 0, 0.07, 2, 0.07, B), bar(-2, 1.98, 0, 0.05, 0.05, 1.1, B), bar(2, 1.98, 0, 0.05, 0.05, 1.1, B), ...[-0.5, 0, 0.5].map((z) => bar(0, 1.97, z, 4, 0.012, 0.012, 0x888888)), [-1.1, 1.35, 0.5, 1.3, 1.2, 0.015, L.FABRIC, 0xf2f2ee], [0.5, 1.5, 0.5, 1.0, 0.9, 0.015, L.FABRIC, 0xa9c4dc], [-0.9, 1.55, 0, 0.5, 0.8, 0.015, L.FABRIC, 0xc86a5a], [-0.1, 1.6, 0, 0.5, 0.7, 0.015, L.FABRIC, 0xf0e2b8], [1.1, 1.3, -0.5, 1.2, 1.3, 0.015, L.FABRIC, 0xe8dcd8]], { box: [2.05, 1, 0.5], m: 50, near: 1.8, far: 6 });
 
     // частный сектор: штакетник с калитками, сараи, теплицы, поленницы
     const pick = [], gate = [], shed = [], glassH = [], logs = [], xs = [9.4, 26, 48.5, 71, 92.6];
-    for (const n of [1, -1]) { // ряд домов к северу и к югу от просёлка
+    if (FACTORY) for (const n of [1, -1]) { // ряд домов к северу и к югу от просёлка
       const z0 = -73 - n * 3.3, z1 = n > 0 ? -95.6 : -49.2, len = Math.abs(z1 - z0), nz = Math.round(len / 2.4);
       for (const x of xs) for (let i = 0; i < nz; i++) pick.push([x, z0 + Math.sign(z1 - z0) * (i + 0.5) * (len / nz), Math.PI / 2, len / nz]);
       for (let k = 0; k < 4; k++) { const a = xs[k], b = xs[k + 1], nx = Math.round((b - a) / 2.4), d = (b - a) / nx, cx = COTTAGES[n > 0 ? k : k + 4][0] + 1.9; let best = 0; for (let i = 0; i < nx; i++) if (Math.abs(a + (i + 0.5) * d - cx) < Math.abs(a + (best + 0.5) * d - cx)) best = i; for (let i = 0; i < nx; i++) { const x = a + (i + 0.5) * d; (i === best ? gate : pick).push([x, z0, n > 0 ? 0 : Math.PI]); pick.push([x, z1, 0]); }
         shed.push([b - 2.6, z1 + n * 2.4, n > 0 ? 0 : Math.PI]); glassH.push([a + 2.4, z0 - n * 5.6, 0]); logs.push([a + 1.4, z0 - n * 12, Math.PI / 2]); }
+    }
+    if (!FACTORY) for (const [x, z, a] of COTTAGES) { // участок вокруг дома: где забор упирается в дорогу или соседа, там его нет
+      const c = { c: [x, z], yaw: a }, ok = (q) => toRoad(...q) > 1 && !solid(...q, 0.3) && !inLot(...q, 0.5), side = (list, u, v, b) => { const p = at(c, u, v); if (ok(p)) list.push([...p, a + b]); };
+      for (let i = 0; i < 7; i++) { const u = (i - 3) * 2.42; side(i === 4 ? gate : pick, u, 9.6, 0); side(pick, u, -9.6, 0); } for (let i = 0; i < 8; i++) for (const s of [-1, 1]) side(pick, s * 8.5, (i - 3.5) * 2.4, Math.PI / 2); side(shed, -6, -7.6, 0); side(logs, 6.6, -4, Math.PI / 2);
     }
     this.same('play', pick, [[0, 0.36, 0, 2.42, 0.08, 0.05, L.WOOD, 0x8a7a62], [0, 0.98, 0, 2.42, 0.08, 0.05, L.WOOD, 0x8a7a62], [-1.16, 0.65, -0.05, 0.1, 1.3, 0.1, L.WOOD, 0x6f6250], ...grid(15, (i) => [-1.12 + i * 0.16, 0.68 + (i % 2) * 0.02, 0.04, 0.1, 1.2, 0.02, L.WOOD, [0x8fa88c, 0x86a084, 0x98b094][i % 3]])], { box: [1.2, 0.65, 0.06], m: 32, near: 1.7, far: 6, see: 130 });
     this.same('play', gate, [[-1.1, 0.9, 0, 0.14, 1.8, 0.14, L.WOOD, 0x6f6250], [0.1, 0.9, 0, 0.14, 1.8, 0.14, L.WOOD, 0x6f6250], [0.66, 0.68, 0.02, 1, 1.25, 0.04, L.WOOD, 0x8fa88c]], { box: [0.08, 0.9, 0.08], m: 30, near: 1.7, far: 6, see: 130 });
@@ -177,7 +185,7 @@ export class Quarter {
     this.same('play', logs, grid(24, (i) => [-1.05 + (i % 8) * 0.3, 0.16 + Math.floor(i / 8) * 0.28, 0, 0.26, 0.25, 0.5 + (i % 3) * 0.04, L.WOOD, [0xb08a5a, 0x9a7448, 0xc09a68][i % 3]]), { box: [1.2, 0.45, 0.28], m: 260, near: 1.6, far: 5 });
 
     // завод: бетонный забор, ворота, цистерны, штабеля плит и колец
-    const [x0, z0, x1, z1] = FACTORY.box, [gx, gz, gw] = FACTORY.gate, wall = [], strip = (a, b, fix, alongX) => { const n = Math.round((b - a) / 4), d = (b - a) / n; for (let i = 0; i < n; i++) { const t = a + (i + 0.5) * d; wall.push(alongX ? [t, fix, 0] : [fix, t, Math.PI / 2]); } };
+    if (FACTORY) { const [x0, z0, x1, z1] = FACTORY.box, [gx, gz, gw] = FACTORY.gate, wall = [], strip = (a, b, fix, alongX) => { const n = Math.round((b - a) / 4), d = (b - a) / n; for (let i = 0; i < n; i++) { const t = a + (i + 0.5) * d; wall.push(alongX ? [t, fix, 0] : [fix, t, Math.PI / 2]); } };
     strip(z0, gz - gw / 2, x0, false); strip(gz + gw / 2, z1, x0, false); strip(z0, z1, x1, false); strip(x0, x1, z0, true); strip(x0, x1, z1, true);
     this.same('shed', wall, [[0, 1.3, 0, 3.96, 2.3, 0.1, L.CONCRETE, 0xc4c0b4], [0, 0.22, 0, 4, 0.44, 0.34, L.CONCRETE, 0x9a968c], [-1.96, 1.3, 0, 0.12, 2.5, 0.18, L.CONCRETE, 0xa8a498], ...grid(3, (i) => grid(4, (j) => [-1.35 + j * 0.9, 0.85 + i * 0.66, 0, 0.5, 0.3, 0.2, L.CONCRETE, 0xbab6aa])).flat(), bar(0, 2.68, 0, 4, 0.02, 0.02, 0x6a6a66), bar(0, 2.84, 0, 4, 0.02, 0.02, 0x6a6a66)], { box: [2, 1.25, 0.12], m: 1900, near: 2.6, far: 3.4, tough: 2e4, h: 2.6, big: 1, see: 260 });
     this.same('pole', [[gx, gz - gw / 2, 0], [gx, gz + gw / 2, 0]], [[0, 1.6, 0, 0.5, 3.2, 0.5, L.REDBRICK, 0xffffff], [0, 3.25, 0, 0.6, 0.12, 0.6, L.CONCRETE, CON]], { box: [0.25, 1.6, 0.25], m: 900, near: 1.6, far: 2.4, h: 3 });
@@ -187,12 +195,12 @@ export class Quarter {
     const Hc = FACTORY.hall.c, Sc = FACTORY.shed.c;
     this.same('stack', [[118, -12, 0.05], [118, -20, -0.04], [152, -32, 0.02], [152.5, -24, 1.6], [150, 0, 0.1], [113, 44, 0.03], [113, 50, -0.02], [155, 46, 1.5]], [...grid(5, (i) => [0, 0.26 + i * 0.3, 0, 5.6, 0.2, 1.5, L.CONCRETE, [0xb8b4a8, 0xaca89c, 0xc0bcb0][i % 3]]), ...grid(5, (i) => [[-2, 0.1 + i * 0.3, 0, 0.1, 0.1, 1.4], [2, 0.1 + i * 0.3, 0, 0.1, 0.1, 1.4]]).flat().map((q) => [...q, L.WOOD, 0x8a7a62])], { box: [2.8, 0.78, 0.75], m: 7000, near: 2.6, far: 2.6, tough: 5e4, big: 1, see: 160 });
     const pipe = new THREE.CylinderGeometry(0.8, 0.8, 0.95, 20, 1, true), inner = new THREE.CylinderGeometry(0.7, 0.7, 0.95, 20, 1, true).scale(-1, 1, 1), lip = new THREE.RingGeometry(0.7, 0.8, 20).rotateX(-Math.PI / 2).translate(0, 0.475, 0), full = mergeGeometries([pipe, inner, lip]);
-    this.same('stack', [[150.5, 6, 0], [152.6, 7, 0], [151, 9, 0], [Sc[0] - 20, Sc[1] + 14, 0], [Sc[0] - 18, Sc[1] + 15.5, 0], [124, -52, 0], [126, -51.4, 0], [125, -49.6, 0]], [], { mat: S.clad('CONCRETE', 0xb4b0a4, 1.4), box: [0.7, 0.95, 0.7], h: 1.9, m: 1400, near: 2, far: 4, big: 1, more: grid(8, (i) => [Math.cos(i * 0.785) * 0.72, 0.95, Math.sin(i * 0.785) * 0.72, 0.5, 1.8, 0.1, L.CONCRETE, 0xb4b0a4]) }, [full.clone().translate(0, 0.475, 0), full.clone().translate(0, 1.43, 0)]); void Hc;
+    this.same('stack', [[150.5, 6, 0], [152.6, 7, 0], [151, 9, 0], [Sc[0] - 20, Sc[1] + 14, 0], [Sc[0] - 18, Sc[1] + 15.5, 0], [124, -52, 0], [126, -51.4, 0], [125, -49.6, 0]], [], { mat: S.clad('CONCRETE', 0xb4b0a4, 1.4), box: [0.7, 0.95, 0.7], h: 1.9, m: 1400, near: 2, far: 4, big: 1, more: grid(8, (i) => [Math.cos(i * 0.785) * 0.72, 0.95, Math.sin(i * 0.785) * 0.72, 0.5, 1.8, 0.1, L.CONCRETE, 0xb4b0a4]) }, [full.clone().translate(0, 0.475, 0), full.clone().translate(0, 1.43, 0)]); void Hc; }
 
     // знаки, рекламные щиты, клумбы
-    const signs = [[-29.6, 91.8, 0, 0], [8.4, 91.9, 0, 0], [-25, 92.6, 1.57, 1], [-23, 104.2, -1.57, 1], [13, 92.6, 1.57, 1], [15, 104.2, -1.57, 1], [-41.5, -13.2, 1.57, 2], [-77, 13, 1.57, 2], [40.6, -12.6, 1.57, 2], [103, 92.6, 0, 0], [7.6, -11, 0, 3], [7.4, 19, 0, 3], [-39.3, 21, Math.PI, 3]], post = this.same('play', signs, [bar(0, 1.25, 0, 0.05, 2.5, 0.05, 0xb8b8b4)], { box: [0.05, 1.25, 0.05], m: 16, near: 1.2, far: 6, h: 2.5 }), face = new THREE.PlaneGeometry(0.66, 0.66), badge = [0, 1, 2, 3].map((k) => new THREE.MeshStandardMaterial({ map: this.badge(k), roughness: 0.5, side: THREE.DoubleSide, transparent: true, alphaTest: 0.5 }));
-    post.forEach((o, i) => { o.extras = [[face, badge[signs[i][3]], new M4().makeTranslation(0, 2.25, 0.04)]]; });
-    const ads = [[-74, 91.6, 0.25, 'ЗАВОД ЖБИ', 'Плиты, кольца, забор', '#1f4f7a'], [60, 91, -0.2, 'ОКНА · ДВЕРИ', 'Ставим за один день', '#a8441c'], [-27.5, -52, 1.2, 'НОВЫЙ РАЙОН', 'Дома, которые стоят', '#2f6a3a']], boards = this.same('play', ads, [bar(0, 1.7, -0.1, 0.24, 3.4, 0.24, 0x5a6266), bar(0, 4.3, -0.06, 5.2, 2.7, 0.14, 0x6a7276), bar(0, 2.92, 0.1, 5.2, 0.06, 0.4, 0x4a5256)], { box: [0.3, 2.6, 0.15], m: 480, near: 2.4, far: 3.6, h: 5.6, big: 1, see: 200 });
+    const signs = SIGNS || [[-29.6, 91.8, 0, 0], [8.4, 91.9, 0, 0], [-25, 92.6, 1.57, 1], [-23, 104.2, -1.57, 1], [13, 92.6, 1.57, 1], [15, 104.2, -1.57, 1], [-41.5, -13.2, 1.57, 2], [-77, 13, 1.57, 2], [40.6, -12.6, 1.57, 2], [103, 92.6, 0, 0], [7.6, -11, 0, 3], [7.4, 19, 0, 3], [-39.3, 21, Math.PI, 3]];
+    for (let k = 0; k < 4; k++) this.same('play', signs.filter((q) => q[3] === k), [bar(0, 1.25, 0, 0.05, 2.5, 0.05, 0xb8b8b4)], { box: [0.05, 1.25, 0.05], m: 16, near: 1.2, far: 6, h: 2.5, see: 120, also: [[new THREE.PlaneGeometry(0.66, 0.66).translate(0, 2.25, 0.04), new THREE.MeshStandardMaterial({ map: this.badge(k), roughness: 0.5, side: THREE.DoubleSide, transparent: true, alphaTest: 0.5 })]] });
+    const ads = ADS || [[-74, 91.6, 0.25, 'ЗАВОД ЖБИ', 'Плиты, кольца, забор', '#1f4f7a'], [60, 91, -0.2, 'ОКНА · ДВЕРИ', 'Ставим за один день', '#a8441c'], [-27.5, -52, 1.2, 'НОВЫЙ РАЙОН', 'Дома, которые стоят', '#2f6a3a']], boards = this.same('play', ads, [bar(0, 1.7, -0.1, 0.24, 3.4, 0.24, 0x5a6266), bar(0, 4.3, -0.06, 5.2, 2.7, 0.14, 0x6a7276), bar(0, 2.92, 0.1, 5.2, 0.06, 0.4, 0x4a5256)], { box: [0.3, 2.6, 0.15], m: 480, near: 2.4, far: 3.6, h: 5.6, big: 1, see: 200 });
     boards.forEach((o, i) => { o.extras = [[new THREE.PlaneGeometry(5, 2.5), this.board(...ads[i].slice(3)), new M4().makeTranslation(0, 4.3, 0.02)]]; });
     const pots = SHOPS.flatMap(([x, z, a, n]) => grid(n + 1, (i) => [x + (i - n / 2) * 4.6, z + 8.1, a])); this.same('play', pots, [[0, 0.24, 0, 1.3, 0.48, 0.6, L.CONCRETE, 0xb0aca0], [0, 0.46, 0, 1.14, 0.08, 0.44, L.DIRT, 0xffffff], ...grid(9, (i) => [-0.48 + i * 0.12, 0.6 + (i % 2) * 0.05, (i % 3) * 0.13 - 0.13, 0.1, 0.16, 0.1, L.LEAVES, [0xd04a5a, 0xe8c040, 0xe8e4e0, 0x7a9a4a][i % 4]])], { box: [0.65, 0.3, 0.3], m: 260, near: 1.4, far: 4 });
   }
@@ -231,7 +239,7 @@ export class Quarter {
 
   /** Бордюры, разметка, люки: всё по плану дорог. */
   curbs() {
-    const P = [], M = [], H = [], env = this.env, path = (x, z) => env.surface(x, z)[1] > 90, near = (x, z) => Math.abs(x) < 172 && Math.abs(z) < 130;
+    const P = [], M = [], H = [], env = this.env, path = (x, z) => env.surface(x, z)[1] > 90, near = (x, z) => Math.abs(x) < MAP.near[0] && Math.abs(z) < MAP.near[1];
     for (const r of ROADS) {
       if (r.dirt) continue; const l = r.line; let run = 0; for (let i = 0; i + 1 < l.length; i++) {
         const [ax, az] = l[i], [bx, bz] = l[i + 1], d = Math.hypot(bx - ax, bz - az) || 1, tx = (bx - ax) / d, tz = (bz - az) / d, a = Math.atan2(-tz, tx), mx = (ax + bx) / 2, mz = (az + bz) / 2;
@@ -240,7 +248,8 @@ export class Quarter {
       }
     }
     for (const q of LOTS) for (let i = 0; i <= q.n; i++) M.push([...at(q, (i - q.n / 2) * BAY, 0), q.yaw + Math.PI / 2, 4.9, 0.1]);
-    for (const [n, x, z] of [[0, -24, 0], [0, 14, 0], [0, 62, 0], [0, -98, 0], [1, -24, 0], [1, 14, 0], [3, 0, 24], [3, 0, -24], [4, 0, 8], [5, 0, 10], [5, 0, -12]]) { // «зебры»
+    if (ZEBRAS) for (const [x, z, a, w] of ZEBRAS) { const m = Math.floor((w - 0.6) / 0.8); for (let i = 0; i < m; i++) { const o = (i - (m - 1) / 2) * 0.8; M.push([x + Math.sin(a) * o, z + Math.cos(a) * o, a, 3.4, 0.42]); } }
+    else for (const [n, x, z] of [[0, -24, 0], [0, 14, 0], [0, 62, 0], [0, -98, 0], [1, -24, 0], [1, 14, 0], [3, 0, 24], [3, 0, -24], [4, 0, 8], [5, 0, 10], [5, 0, -12]]) { // «зебры»
       const r = ROADS[n], alongX = n < 2, c = r.line.reduce((a, b) => (Math.abs(alongX ? b[0] - x : b[1] - z) < Math.abs(alongX ? a[0] - x : a[1] - z) ? b : a)), m = Math.floor((r.w - 0.6) / 0.8); for (let i = 0; i < m; i++) { const o = (i - (m - 1) / 2) * 0.8; M.push(alongX ? [c[0], c[1] + o, 0, 3.4, 0.42] : [c[0] + o, c[1], Math.PI / 2, 3.4, 0.42]); }
     }
     for (const r of RINKS) for (const o of [-r.hx * 0.33, 0, r.hx * 0.33]) M.push([...at(r, o, 0), r.yaw + Math.PI / 2, 9.4, o ? 0.1 : 0.16]);

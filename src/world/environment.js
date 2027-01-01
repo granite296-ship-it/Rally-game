@@ -5,7 +5,7 @@ import { Terrain } from './terrain.js';
 import { Birds } from './birds.js';
 import { GUST, WAVE, DUSTY, gust } from '../render/gust.js';
 import { MOOD, SNOW, GREEN, LAMP } from '../render/mood.js';
-import { solid, free, HORIZON, ROADS, PATHS, TRAILS, PAVED, TILED, PLAYS, BEDS, SITES, SOLIDS, COTTAGES, at } from './plan.js';
+import { MAP, SPAWN, solid, free, HORIZON, ROADS, PATHS, TRAILS, PAVED, TILED, PLAYS, BEDS, SITES, SOLIDS, at, doors } from './plan.js';
 import { Herd, share } from '../render/herd.js';
 import { Quarter } from './quarter.js';
 import { Weather } from './weather.js';
@@ -14,7 +14,8 @@ import { LAYERS, L } from './layers.js';
 import { Street } from './street.js';
 import { Vehicles } from './vehicles.js';
 
-const SPAN = 360, LAWN = 76; // размер карты города и сторона коврика травы вокруг игрока, м
+const TALL = Math.sqrt(MAP.band / 290); // полоса леса на горизонте тем выше, чем она дальше
+const SPAN = MAP.span, [HX, HZ] = MAP.half, ROOMY = (HX * HZ) / 21500, LAWN = 76; // размер карты города и сторона коврика травы вокруг игрока, м
 // поваленное дерево: ветки ложатся на землю, а не протыкают её
 const LIE = `#include <project_vertex>
   #ifndef USE_INSTANCING
@@ -36,7 +37,7 @@ export class Environment {
 
   // ------------------------------------------------------------ карта покрытий: R асфальт, G плитка/бетон, B голая земля
   paint() {
-    const N = 2048, cv = document.createElement('canvas');
+    const N = MAP.paper, cv = document.createElement('canvas');
     cv.width = cv.height = N;
     const g = cv.getContext('2d', { willReadFrequently: true });
     g.fillStyle = '#000'; g.fillRect(0, 0, N, N);
@@ -52,7 +53,7 @@ export class Environment {
     for (const [w, pts] of TRAILS) path('rgba(0,0,255,.85)', w, soft(pts)); // натоптано
     const R = this.rng;
     for (const q of ROADS) if (q.dirt) path('rgba(0,0,255,.8)', q.w, q.line); // просёлок
-    for (let i = 0; i < 340; i++) { const x = R.range(-172, 172), z = R.range(-125, 120), r = R.range(0.5, 2.6); const gr = g.createRadialGradient(x, z, 0, x, z, r); gr.addColorStop(0, 'rgba(0,0,255,.75)'); gr.addColorStop(1, 'rgba(0,0,255,0)'); g.fillStyle = gr; g.fillRect(x - r, z - r, r * 2, r * 2); }
+    for (let i = 0; i < 340 * ROOMY; i++) { const x = R.range(-HX, HX), z = R.range(-HZ, HZ - 5), r = R.range(0.5, 2.6); const gr = g.createRadialGradient(x, z, 0, x, z, r); gr.addColorStop(0, 'rgba(0,0,255,.75)'); gr.addColorStop(1, 'rgba(0,0,255,0)'); g.fillStyle = gr; g.fillRect(x - r, z - r, r * 2, r * 2); }
     for (const [x, z, a] of PLAYS) { g.fillStyle = 'rgba(0,0,255,.8)'; g.beginPath(); g.ellipse(x, z, 6.8, 5.4, -a, 0, 7); g.fill(); }
     for (const [x, z, hx, hz] of BEDS) for (let i = -2; i < 3; i++) rect('rgba(0,0,255,1)', [x + i * hx * 0.4, z, hx * 0.14, hz, 0]); // грядки
     for (const [x, z, hx, hz, a] of SOLIDS) rect('#00f', [x, z, hx - 0.5, hz - 0.2, a]); // под домами трава не растёт
@@ -60,7 +61,7 @@ export class Environment {
     const t = this.splatTex = new THREE.CanvasTexture(cv);
     t.colorSpace = THREE.NoColorSpace; t.flipY = false; t.anisotropy = 4;
     // копоть (R) и бетонная пыль (G) — дорисовываются по ходу игры
-    this.mN = 1024; this.marks = new Uint8Array(this.mN * this.mN * 2);
+    this.mN = MAP.marks; this.marks = new Uint8Array(this.mN * this.mN * 2);
     this.markTex = new THREE.DataTexture(this.marks, this.mN, this.mN, THREE.RGFormat, THREE.UnsignedByteType);
     this.markTex.minFilter = this.markTex.magFilter = THREE.LinearFilter; this.markTex.unpackAlignment = 2; this.markTex.needsUpdate = true;
   }
@@ -171,32 +172,30 @@ export class Environment {
       const list = spots.filter((s) => s[2] === k), n = list.length; if (!n) return;
       const geo = fir ? new THREE.CylinderGeometry(0.03, 0.17, 9, 7).translate(0, 4.5, 0) : this.treeGeo(seed, birch, 4); if (fir) geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(0.19), 3));
       const wood = mats[birch ? 0 : 1], leaf = fir ? this.firMat : this.leafMat, D = leaf.userData.depth, T = geo.userData.tips, crown = fir ? this.firGeo() : this.crownGeo(T, k, 400), far = fir ? this.firGeo(1.05) : this.crownGeo(T, k + 20, 84, 1, 2.3);
-      const herd = new Herd(this.scene, n, [{ to: 46, parts: [[geo, wood], [crown, leaf, D]] }, { to: 190, parts: [[fir ? geo : share(geo, geo.userData.bare), wood], [far, leaf, D]] }], { r: 4.5, extra: 'aBare' }); this.copses.push(herd);
+      const herd = new Herd(this.scene, n, [{ to: 46, parts: [[geo, wood], [crown, leaf, D]] }, { to: 190, parts: [[fir ? geo : share(geo, geo.userData.bare), wood], [far, leaf, D]] }, ...(ROOMY > 2 ? [{ to: 430, parts: [[fir ? this.firGeo(2.1) : this.crownGeo(T, k + 40, 30, 1, 3.7), leaf]], cast: false }] : [])], { r: 4.5, extra: 'aBare' }); this.copses.push(herd);
       list.forEach(([x, z, , tall], i) => {
         const s = R.range(0.82, 1.2), yaw = R() * 6.28, scale = new THREE.Vector3(s * (tall ? 0.62 : 1), s * (tall ? 1.35 : R.range(0.92, 1.1)), s * (tall ? 0.62 : 1)); herd.set(i, m.makeRotationY(yaw).scale(scale).setPosition(x, 0, z));
         this.street.tree({ herd, i, parts: [[geo, wood], [crown, leaf, D]], x, z, scale, fir, m4: m.clone(), q0: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) } });
       });
     });
-    this.bushes(R);
-    this.birds = new Birds(this.scene, spots.filter((s) => s[2] < 2 && Math.hypot(s[0] + 30, s[1] - 5) < 45)); this.mirror.hide.push(this.birds.im);
+    this.bushes(R); const [bx, bz] = MAP.birds || [SPAWN[0], SPAWN[2]];
+    this.birds = new Birds(this.scene, spots.filter((s) => s[2] < 2 && Math.hypot(s[0] - bx, s[1] - bz) < 45)); this.mirror.hide.push(this.birds.im);
   }
 
   /** Где растут деревья: [x, z, порода, узкая крона]. Не на дорогах, не вплотную к домам и не слишком тесно. */
   forest(R) {
-    const out = [], ok = (x, z, gap, m) => { if (!free(x, z, m) || out.some((t) => Math.hypot(t[0] - x, t[1] - z) < gap)) return false; for (const [a, b] of [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]]) if (this.surface(x + a, z + b)[1] > 60) return false; return true; };
-    const put = (x, z, gap, m, k, tall) => { if (ok(x, z, gap, m)) out.push([x, z, k, tall]); }, kind = () => { const q = R(); return q < 0.52 ? R.int(4) : q < 0.8 ? 4 : 5; };
-    for (const s of SITES) for (const d of [17.4, -10.5]) for (const u of [-13.5, -6, 2.4, 13]) { const [x, z] = at(s, u + R.range(-0.8, 0.8), d + R.range(-0.4, 0.4)); put(x, z, 4.4, 0.6, R.int(4)); } // ряды вдоль домов
-    for (let x = -168; x < 172; x += 9.5) { put(x + R.range(-1, 1), 92.9, 5, 0.5, 4, true); put(x + R.range(-1, 1), 104.8, 5, 0.5, R.int(4)); put(x, -106.5, 5, 0.5, 4, true); } // аллея вдоль проспекта
-    for (const [x, z, a] of COTTAGES) for (const [u, v] of [[-5.5, 7.5], [6, 8.5], [-7, 11]]) put(x + u, z + (a < 1 ? -v * 0.85 : v), 3.4, 0.4, 2 + R.int(2)); // яблони в садах
-    for (let i = 0; i < 5200 && out.length < 430; i++) { const x = R.range(-170, 172), z = R.range(-112, 112); put(x, z, 5.2, 1.1, kind(), R() < 0.3); }
+    const out = [], G = new Map(), Q = 8, tight = (x, z, gap) => { const i = Math.floor(x / Q), j = Math.floor(z / Q); for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) { const q = G.get(a * 4096 + b); if (q) for (const t of q) if (Math.hypot(t[0] - x, t[1] - z) < gap) return true; } return false; }, ok = (x, z, gap, m) => { if (!free(x, z, m) || tight(x, z, gap)) return false; for (const [a, b] of [[0, 0], [0.8, 0], [-0.8, 0], [0, 0.8], [0, -0.8]]) if (this.surface(x + a, z + b)[1] > 60) return false; return true; };
+    const put = (x, z, gap, m, k, tall) => { if (!ok(x, z, gap, m)) return; const t = [x, z, k, tall], c = Math.floor(x / Q) * 4096 + Math.floor(z / Q); out.push(t); G.has(c) ? G.get(c).push(t) : G.set(c, [t]); }, kind = () => { const q = R(); return q < 0.52 ? R.int(4) : q < 0.8 ? 4 : 5; };
+    for (const s of SITES) for (const d of [17.4, -10.5]) for (const u of s.n > 1 ? [-13.5, -6, 2.4, 13] : [-5.6, 5.2]) { const [x, z] = at(s, u + R.range(-0.8, 0.8), d + R.range(-0.4, 0.4)); put(x, z, 4.4, 0.6, R.int(4)); } // ряды вдоль домов
+    const [most, any] = MAP.grove(put, R); for (let i = 0; i < Math.max(5200, most * 9) && out.length < most; i++) { const [x, z] = any(); put(x, z, 5.2, 1.1, kind(), R() < 0.3); }
     return out;
   }
 
   /** Кусты под окнами и вдоль дорожек. */
   bushes(R) {
     const tips = Array.from({ length: 46 }, () => { const a = R() * 6.28, r = Math.sqrt(R()) * 0.62; return new THREE.Vector3(Math.cos(a) * r, 0.25 + R() * 0.85 * (1 - r * 0.5), Math.sin(a) * r); }), g = this.crownGeo(tips, 77, 46, 0.7), P = [];
-    for (const s of SITES) for (const d of [1, -1]) for (let u = -15.5; u < 16; u += R.range(1, 2.6)) { if (d > 0 && Math.abs(Math.abs(u) - 7.7) < 1.9) continue; const [x, z] = at(s, u, d * R.range(8.1, 9.1)); P.push([x, z]); }
-    for (let i = 0; i < 3000 && P.length < 620; i++) { const x = R.range(-165, 165), z = R.range(-110, 110); if (free(x, z, 0.8) && this.surface(x, z)[1] < 60) P.push([x, z]); }
+    for (const s of SITES) for (const d of [1, -1]) for (let u = -s.n * 7.75; u < s.n * 8; u += R.range(1, 2.6)) { if (d > 0 && doors(s).some((q) => Math.abs(u - q) < 1.9)) continue; const [x, z] = at(s, u, d * R.range(8.1, 9.1)); P.push([x, z]); }
+    for (let i = 0; i < 3000 * ROOMY && P.length < 620 * ROOMY; i++) { const x = R.range(7 - HX, HX - 7), z = R.range(15 - HZ, HZ - 15); if (free(x, z, 0.8) && this.surface(x, z)[1] < 60) P.push([x, z]); }
     const D = this.leafMat.userData.depth, q = this.bush = new Herd(this.scene, P.length, [{ to: 30, parts: [[g, this.leafMat, D]] }, { to: 85, parts: [[this.crownGeo(tips, 78, 14, 0.7, 1.8), this.leafMat, D]], cast: false }], { r: 1, extra: 'aBare' }), m = new THREE.Matrix4(), v = new THREE.Vector3();
     P.forEach(([x, z], i) => { const k = R.range(0.7, 1.25); q.set(i, m.makeRotationY(R() * 6.28).scale(v.set(k * R.range(0.9, 1.3), k, k)).setPosition(x, 0, z)); }); this.bushAt = P; this.bushM = q.array.slice();
   }
@@ -371,10 +370,10 @@ export class Environment {
     const im = new THREE.InstancedMesh(new THREE.BoxGeometry(1, 1, 1), [wall, wall, top, top, wall, wall], HORIZON.length), m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     this.lights = wall; const list = HORIZON;
     list.forEach(([x, z, len, h, a], i) => im.setMatrixAt(i, m.compose(new THREE.Vector3(x, h / 2, z), q.setFromEuler(e.set(0, a, 0)), new THREE.Vector3(len, h, 12))));
-    im.frustumCulled = false; this.scene.add(im);
+    im.frustumCulled = false; if (list.length) this.scene.add(im);
     function std2(c) { return new THREE.MeshStandardMaterial({ color: c, roughness: 0.95 }); }
-    const band = this.band = new THREE.Mesh(new THREE.CylinderGeometry(290, 290, 17, 64, 1, true), new THREE.MeshBasicMaterial({ transparent: true, side: THREE.BackSide, depthWrite: false }));
-    band.position.y = 7.6; band.renderOrder = -1; this.scene.add(band); band.material.map = this.bandTex(0);
+    const band = this.band = new THREE.Mesh(new THREE.CylinderGeometry(MAP.band, MAP.band, 17 * TALL, 64, 1, true), new THREE.MeshBasicMaterial({ transparent: true, side: THREE.BackSide, depthWrite: false }));
+    band.position.y = 7.6 * TALL; band.renderOrder = -1; this.scene.add(band); band.material.map = this.bandTex(0);
   }
 
   /** Полоса деревьев у горизонта. */
@@ -385,7 +384,7 @@ export class Environment {
     for (let i = 0; i < 900; i++) { const x = R() * 1024, hh = R.range(30, 110); h.strokeStyle = `rgba(${64 + R.int(26)},${58 + R.int(22)},${48 + R.int(18)},${0.25 + R() * 0.5})`; h.lineWidth = R.range(0.6, 2); h.beginPath(); h.moveTo(x, 128); h.quadraticCurveTo(x + R.range(-8, 8), 128 - hh * 0.6, x + R.range(-16, 16), 128 - hh); h.stroke(); }
     if (season === 1) for (let i = 0; i < 520; i++) { const x = R() * 1024, y = R.range(20, 110), r = R.range(8, 26), k = R.range(0.6, 1); h.fillStyle = `rgba(${96 * k},${124 * k},${72 * k},.8)`; h.beginPath(); h.ellipse(x, y + 18, r, r * 0.8, 0, 0, 7); h.fill(); }
     if (season === 2) for (let i = 0; i < 700; i++) { const x = R() * 1024; h.strokeStyle = `rgba(206,214,224,${0.2 + R() * 0.4})`; h.lineWidth = R.range(0.6, 1.8); h.beginPath(); h.moveTo(x, 128); h.lineTo(x + R.range(-12, 12), R.range(25, 90)); h.stroke(); }
-    const bt = this.bands[season] = new THREE.CanvasTexture(tc); bt.colorSpace = THREE.SRGBColorSpace; bt.wrapS = THREE.RepeatWrapping; bt.repeat.x = 13; return bt;
+    const bt = this.bands[season] = new THREE.CanvasTexture(tc); bt.colorSpace = THREE.SRGBColorSpace; bt.wrapS = THREE.RepeatWrapping; bt.repeat.x = Math.round((13 * MAP.band) / 290 / TALL); return bt;
   }
 
   height(x, z) { return this.land.height(x, z); }
