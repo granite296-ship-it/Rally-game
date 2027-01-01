@@ -2,7 +2,7 @@
 
 import { clamp, lerp } from './core/math.js';
 
-const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, spark: 2, reload: 2, click: 5 }; // сколько вариантов, 0 — один файл
+const SND = { boom: 3, crack: 3, far: 2, fall: 2, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, crow: 2, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, creak: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, spark: 2, reload: 2, click: 5, rifle: 3, mg: 3, sniper: 2, shotgun: 2, thump: 0, motor: 0 }; // сколько вариантов, 0 — один файл
 
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.85; this.amb = 0.6; this.voices = 0; this.pos = { x: 0, y: 0, z: 0 }; this.right = { x: 1, z: 0 }; this.last = {}; }
@@ -69,6 +69,22 @@ export class Audio {
       const long = Math.max(1, Math.min(2.6, near / 11)), q = 1 - d / near, n = this.ctx.currentTime, f = this.ear.frequency; f.cancelScheduledValues(n); f.setValueAtTime(lerp(9000, 420, q), n + 0.05); f.exponentialRampToValueAtTime(20000, n + (1.5 + 3 * q) * long);
     }
   }
+
+  /** Выстрел из рук: сухой хлопок у уха и эхо от домов. */
+  shot(key, rate = 1, loud = 1) {
+    if (!this.ctx) return; const t = this.ctx.currentTime; if (key === 'launch') { this.launch(); return; }
+    this.play(key, t, { g: 0.85 * loud, rate, wet: 0.55 }); if (key !== 'thump' && this.gate('echo', 0.16)) this.play('far', t + 0.14, { g: 0.20 * loud, rate: 1.5, wet: 0.9, cut: 2600, pan: Math.random() - 0.5 });
+  }
+  /** Батарея вдали: сначала слышно сам выстрел. jet — реактивная установка. */
+  battery(p, jet) { if (!this.ctx || !this.gate('bat', 0.05)) return; const t = this.ctx.currentTime, pan = clamp(this.at([p.x, p.y, p.z]).pan * -0.6, -0.7, 0.7); this.play('far', t, { g: 0.34, rate: jet ? 1.25 : 0.95, wet: 0.9, cut: 900, pan }); if (jet) this.play('ignite', t, { g: 0.10, rate: 0.8, wet: 0.9, cut: 1200, pan }); }
+  /** Свист подлетающего снаряда. */
+  incoming(p, lead, k) { if (!this.ctx || !this.gate('inc', 0.12)) return; const { att, pan } = this.at([p.x, p.y, p.z]), t = this.ctx.currentTime; this.swell('whistle', t, lead, { g: 0.05 + 0.14 * att, pan, r0: 1.35, r1: 0.85 }); this.swell('tear', t, lead, { g: (0.10 + 0.5 * att) * Math.min(1, k + 0.3), pan, r0: 1.1, r1: 1.3 }); }
+  tear(p) { if (!this.ctx) return; const { att, pan } = this.at([p.x, p.y, p.z]); this.swell('tear', this.ctx.currentTime, 0.32, { g: 0.5 + 0.6 * att, pan, r0: 1.5, r1: 1.9 }); }
+  /** Дрон-камикадзе тарахтит всё громче. */
+  moped(p, lead, rate) { if (!this.ctx) return; const { att, pan } = this.at([p.x, p.y, p.z]); this.swell('motor', this.ctx.currentTime, lead, { g: 0.25 + 0.55 * att, pan, r0: rate, r1: rate * 1.12 }); }
+  /** Свой дрон: моторы звучат, пока он в воздухе, высота тона — от скорости. */
+  buzz(on) { if (this.hum) { const h = this.hum, t = this.ctx.currentTime; h.g.gain.linearRampToValueAtTime(0, t + 0.06); h.s.stop(t + 0.1); this.hum = null; } const b = this.bank?.motor?.[0]; if (!on || !b) return; const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = b; s.loop = true; s.playbackRate.value = 1.6; g.gain.value = 0.16; s.connect(g); g.connect(this.master); s.start(); this.hum = { s, g }; }
+  buzzAt(k) { this.hum?.s.playbackRate.setTargetAtTime(1.7 * k, this.ctx.currentTime, 0.08); }
 
   gun(p) { if (!this.ctx) return; const { t, pan } = this.at([p.x, p.y, p.z]); this.play('shot', t - 0.6, { g: 0.5, rate: 0.8, pan, wet: 0.5, cut: 4200 }); }
   glass(p) { if (!this.ctx || !this.gate('gl', 0.03)) return; const { t, pan, att } = this.at(p); this.play('glass', t, { g: 0.75 * att, pan, rate: 0.85 + Math.random() * 0.35 }); }

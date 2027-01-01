@@ -1,5 +1,6 @@
 // Инвентарь: всё вооружение карточками и четыре быстрые ячейки. Нажал карточку — она в выбранной ячейке, игра идёт дальше.
 
+import { ARTY } from '../settings.js';
 import { ARSENAL, GROUPS, slots } from '../arsenal.js';
 
 const $ = (id) => document.getElementById(id);
@@ -7,11 +8,11 @@ const el = (tag, cls, html) => { const e = document.createElement(tag); if (cls)
 export const icon = (a) => `<svg viewBox="0 0 120 40" aria-hidden="true">${a.icon}</svg>`;
 
 export class Inventory {
-  constructor({ settings, onClose }) {
+  constructor({ settings, onClose, row }) {
     this.S = settings; this.root = $('bag'); this.cells = []; this.cards = new Map(); $('bagClose').onclick = onClose;
     for (let i = 0; i < 4; i++) { const b = el('button'); b.type = 'button'; b.onclick = () => settings.set('slot', i); this.cells.push(b); $('bagSlots').append(b); }
     for (const [id, title] of GROUPS) {
-      const box = el('div', 'cards'); $('bagList').append(el('h3', '', title), box);
+      const box = el('div', 'cards'); $('bagList').append(el('h3', '', title)); if (id === 'art') { const o = el('div', 'arty'); for (const it of ARTY) o.append(row({ ...it, hint: '' })); $('bagList').append(o); } $('bagList').append(box);
       for (const a of ARSENAL) if (a.group === id) { const b = el('button', '', `${icon(a)}<span><b>${a.name}</b>${a.kind}</span>`); b.type = 'button'; b.onclick = () => { this.put(a.id); onClose(); }; this.cards.set(a.id, b); box.append(b); }
     }
     $('bagFuse').onclick = () => settings.set('fuse', settings.v.fuse ? 0 : 1);

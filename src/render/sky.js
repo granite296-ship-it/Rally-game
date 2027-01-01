@@ -52,7 +52,7 @@ export function bakeSky(renderer, scene, size = 1024) {
   scene.background = big.texture;
   scene.environment = env;
   scene.environmentIntensity = 0.95;
-  if (scene.fog) scene.fog.color.copy(FOG_COLOR); else scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0042);
+  if (scene.fog) scene.fog.color.copy(FOG_COLOR); else scene.fog = new THREE.FogExp2(FOG_COLOR, MOOD.mist);
   mat.dispose(); box.geometry.dispose();
 }
 

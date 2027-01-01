@@ -45,10 +45,19 @@ const PRESET_KEYS = Object.keys(PRESETS.low);
 const LVL = ['Низко', 'Средне', 'Высоко', 'Ультра'].map((t, v) => ({ v, t }));
 const pct = (v) => `${Math.round(v)} %`;
 
+/** Артудар: эти же строки лежат в инвентаре над карточками пушек. */
+export const ARTY = [
+  { k: 'artS', label: 'Чем стреляет артиллерия', type: 'seg', wide: true, opts: [{ v: 0, t: 'Фугас' }, { v: 1, t: 'Кассета' }, { v: 2, t: 'Зажигат.' }, { v: 3, t: 'Дым' }] },
+  { k: 'artN', label: 'Снарядов в залпе', hint: 'Тяжёлые системы дают меньше: «Пион» до 24, «Ураган» до 16, «Смерч» до 12', type: 'range', min: 1, max: 40, step: 1, fmt: (v) => `${v}` },
+  { k: 'artR', label: 'Кучность', hint: 'В каком круге от метки ложатся снаряды', type: 'range', min: 0, max: 40, step: 1, fmt: (v) => (v ? `±${v} м` : 'в точку') },
+  { k: 'artT', label: 'Пауза между снарядами', type: 'range', min: 0.1, max: 3, step: 0.1, fmt: (v) => `${v.toFixed(1).replace('.', ',')} с` },
+];
+
 /** Описание экрана настроек: из него строится меню. only: 'touch' | 'desktop' */
 export const SCHEMA = [
   { id: 'rpg', title: 'Оружие', items: [
     { k: 'fuse', label: 'Взрыватель бомб', hint: 'С задержкой бомба пробивает перекрытия и рвётся внутри дома', type: 'seg', opts: [{ v: 0, t: 'Сразу' }, { v: 1, t: 'С задержкой' }] },
+    ...ARTY,
     { k: 'power', label: 'Мощность взрыва', type: 'range', min: 50, max: 300, step: 10, fmt: pct },
     { k: 'salvo', label: 'Гранат за выстрел', type: 'seg', opts: [1, 3, 5].map((v) => ({ v, t: `${v}` })) },
     { k: 'reload', label: 'Перезарядка', type: 'range', min: 0, max: 4, step: 0.1, fmt: (v) => (v ? `${v.toFixed(1).replace('.', ',')} с` : 'нет') },
@@ -60,7 +69,7 @@ export const SCHEMA = [
   ] },
   { id: 'world', title: 'Мир', items: [
     { k: 'season', label: 'Сезон', type: 'seg', wide: true, opts: [{ v: 0, t: 'Осень' }, { v: 1, t: 'Лето' }, { v: 2, t: 'Зима' }] },
-    { k: 'time', label: 'Время суток', hint: 'Ночью светят окна, фонари и фонарик в руке', type: 'seg', wide: true, opts: [{ v: 0, t: 'День' }, { v: 1, t: 'Закат' }, { v: 2, t: 'Ночь' }] },
+    { k: 'time', label: 'Освещение', hint: 'Ночью светят окна, фонари и фонарик в руке', type: 'seg', wide: true, opts: [{ v: 0, t: 'Ясно' }, { v: 3, t: 'Пасмурно' }, { v: 4, t: 'Туман' }, { v: 1, t: 'Закат' }, { v: 2, t: 'Ночь' }] },
     { k: 'fall', label: 'Снег, пух, листопад', type: 'switch' },
   ] },
   { id: 'gfx', title: 'Графика', items: [
@@ -84,7 +93,7 @@ export const SCHEMA = [
   ] },
   { id: 'cam', title: 'Камера', items: [
     { k: 'shake', label: 'Тряска от взрывов и обвалов', hint: 'На нуле камера не дёргается совсем, и взрывная волна не толкает', type: 'range', min: 0, max: 200, step: 10, fmt: (v) => (v ? pct(v) : 'выкл') },
-    { k: 'recoil', label: 'Отдача гранатомёта', type: 'range', min: 0, max: 200, step: 10, fmt: (v) => (v ? pct(v) : 'выкл') },
+    { k: 'recoil', label: 'Отдача оружия', type: 'range', min: 0, max: 200, step: 10, fmt: (v) => (v ? pct(v) : 'выкл') },
     { k: 'daze', label: 'Контузия от близкого взрыва', hint: 'Двоится в глазах, звенит в ушах', type: 'switch' },
     { k: 'fov', label: 'Угол обзора', type: 'range', min: 50, max: 90, step: 1, fmt: (v) => `${v}°` },
   ] },
@@ -111,6 +120,7 @@ const COMMON = {
   autoRes: 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
   vol: 85, amb: 60, siren: false, dust: 1,
+  artS: 0, artN: 8, artR: 9, artT: 0.5,
   slots: KIT, slot: 0, fuse: 1, daze: true, season: 0, time: 0, fall: true,
   power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
 };

@@ -1,0 +1,127 @@
+// Стрельба из ручного оружия: пули, картечь, гранаты из рук, пуск ракет. Что у какого ствола — поле gun в arsenal.js.
+
+import * as THREE from 'three';
+import { clamp } from '../core/math.js';
+import { L } from '../world/layers.js';
+import { HOLD } from './arms.js';
+
+const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
+const UP = new THREE.Vector3(0, 1, 0), Z = new THREE.Vector3(0, 0, 1), ZERO = new THREE.Matrix4().makeScale(0, 0, 0), TRACERS = 40, THROWN = 24, HOLES = 240;
+
+export class Guns {
+  constructor(game) {
+    this.g = game; this.streaks = []; this.thrown = []; this.n = 0; this.v = new THREE.Vector3(); this.w = new THREE.Vector3(); this.m = new THREE.Matrix4();
+    const I = this.im = new THREE.InstancedMesh(new THREE.CylinderGeometry(0.016, 0.006, 1, 5).rotateX(Math.PI / 2), new THREE.MeshBasicMaterial({ color: new THREE.Color(9, 4.6, 1.5) }), TRACERS); I.frustumCulled = false; I.count = 0; game.scene.add(I);
+    const H = this.holes = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshStandardMaterial({ map: this.pock(), transparent: true, depthWrite: false, roughness: 1, polygonOffset: true, polygonOffsetFactor: -3, polygonOffsetUnits: -3 }), HOLES); H.frustumCulled = false; H.receiveShadow = true; H.count = 0; game.scene.add(H); this.marks = []; this.next = 0; this.sweep = 0; this.q = new THREE.Quaternion(); this.q2 = new THREE.Quaternion();
+    this.ray = new game.physics.R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
+  }
+
+  /** Картинка пулевой выбоины: тёмное отверстие, вокруг отколотая штукатурка и трещинки. */
+  pock() {
+    const c = document.createElement('canvas'); c.width = c.height = 128; const g = c.getContext('2d'), blob = (r, k, color) => { g.fillStyle = color; g.beginPath(); for (let i = 0; i < 22; i++) { const a = (i / 22) * 6.283, q = r * (1 - k + R1() * k * 2); g.lineTo(64 + Math.cos(a) * q, 64 + Math.sin(a) * q); } g.fill(); };
+    g.strokeStyle = 'rgba(40,38,34,.55)'; for (let i = 0; i < 7; i++) { let a = R1() * 6.283, x = 64, y = 64; g.lineWidth = 1.4; g.beginPath(); g.moveTo(x, y); for (let j = 0; j < 5; j++) { a += rr(-0.5, 0.5); x += Math.cos(a) * 11; y += Math.sin(a) * 11; g.lineTo(x, y); } g.stroke(); }
+    blob(38, 0.22, 'rgba(96,92,84,.9)'); blob(33, 0.2, 'rgba(176,170,158,.95)'); blob(22, 0.25, 'rgba(120,115,106,1)'); blob(13, 0.2, 'rgba(26,24,22,1)'); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; return t;
+  }
+  /** Оставить выбоину на ячейке c. Отвалится кусок — пропадёт и она. */
+  pit(p, n, size, c) {
+    const i = this.next; this.next = (i + 1) % HOLES; this.marks[i] = c; this.q.setFromUnitVectors(Z, this.v.set(...n)).multiply(this.q2.setFromAxisAngle(Z, R1() * 6.283));
+    this.m.compose(this.w.copy(p).addScaledVector(this.v, 0.004), this.q, this.v.set(size, size, 1)); this.holes.setMatrixAt(i, this.m); this.holes.count = Math.max(this.holes.count, i + 1); this.holes.instanceMatrix.needsUpdate = true;
+  }
+
+  cast(o, d, len) {
+    const r = this.ray; Object.assign(r.origin, { x: o.x, y: o.y, z: o.z }); Object.assign(r.dir, { x: d.x, y: d.y, z: d.z });
+    return this.g.world.castRayAndGetNormal(r, len, true, undefined, undefined, undefined, this.g.player.body);
+  }
+
+  /** Нажали на спуск. */
+  fire(w) {
+    const { g } = this, G = w.gun, cam = g.camera, C = g.rpg.cfg, P = g.player, aim = g.rpg.aim > 0.6, dir = cam.getWorldDirection(new THREE.Vector3()), eye = cam.getWorldPosition(new THREE.Vector3()), from = g.rpg.muzzle(new THREE.Vector3());
+    const X = new THREE.Vector3().crossVectors(dir, UP).normalize(), Y = new THREE.Vector3().crossVectors(X, dir), cone = (s) => { const a = R1() * 6.283, r = Math.sqrt(R1()) * s; return dir.clone().addScaledVector(X, Math.cos(a) * r).addScaledVector(Y, Math.sin(a) * r).normalize(); };
+    const s = (G.spread * (aim ? 0.14 : 1) + Math.min(0.02, P.speed * 0.0022)) * C.spread;
+    if (G.shot) { if (!this.launch(w, eye, from, cone(s))) return false; } else {
+      for (let i = G.pellets || 1; i > 0; i--) this.bullet(eye, from, G.pellets ? cone(G.fan + s) : cone(s), G, i === 1);
+      const d = this.v.copy(dir).multiplyScalar(5); for (let i = G.dmg > 5 ? 9 : 2; i > 0; i--) g.fx.add(from.x, from.y, from.z, d.x * rr(0.2, 1.4) + rr(-0.5, 0.5), d.y * rr(0.2, 1.4) + rr(-0.3, 0.6), d.z * rr(0.2, 1.4) + rr(-0.5, 0.5), { life: rr(0.3, 0.9), s0: 0.03, s1: rr(0.14, 0.34) * (G.dmg > 5 ? 2.4 : 1), c: [0.6, 0.6, 0.6], a: 0.16, drag: 5, lift: 0.3 });
+      const port = g.rpg.heads[g.rpg.round].userData.port; // гильза
+      if (port) { const p = g.rpg.view.localToWorld(this.w.set(...port)), q = rr(1.6, 2.8), big = G.dmg > 5 ? 2 : G.pellets ? 1.6 : 1; g.rubble.emit('piece', p.x + X.x * 0.16 + dir.x * 0.3, p.y - 0.02, p.z + X.z * 0.16 + dir.z * 0.3, X.x * q + P.vel.x, rr(1.2, 2.2), X.z * q + P.vel.z, 0.0055 * big, 0.0055 * big, 0.026 * big, G.pellets ? [0.45, 0.05, 0.04] : [0.62, 0.42, 0.14], L.METAL, null, 20); }
+    }
+    g.audio.shot(G.snd, G.rate || 1, G.loud || 1); P.recoil(G.kick * C.recoil * rr(0.8, 1.2), rr(-0.35, 0.35) * G.kick * C.recoil); P.shake(Math.min(0.5, G.kick * 5) * C.recoil, 0.32); g.env.birds.scare({ x: eye.x, y: eye.y, z: eye.z }, 26);
+    return true;
+  }
+
+  // ---------------------------------------------------------------- пуля
+  /** Летит по прямой, пока хватает силы: стекло насквозь, тонкое насквозь, в толстом остаётся. */
+  bullet(eye, from, d, G, show) {
+    const { g } = this, { D, rubble: Q, fx, audio } = g, o = eye.clone(); let left = G.pierce || 1, dmg = G.dmg, first = 240;
+    for (let n = 0; n < 6 && left > 0; n++) {
+      const h = this.cast(o, d, 260), len = h ? h.timeOfImpact : 260, p = o.clone().addScaledVector(d, len); g.throughGlass(o, p); if (n === 0) first = len; if (!h) break;
+      const N = [h.normal.x, h.normal.y, h.normal.z], P = [p.x, p.y, p.z], c = D.byCollider.get(h.collider.handle), far = len > 45; let thick = 0.4; left--;
+      if (c?.el) {
+        const el = c.el, b = el.building, q = c.cluster ? c.cluster.toRest(P) : b.toRest(P), front = el.toLocal(q)[2] > 0, layer = front ? el.front : el.back, tint = (front ? el.tint : el.tint2) ?? 0xffffff; thick = el.t;
+        g.views.get(b).volume.burn(q, rr(0.13, 0.2) * (dmg > 5 ? 2.2 : 1), 1, 1); c.wear = (c.wear || 0) + dmg;
+        Q.flakes({ pos: P, vel: N.map((v) => v * 2.6), spread: 0.03, count: far ? 2 : 4, layer, tint, size: 0.03, fan: 1.6 }); Q.burst({ pos: P, vel: N.map((v) => v * 2), spread: 0.04, count: far ? 1 : 3, kind: el.reinf ? 'concrete' : 'brick', size: 0.022, fan: 1.6 });
+        for (let i = 0; i < 2; i++) fx.add(...P, N[0] * rr(0.6, 2.4) + rr(-0.5, 0.5), N[1] * rr(0.6, 2.4) + rr(0, 0.6), N[2] * rr(0.6, 2.4) + rr(-0.5, 0.5), { life: rr(0.5, 1.3), s0: 0.04, s1: rr(0.22, 0.5), c: [0.62, 0.59, 0.54], a: 0.34, drag: 4, lift: -0.02 });
+        if (!c.cluster) this.pit(p, N, rr(0.07, 0.12) * (dmg > 5 ? 2.6 : dmg > 2.5 ? 1.5 : 1), c);
+        // каждая пуля понемногу крошит: очередь в одно место прогрызает дыру, крупный калибр берёт сразу
+        const need = el.soft || el.t < 0.13 ? 9 : 24; if (c.wear >= need || dmg > 10) { c.wear = 0; D.explode(P, [d.x, d.y, d.z], { R: dmg > 10 ? 0.42 : 0.33, jet: 0.06, glass: 0.6, decor: 0.25, push: 0.12, bias: 2.2, props: 0.3 }); }
+        if (!far) audio.impact(P, 900, 'concrete');
+      } else if (c?.isProp) {
+        thick = 0.05; if (c.metal) { fx.sparks(...P, 6, { dir: N.map((v) => v * 0.7), speed: 6, size: 0.010, life: 0.4 }); audio.clang(P, 0.3); } else Q.flakes({ pos: P, vel: N.map((v) => v * 2), spread: 0.03, count: 4, layer: L.WOOD, tint: 0xc9a274, size: 0.035, fan: 1.6 });
+        c.wear = (c.wear || 0) + dmg; if (c.wear > 5 + Math.min(14, c.m * 0.12)) D.removeProp(c, true, { from: [p.x - d.x, p.y - d.y, p.z - d.z], power: 0.7, vel: [d.x * 2, 0.6, d.z * 2] }); else if (!c.dormant) D.shove(c.body, c.m, [p.x - d.x, p.y - d.y, p.z - d.z], Math.min(2, dmg * 3 / c.m)); else D.wakeProps(c.building, c.building.toRest(P), 0.5);
+      } else {
+        const car = g.env.cars.byHandle.get(h.collider.handle);
+        if (car) {
+          const K = g.env.cars, q = K.local(car, P); K.dent(car, q, [d.x, d.y, d.z], dmg > 5 ? 0.35 : 0.16, dmg > 5 ? 0.07 : 0.018); fx.sparks(...P, 7, { dir: N.map((v) => v * 0.8), speed: 7, size: 0.011, life: 0.45 }); audio.clang(P, 0.35);
+          car.shot = (car.shot || 0) + dmg; if (q[1] > 0.95 && R1() < 0.35 + dmg * 0.1) K.breakGlass(car, [d.x * 2, 0.4, d.z * 2]); if (car.shot > 46) { car.shot = 0; car.tank = Math.min(car.tank, rr(4, 12)); g.fire.car(car, 0.35); }
+        } else if (g.env.street.byHandle.has(h.collider.handle)) { const it = g.env.street.byHandle.get(h.collider.handle); it.shot = (it.shot || 0) + dmg; Q.flakes({ pos: P, vel: N.map((v) => v * 2), spread: 0.03, count: 4, layer: it.kind === 'tree' ? L.WOOD : L.CONCRETE, tint: 0xa89878, size: 0.03, fan: 1.6 }); if (it.shot > 14 && it.kind !== 'tree' && it.kind !== 'pole') g.env.street.smash(it, [p.x - d.x, p.y, p.z - d.z], 0.5); else if (dmg > 10) fx.sparks(...P, 8, { speed: 6 }); } else {
+          const [a, q] = g.env.surface(p.x, p.z), hard = a > 90 || q > 90; if (!far || R1() < 0.5) for (let i = 0; i < (dmg > 5 ? 7 : 3); i++) fx.add(p.x, p.y + 0.03, p.z, N[0] + rr(-0.6, 0.6), rr(0.8, 3.4) * (dmg > 5 ? 1.7 : 1), N[2] + rr(-0.6, 0.6), { life: rr(0.5, 1.2), s0: 0.05, s1: rr(0.2, 0.5), c: hard ? [0.42, 0.41, 0.40] : [0.30, 0.24, 0.17], a: 0.4, drag: 4, lift: -0.4 });
+          Q.burst({ pos: [p.x, p.y + 0.02, p.z], vel: [N[0] * 1.5, 2.2, N[2] * 1.5], spread: 0.03, count: 2, kind: 'concrete', size: 0.018, fan: 1 }); if (hard && R1() < 0.3) fx.sparks(...P, 3, { dir: [0, 0.8, 0], speed: 6, size: 0.010, life: 0.4 }); break;
+        }
+      }
+      o.copy(p).addScaledVector(d, Math.min(1.2, thick / Math.max(0.3, Math.abs(d.x * N[0] + d.y * N[1] + d.z * N[2])) + 0.05)); dmg *= 0.7; if (left > 0) Q.burst({ pos: [o.x, o.y, o.z], vel: [d.x * 4, 0.6, d.z * 4], spread: 0.05, count: 5, kind: 'concrete', size: 0.03, fan: 1.5 });
+    }
+    if (show && (++this.n % 3 === 0 || G.dmg > 2.5) && this.streaks.length < TRACERS) { const to = eye.clone().addScaledVector(d, Math.min(first, 240)), v = to.sub(from), l = v.length(); if (l > 3) this.streaks.push({ p: from.clone(), d: v.divideScalar(l), l, s: 0 }); }
+  }
+
+  // ---------------------------------------------------------------- гранатомёты и ПТРК
+  launch(w, eye, from, d) {
+    const { g } = this, G = w.gun, R = g.rpg, C = R.cfg, o = { v0: G.v0 * (G.guide ? 1 : C.speed), vmax: (G.vmax || G.v0) * (G.guide ? 1 : C.speed), drop: G.guide || !C.drop ? 0 : 9.81, guide: G.guide, puff: w.id !== 'rg6', spin: w.id === 'rg6' ? 20 : 4 };
+    if (G.guide === 'top') { const a = g.strike.aim(); if (!a) { g.hud.hint('Наведи на цель: дом, машину или землю', 2); return false; } o.goal = a.p.clone(); o.far = a.t; d = d.clone(); d.y += 0.38; d.normalize(); g.hud.hint(`Цель захвачена, ${Math.round(a.t)} м`, 1.6); }
+    const to = eye.clone().addScaledVector(d, 60); if (o.drop) to.y += 0.5 * 9.81 * (60 / o.v0) ** 2 * 0.22; R.send(G.shot, from, to.sub(from).normalize(), o);
+    if (w.id !== 'rg6') g.fx.backblast(eye.clone().addScaledVector(d, -0.7), d); else for (let i = 0; i < 6; i++) g.fx.add(from.x, from.y, from.z, d.x * rr(1, 7) + rr(-1, 1), d.y * rr(1, 7) + rr(-0.5, 1), d.z * rr(1, 7) + rr(-1, 1), { life: rr(0.5, 1.2), s0: 0.05, s1: rr(0.3, 0.6), c: [0.6, 0.59, 0.57], a: 0.25, t: i < 2 ? 0.6 : 0, cool: 20, drag: 5, lift: 0.2 });
+    return true;
+  }
+
+  // ---------------------------------------------------------------- гранаты из рук
+  toss(id) {
+    if (this.thrown.length >= THROWN) return false; const { g } = this, cam = g.camera, d = cam.getWorldDirection(new THREE.Vector3()), p = cam.getWorldPosition(new THREE.Vector3()).addScaledVector(d, 0.3); p.y -= 0.05;
+    const mesh = (this.protos ??= {})[id] ??= HOLD[id].make(g.rpg.M), m = mesh.clone(); m.visible = true; m.position.copy(p); g.scene.add(m);
+    this.thrown.push({ id, m, p, v: d.multiplyScalar(id === 'f1' ? 17 : 14).add(this.v.set(g.player.vel.x, 2.6, g.player.vel.z)), t: id === 'f1' ? 3.5 : 9, spin: rr(7, 12) }); g.audio.toss(); return true;
+  }
+
+  /** Бутылка разбилась: горючее растекается и горит, на стене — стекает вниз. */
+  spill(p, n) {
+    const { g } = this, P = [p.x, p.y, p.z]; g.audio.glass(P); g.audio.launch(p, 0.5); g.rubble.burst({ pos: P, vel: n.map((v) => v * 2), spread: 0.1, count: 20, kind: 'glass', size: 0.03, fan: 2.4 });
+    for (let i = 0; i < Math.round(16 * g.fx.mult) + 4; i++) { const a = R1() * 6.283, s = rr(1, 5); g.fx.add(p.x, p.y + 0.1, p.z, Math.cos(a) * s + n[0] * 2, rr(0.5, 4), Math.sin(a) * s + n[2] * 2, { life: rr(0.5, 1.2), s0: 0.16, s1: rr(0.5, 1.1), c: [0.05, 0.04, 0.035], a: 0.9, t: 1, cool: 3.4, drag: 4, lift: 2.6 }); }
+    const wall = Math.abs(n[1]) < 0.5; for (let i = 0; i < 7; i++) { const a = i * 2.4, r = 0.34 * Math.sqrt(i), x = p.x + n[0] * 0.3 + Math.cos(a) * r, z = p.z + n[2] * 0.3 + Math.sin(a) * r; g.after.later(i * 0.05, () => g.fire.spot(x, p.y + 0.3, z, rr(0.28, 0.5), rr(14, 26), 0.75)); } g.fire.blast(P, 2.6, wall ? 0.7 : 0.9);
+    for (const [b, v] of g.views) v.volume.burn(b.toRest(P), 0.9, 0.7); if (p.y < 0.6 && !wall) g.env.mark(p.x, p.z, 1.3, 0, 0.7);
+  }
+
+  update(dt) {
+    if (dt > 0) for (let i = this.thrown.length - 1; i >= 0; i--) {
+      const q = this.thrown[i], { g } = this; q.t -= dt; q.v.y -= 9.81 * dt; const l = q.v.length(), h = l > 0.05 && this.cast(q.p, this.w.copy(q.v).divideScalar(l), l * dt + 0.05);
+      if (q.id === 'molotov') g.fx.trail(q.p.x, q.p.y + 0.1, q.p.z, 0, 0.6, 0, true);
+      if (h && h.timeOfImpact > 1e-4) {
+        q.p.addScaledVector(this.w, Math.max(0, h.timeOfImpact - 0.045)); const n = h.normal, P = [q.p.x, q.p.y, q.p.z];
+        if (q.id === 'molotov') q.t = 0, q.n = [n.x, n.y, n.z]; else { const k = q.v.dot(n); q.v.addScaledVector(n, -1.38 * k).multiplyScalar(0.72); if (l > 1.5) { g.audio.impact(P, 300 * l, 'metal'); q.spin *= 0.6; } if (l < 0.6) q.v.set(0, 0, 0); }
+      } else { const to = this.v.copy(q.p).addScaledVector(q.v, dt); g.throughGlass(q.p, to); q.p.copy(to); }
+      q.m.position.copy(q.p); q.m.rotateX(q.spin * dt * Math.min(1, l / 4)); q.m.rotateZ(q.spin * 0.4 * dt * Math.min(1, l / 4));
+      if (q.t > 0 && q.p.y > -8) continue; this.thrown.splice(i, 1); g.scene.remove(q.m); if (q.p.y <= -8) continue;
+      if (q.id === 'molotov') this.spill(q.p, q.n || [0, 1, 0]); else g.detonate(q.p.clone().setY(q.p.y + 0.06), new THREE.Vector3(0, -1, 0), { x: 0, y: 1, z: 0 }, 'f1', { hit: false });
+    }
+    if ((this.sweep -= dt) < 0 && this.holes.count) { this.sweep = 0.3; let cut = false; this.marks.forEach((c, i) => { if (c && (c.cluster || !c.el.cells.has(c))) { this.marks[i] = null; this.holes.setMatrixAt(i, ZERO); cut = true; } }); if (cut) this.holes.instanceMatrix.needsUpdate = true; }
+    const S = this.streaks, I = this.im; for (let i = S.length - 1; i >= 0; i--) { const s = S[i]; s.s += 620 * Math.max(dt, 0.001); if (s.s > s.l) { S[i] = S[S.length - 1]; S.pop(); } }
+    S.forEach((s, i) => { const len = clamp(s.s, 0.5, 7), at = Math.max(0, s.s - len / 2); this.m.lookAt(this.w.set(0, 0, 0), this.v.copy(s.d), UP).scale(this.w.set(1 + s.s * 0.02, 1 + s.s * 0.02, len)).setPosition(this.v.copy(s.p).addScaledVector(s.d, at)); I.setMatrixAt(i, this.m); });
+    I.count = S.length; if (S.length) I.instanceMatrix.needsUpdate = true;
+  }
+  clear() { for (const q of this.thrown) this.g.scene.remove(q.m); this.thrown.length = this.streaks.length = 0; this.im.count = this.holes.count = this.marks.length = this.next = 0; }
+}

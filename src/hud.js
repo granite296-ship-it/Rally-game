@@ -31,26 +31,31 @@ export class Hud {
     for (const [x, y] of [[-1, -1], [1, -1], [1, 1], [-1, 1]]) s.push(`<path d="M${x * 90} ${y * 50}V${y * 78}H${x * 60}" fill="none" stroke="#ff5a30" stroke-width="3"/>`);
     for (const q of ['M-46 0H-12', 'M12 0H46', 'M0-46V-12', 'M0 12V46']) s.push(`<path d="${q}" stroke="#ff5a30" stroke-width="3"/>`);
     s.push('<text id="rng" x="0" y="132" fill="#ff5a30" font-size="40" text-anchor="middle" font-family="PT Sans Narrow, sans-serif"></text></g>');
+    s.push('<g class="pso">'); // ПСО-1: угольники, боковая шкала и дальномер на рост 1,7 м
+    for (let i = 0; i < 4; i++) s.push(`<path d="M${-15 - i} ${15 + i + i * 62}L0 ${i * 62}L${15 + i} ${15 + i + i * 62}" fill="none" stroke="${ink}" stroke-width="3.2"/>`);
+    for (let i = 1; i <= 10; i++) for (const k of [-1, 1]) l(k * i * 21, 0, k * i * 21, i % 5 ? 11 : 20, 2.6); t(-210, -12, 10, 'middle'); t(210, -12, 10, 'middle');
+    l(-330, 250, -130, 250); s.push(`<path d="M-330 128C-290 176-230 206-130 224" fill="none" stroke="${ink}" stroke-width="2.600"/>`); [[-322, 2, 138], [-286, 4, 172], [-240, 6, 198], [-190, 8, 212], [-142, 10, 222]].forEach(([x, v, y]) => t(x, y - 10, v, 'middle')); t(-120, 258, '1,7'); s.push('</g>');
     this.el.scope.innerHTML = s.join(''); this.el.rng = this.el.scope.querySelector('#rng');
   }
 
   show(on) { this.el.hud.hidden = !on; $('rounds').hidden = !on; }
   /** ids — что лежит в ячейках, i — какая выбрана. */
   slots(ids, i) {
-    const e = this.el, A = ids.map((id) => ARSENAL.find((a) => a.id === id)), r = A[i]; this.kind = r.kind; e.name.textContent = r.name; e.kind.textContent = r.kind; e.ico.innerHTML = r.icon;
+    const e = this.el, A = ids.map((id) => ARSENAL.find((a) => a.id === id)), r = A[i]; this.kind = r.kind; this.name = r.name; e.name.textContent = r.name; e.kind.textContent = r.kind; e.ico.innerHTML = r.icon;
     e.rounds.forEach((b, k) => { b.innerHTML = `${icon(A[k])}<span>${A[k].name}</span>`; b.setAttribute('aria-pressed', k === i); });
   }
   hint(text, sec = 4) { const h = this.el.hint; h.textContent = text; h.style.opacity = 1; clearTimeout(this.ht); this.ht = setTimeout(() => (h.style.opacity = 0), sec * 1000); }
 
-  update({ tool, range, charges, ready, aim, slow, fly, perf }) {
-    const e = this.el, full = ready >= 1;
-    if (this._r !== ready) {
-      this._r = ready; e.bar.style.transform = `scaleX(${ready})`; $('rounds').style.setProperty('--r', ready); e.ico.style.opacity = full ? 1 : 0.35;
+  update({ tool, sight, load, left, range, charges, ready, aim, slow, fly, perf }) {
+    const e = this.el, key = `${ready}${load}`;
+    if (this._r !== key) {
+      this._r = key; e.bar.style.transform = `scaleX(${ready})`; $('rounds').style.setProperty('--r', ready); e.ico.style.opacity = load ? 0.35 : 1;
     }
-    if (this._t !== tool) { this._t = tool; e.scope.dataset.tool = tool || ''; }
-    const k = tool === 'charge' && charges ? `поставлено ${charges}` : this.kind; if (this._k !== k) { this._k = k; e.kind.textContent = k; }
-    const a = aim > 0.85 ? 1 : 0; if (a && tool === 'laser') { const q = `${Math.round(range || 0)} м`; if (this._q !== q) { this._q = q; e.rng.textContent = q; } }
-    if (this._a !== a) { this._a = a; e.scope.style.opacity = a; e.cross.style.opacity = a ? 0 : 0.85; }
+    if (this._t !== sight) { this._t = sight; e.scope.dataset.tool = sight || ''; }
+    const tag = e.rounds.find((b) => b.getAttribute('aria-pressed') === 'true')?.lastElementChild; if (tag) { const q = load ? 'заряжаю' : left ? `${this.name} ${left}` : this.name; if (tag.textContent !== q) tag.textContent = q; }
+    const k = tool === 'charge' && charges ? `поставлено ${charges}` : load && tool === 'gun' ? 'перезарядка' : left ? `осталось ${left}` : this.kind; if (this._k !== k) { this._k = k; e.kind.textContent = k; }
+    const a = aim > 0.85 && sight !== 'iron' && tool !== 'toss' ? 1 : 0, c = a || (sight === 'iron' && aim > 0.5) ? 0 : 0.85; if (a && tool === 'laser') { const q = `${Math.round(range || 0)} м`; if (this._q !== q) { this._q = q; e.rng.textContent = q; } }
+    if (this._a !== a) { this._a = a; e.scope.style.opacity = a; } if (this._c !== c) { this._c = c; e.cross.style.opacity = c; }
     const m = [slow && 'замедление', fly && 'полёт'].filter(Boolean).join(', ');
     if (this._m !== m) { this._m = m; e.mode.textContent = m; }
     e.perf.hidden = !this.perf;

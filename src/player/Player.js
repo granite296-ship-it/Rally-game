@@ -34,13 +34,18 @@ export class Player {
   }
   turn(yaw, pitch) { this.yaw += yaw; this.pitch = clamp(this.pitch + pitch, -1.5, 1.5); }
 
+  /** Куда просит идти игрок: вперёд, вбок, вверх. */
+  sticks() {
+    const K = this.keys, on = (...k) => (k.some((q) => K.has(q)) ? 1 : 0);
+    return [clamp(on('KeyW', 'ArrowUp') - on('KeyS', 'ArrowDown') + this.move.y, -1, 1), clamp(on('KeyD', 'ArrowRight') - on('KeyA', 'ArrowLeft') + this.move.x, -1, 1), on('Space') - on('ControlLeft', 'KeyC')];
+  }
+
   update(dt) {
     this.t += dt;
-    const K = this.keys, f = (K.has('KeyW') || K.has('ArrowUp') ? 1 : 0) - (K.has('KeyS') || K.has('ArrowDown') ? 1 : 0) + this.move.y, s = (K.has('KeyD') || K.has('ArrowRight') ? 1 : 0) - (K.has('KeyA') || K.has('ArrowLeft') ? 1 : 0) + this.move.x;
-    const run = this.run || K.has('ShiftLeft') || K.has('ShiftRight'), crouch = K.has('ControlLeft') || K.has('KeyC');
+    const K = this.keys, [f, s] = this.still ? [0, 0] : this.sticks(), run = this.run || K.has('ShiftLeft') || K.has('ShiftRight'), crouch = !this.still && (K.has('ControlLeft') || K.has('KeyC'));
     const sn = Math.sin(this.yaw), cs = Math.cos(this.yaw), l = Math.max(1, Math.hypot(f, s));
     if (this.fly) {
-      const sp = run ? 22 : 8, cp = Math.cos(this.pitch), up = (K.has('Space') ? 1 : 0) - (crouch ? 1 : 0);
+      const sp = run ? 22 : 8, cp = Math.cos(this.pitch), up = this.still ? 0 : (K.has('Space') ? 1 : 0) - (crouch ? 1 : 0);
       const tx = ((-sn * cp * f + cs * s) / l) * sp, tz = ((-cs * cp * f - sn * s) / l) * sp, ty = ((Math.sin(this.pitch) * f) / l + up) * sp, k = 1 - Math.exp(-dt * 7);
       this.vel.x = lerp(this.vel.x, tx, k); this.vel.z = lerp(this.vel.z, tz, k); this.vy = lerp(this.vy, ty, k);
       this.pos.x += this.vel.x * dt; this.pos.z += this.vel.z * dt; this.pos.y = Math.max(this.floor(this.pos.x, this.pos.z), this.pos.y + this.vy * dt);
@@ -49,7 +54,7 @@ export class Player {
       const sp = crouch ? 1.9 : run ? 6.2 : 3.4, ground = this.air < 0.12, k = 1 - Math.exp(-dt * (ground ? 11 : 1.6));
       this.vel.x = lerp(this.vel.x, ((-sn * f + cs * s) / l) * sp, k); this.vel.z = lerp(this.vel.z, ((-cs * f - sn * s) / l) * sp, k);
       this.vy -= 9.81 * dt * 1.25;
-      if (K.has('Space') && ground && this.vy < 0.5) { this.vy = 4.4; this.air = 1; }
+      if (K.has('Space') && !this.still && ground && this.vy < 0.5) { this.vy = 4.4; this.air = 1; }
       // шаг физики бывает не в каждом кадре — держим капсулу там, где игрок на самом деле
       const at = this.body.translation(), W = this.physics.world;
       if (Math.abs(at.x - this.pos.x) + Math.abs(at.y - this.pos.y - MID) + Math.abs(at.z - this.pos.z) > 1e-4) { this.body.setTranslation({ x: this.pos.x, y: this.pos.y + MID, z: this.pos.z }, true); W.propagateModifiedBodyPositionsToColliders(); }

@@ -2,14 +2,14 @@
 <html lang="ru">
 <head>
 <meta charset="utf-8">
-<title>Хрущёвка — песочница разрушений</title>
-<meta name="claude:search" content="Трёхмерная игра-песочница от первого лица на three.js: советский квартал с четырьмя девятиэтажками, которые можно разносить из РПГ-7. Панели ломаются по-настоящему: дыры, арматура, обвал секций. Похоже на Teardown, но без вокселей.">
+<title>Military Sandbox</title>
+<meta name="claude:search" content="Military Sandbox: трёхмерная песочница разрушений от первого лица на three.js. Панельные девятиэтажки ломаются по-настоящему: дыры, арматура, обвал секций. Сорок видов оружия, от автомата до артиллерии и авиабомб. Похоже на Teardown, но без вокселей.">
 <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
 <meta name="theme-color" content="#14130f">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
-  <script type="module" crossorigin src="./assets/index-DYDjs6_p.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-VDV1DjYf.css">
+  <script type="module" crossorigin src="./assets/index-DqdXpjAC.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-CzWd07wk.css">
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -22,6 +22,8 @@
   <div id="mode"></div>
   <pre id="perf" hidden></pre>
 </div>
+
+<div id="osd" hidden><pre></pre><i></i></div>
 
 <div id="rounds" role="group" aria-label="Оружие" hidden>
   <button type="button" data-key="1"></button><button type="button" data-key="2"></button><button type="button" data-key="3"></button><button type="button" data-key="4"></button>
@@ -52,8 +54,8 @@
 
 <main id="menu" data-view="main">
   <section class="sheet" data-page="main">
-    <h1>Хрущёвка</h1>
-    <p class="lead" id="lead">Четыре девятиэтажки, РПГ-7, ФАБ с УМПК, «Искандер» и штурмовик Су-25. Выбьешь достаточно несущих стен, и секция сложится сама.</p>
+    <h1>Military Sandbox</h1>
+    <p class="lead" id="lead">Автоматы, гранатомёты, артиллерия, бомбы, ракеты и дроны против панельных домов. Выбьешь достаточно несущих стен, и секция сложится сама.</p>
     <nav>
       <button id="play" type="button" disabled>Загрузка</button>
       <button id="mRebuild" type="button" hidden>Отстроить дома</button>
@@ -69,7 +71,7 @@
     <header><button class="back" type="button">Назад</button><h2>Режим и карта</h2></header>
     <div id="modes">
       <div class="pick" role="group" aria-label="Режим"><h3>Режим</h3><button type="button" aria-pressed="true"><b>Песочница</b><span>Ломай что хочешь: без целей, времени и счёта</span></button></div>
-      <div class="pick" role="group" aria-label="Карта"><h3>Карта</h3><button type="button" aria-pressed="true" class="map"><img src="./map/kvartal.webp" alt="" width="640" height="300"><b>Квартал</b><span>Двор с панельными и кирпичными пятиэтажками, гаражи, площадка, парковки</span></button></div>
+      <div class="pick" role="group" aria-label="Карта"><h3>Карта</h3><button type="button" aria-pressed="true" class="map"><img src="./map/kvartal.webp" alt="" width="640" height="300"><b>Квартал</b><span>Двор с панельными девятиэтажками, гаражи, площадка, парковки</span></button></div>
       <div id="modeOpts"></div>
     </div>
     <footer><button id="go" type="button">Начать</button></footer>
@@ -89,20 +91,24 @@
       <div><dt>Огонь</dt><dd>выстрел; не отпуская, можно вести прицел</dd></div>
       <div><dt>Оружие</dt><dd>четыре ячейки слева вверху, черта под ячейкой показывает перезарядку; «Инвентарь» кладёт в выбранную ячейку другое оружие</dd></div>
       <div><dt>Бомбы и ракеты</dt><dd>наведи красную точку и нажми огонь; прилетит через несколько секунд, отойди подальше</dd></div>
+      <div><dt>Автомат и пулемёт</dt><dd>держи огонь, и стреляет очередью; на ячейке видно, сколько осталось патронов</dd></div>
+      <div><dt>Артиллерия</dt><dd>в инвентаре над пушками выбери снаряд, сколько их, разброс и темп</dd></div>
+      <div><dt>FPV-дрон</dt><dd>огонь запускает, левый стик газ и бок, правая половина поворачивает, огонь ещё раз взрывает</dd></div>
       <div><dt>Заряд</dt><dd>огонь бросает, он прилипает к стене; кнопка «Подрыв» рвёт все по очереди</dd></div>
-      <div><dt>Прицел</dt><dd>оптика ПГО-7, нажать ещё раз, чтобы убрать</dd></div>
+      <div><dt>Прицел</dt><dd>оптика или мушка, нажать ещё раз, чтобы убрать</dd></div>
       <div><dt>Справа вверху</dt><dd>«Время» замедляет всё вокруг, «Полёт» поднимает в воздух, «Заново» отстраивает дома</dd></div>
       <div><dt>Стрелки</dt><dd>прыжок и присед, в полёте вверх и вниз</dd></div>
       <div><dt>Наклон</dt><dd>точная наводка телефоном, включается в настройках управления</dd></div>
     </dl>
     <dl id="helpKeys">
       <div><dt>W A S D</dt><dd>идти, Shift бежать</dd></div>
-      <div><dt>ЛКМ</dt><dd>выстрел</dd></div>
+      <div><dt>ЛКМ</dt><dd>выстрел; автомат и пулемёт бьют очередью, пока держишь</dd></div>
+      <div><dt>ЛКМ с дроном</dt><dd>запуск; W газ, S тормоз, мышь поворачивает, ЛКМ ещё раз взрывает</dd></div>
       <div><dt>1–4, колесо</dt><dd>быстрые ячейки</dd></div>
       <div><dt>I или Tab</dt><dd>инвентарь: всё оружие, выбранное ложится в ячейку</dd></div>
       <div><dt>ЛКМ с лазером</dt><dd>бомба, ракета или самолёт прилетит через несколько секунд, отойди подальше</dd></div>
       <div><dt>Заряд, затем E</dt><dd>заряд прилипает к стене; E рвёт все по очереди</dd></div>
-      <div><dt>ПКМ</dt><dd>прицел ПГО-7</dd></div>
+      <div><dt>ПКМ</dt><dd>прицел: оптика или мушка</dd></div>
       <div><dt>Пробел</dt><dd>прыжок, C присесть; в полёте вверх и вниз</dd></div>
       <div><dt>T</dt><dd>замедлить время</dd></div>
       <div><dt>V</dt><dd>свободный полёт</dd></div>
