@@ -686,7 +686,7 @@ class Game {
 
   /** Ночью свободные от пожара лампы светят за фонарик и ближайшие фонари: новых источников не заводим, они дороги. */
   lampLights(cam) {
-    const W = this.env.weather; W.U.uCam.value.copy(cam.position); const L = this.fire.lights, k = LAMP.value, c = cam.position; if (MOOD.lamp < 0.5) { if (this.lamped) { this.lamped = false; for (const l of L) l.distance = 8.5; } return; }
+    const W = this.env.weather; W.U.uCam.value.copy(cam.position); W.follow(cam.position.x, cam.position.z); const L = this.fire.lights, k = LAMP.value, c = cam.position; if (MOOD.lamp < 0.5) { if (this.lamped) { this.lamped = false; for (const l of L) l.distance = 8.5; } return; }
     this.lamped = true; const free = L.filter((l) => l.intensity < 0.4 || l.userData.lamp); for (const l of L) { l.userData.lamp = false; if (!free.includes(l)) l.distance = 8.5; }
     if (MOOD.time === 2 && this.playing && free.length) { const l = free.shift(), d = this.dir.set(0, 0, -1).applyQuaternion(cam.quaternion); l.userData.lamp = true; l.position.copy(c).addScaledVector(d, 1.1); l.position.y += 0.15; l.intensity = 5; l.distance = 17; l.color.setRGB(1, 0.94, 0.82); }
     if ((this.lampT = (this.lampT ?? 0) - 1) < 0) { this.lampT = 20; this.lampP = this.env.street.lamps.filter((o) => !o.state && Math.abs(o.x - c.x) < 45 && Math.abs(o.z - c.z) < 45).map((o) => this.env.street.headAt(o)).sort((a, b) => Math.hypot(a[0] - c.x, a[2] - c.z) - Math.hypot(b[0] - c.x, b[2] - c.z)).slice(0, 3); }

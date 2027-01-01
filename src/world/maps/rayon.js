@@ -11,8 +11,10 @@ const TEXT = { atb: ['СУПЕРМАРКЕТ', '#1f6a3a'], w27: ['ПРОДУКТ
 const P = 0.42, WINGS = [[0, 42.4, 20.35, 34.93, 'x', P], [42.4, 66.75, 23.77, 39.39, 'x', P], [26.92, 72.65, -8.99, 3.47, 'x', P], [32.51, 42.4, -2.76, 27.64, 'z', P], [61.6, 72.65, -33.01, -2.76, 'z', P], [56.29, 97.65, -39.39, -26.63, 'x', P], [66.75, 97.65, 3.47, 34.93, 'x', 0.23], [91.88, 97.65, -33.01, -19.44, 'z', P]];
 const CIVICS = LOW.map(([id, look, floors, x, z, yaw, xs, zs, plan], i) => { const h = xs.at(-1) / 2; return { type: 'civic', id, look, floors, c: [x, z], pos: [x - h * Math.cos(yaw), 0, z + h * Math.sin(yaw)], yaw, xs, zs, plan, seed: 20 + i, name: NAMES[look], wings: id === 'school' ? WINGS : null, text: TEXT[id]?.[0], bg: TEXT[id]?.[1] }; });
 
-const ROADS = STREETS.map(([w, pts]) => ({ w, pts, main: w > 6 })), LOTS = ROWS.map(([x, z, yaw, n]) => ({ c: [x, z], yaw, n })), RINKS = FIELDS.map(([x, z, yaw]) => ({ c: [x, z], yaw, hx: 9.5, hz: 4.9 }));
-const PLAYS = YARDS.filter(([x, z]) => !RINKS.some(({ c }) => Math.hypot(c[0] - x, c[1] - z) < 13));
+const ROADS = STREETS.map(([w, pts]) => ({ w, pts, main: w > 6 })), // двор между двумя длинными домами: слева и справа парковки в два ряда, в середине детская площадка
+  YARD = [-267, -133, 174, 217], inYard = (x, z) => x > YARD[0] && x < YARD[1] && z > YARD[2] && z < YARD[3], APRON = [[-250, 196.8, 15.4, 18, 0], [-148.4, 196, 14, 18.2, 0]],
+  LOTS = [...ROWS.map(([x, z, yaw, n]) => ({ c: [x, z], yaw, n })), ...[[-250, 182.4, 12], [-250, 211.4, 12], [-148.6, 181.4, 10], [-148.6, 210.6, 10]].map(([x, z, n]) => ({ c: [x, z], yaw: 0, n }))], RINKS = FIELDS.map(([x, z, yaw]) => ({ c: [x, z], yaw, hx: 9.5, hz: 4.9 }));
+const PLAYS = [...YARDS.filter(([x, z]) => !inYard(x, z)), [-224, 188.5, 0], [-207.5, 203.5, 0.2], [-191, 188, -0.15], [-174, 203.5, 0.1], [-174.5, 186, 3.1], [-224.5, 204.5, 2.9]].filter(([x, z]) => !RINKS.some(({ c }) => Math.hypot(c[0] - x, c[1] - z) < 13));
 const cottage = ([x, z]) => (x > 95 && z > 60) || (x > -72 && x < 0 && z > 180), COTTAGES = HOUSES.filter(cottage).map(([x, z, a], i) => [x, z, a, i % 4]);
 const inRow = (x, z) => LOTS.some((l) => Math.hypot(l.c[0] - x, l.c[1] - z) < l.n * 1.4 + 2), HUTS = { tp: [...HOUSES.filter((h) => !cottage(h)), ...SMALL.filter((s) => s[3] > 4.5 && s[3] < 9)].filter(([x, z]) => !inRow(x, z)).map(([x, z, a]) => [x, z, a]), stop: STOPS.map(([x, z, a]) => [x, z, a]) };
 const beside = (i, du, text, bg) => { const [x, z, a] = STOPS[i]; return [x + du * Math.cos(a), z - du * Math.sin(a), a, text, bg]; };
@@ -68,6 +70,6 @@ const RIDES = big.flatMap(([i, l], k) => [M(i, 1, l * 0.2, 9 - k * 0.5, 0xd8d6cf
 export const RAYON = {
   id: 'rayon', title: 'Бровары', about: 'Район по настоящей карте: высотки, дворы, школа, магазины, частный сектор и парк', card: 'rayon.webp', curve: false,
   span: 848, paper: 3072, marks: 2048, half: [412, 384], near: [418, 418], dig: [-416, -384, 104, 96], reach: 2400, band: 760, wake: 30, haze: 0.6,
-  SITES, CIVICS, PADS, ROADS, LOTS, PLAYS, RINKS, GARAGES, HUTS, KIOSKS, SHOPS: [], MARKET: null, FACTORY: null, COTTAGES, FAR: [], HORIZON: [], APRON: [], TRAILS, BEDS: [], CARS: [], RIDES, LINES: [], finish, grove, around,
+  SITES, CIVICS, PADS, ROADS, LOTS, PLAYS, RINKS, GARAGES, HUTS, KIOSKS, SHOPS: [], MARKET: null, FACTORY: null, COTTAGES, FAR: [], HORIZON: [], APRON, TRAILS, BEDS: [], CARS: [], RIDES, LINES: [], finish, grove, around,
   SPAWN: [-262, 0, 46], SPAWN_YAW: -1.2, VIEW: [[-262, 3, 46], [-230, 10, 34]],
 };

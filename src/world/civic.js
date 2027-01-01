@@ -12,7 +12,7 @@ const LOOK = {
   school: { H: 3.5, win: [2.0, 2.05, 0.85, 2.9], skin: { ...BRICK, tint: 0xc9ccca }, band: 0x7c8488, room: 'class', open: 0.16 },
   kinder: { H: 3.1, win: [1.9, 1.6, 0.8, 2.9], skin: { ...BRICK, front: L.MOSAIC, tint: 0xf2e4c0 }, band: 0x5f9a8a, room: 'play', open: 0.16 },
   office: { H: 3.1, win: [1.7, 1.6, 0.85, 2.9], skin: { ...BRICK, tint: 0xe9dfca }, band: 0x6a7a8a, room: 'desk', open: 0.2 },
-  boiler: { H: 4.4, win: [1.5, 1.9, 1.1, 3.1], skin: { ...BRICK, tint: 0xfbf9f2 }, band: 0x9a9c98, room: 'plant', open: 1 },
+  boiler: { H: 3.8, win: [1.5, 1.9, 1.1, 3.1], skin: { ...BRICK, tint: 0xfbf9f2 }, band: 0x9a9c98, room: 'plant', open: 1 },
   mart: { H: 4.3, win: [2.1, 1.3, 1.6, 3.1], skin: { ...BRICK, front: L.SHEET, tint: 0xe6e8e6, dens: 1100 }, band: 0xc23a2c, room: 'shop', open: 1, glass: true },
   gym: { H: 7.4, win: [2.2, 2.2, 4.2, 3.1], skin: { ...BRICK, tint: 0xe8dcc4 }, band: 0xa8503a, room: 'gym', open: 1 },
 };
@@ -32,7 +32,7 @@ export function* planCivic(o) {
   // ---------------------------------------------------------------- где лестницы и входы
   const stairs = new Map(), at = (i, j) => i * 100 + j;
   if (floors > 1) for (const far of [34, 18, 0]) { if (stairs.size) break; for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) {
-    if (!In(i, j) || X[i + 1] - X[i] < 4 || Z[j + 1] - Z[j] < 5.1) continue; const s = In(i, j - 1) ? 1 : In(i, j + 1) ? -1 : 0; if (!s || In(i, j + s)) continue; // дверь на площадку с одной стороны, окно с другой
+    if (!In(i, j) || X[i + 1] - X[i] < 4 || Z[j + 1] - Z[j] < 4.6) continue; const s = In(i, j - 1) ? 1 : In(i, j + 1) ? -1 : 0; if (!s || In(i, j + s)) continue; // дверь на площадку с одной стороны, окно с другой
     if ([...stairs.values()].every((q) => Math.hypot(X[q.i] - X[i], Z[q.j] - Z[j]) > far)) stairs.set(at(i, j), { i, j, s });
   } }
   const faces = []; for (let i = 0; i < nx; i++) for (let j = 0; j < nz; j++) if (In(i, j)) for (const s of [1, -1]) if (!In(i, j + s) && !stairs.has(at(i, j)) && X[i + 1] - X[i] > 4) faces.push([i, j, s, (s > 0 ? Z[j + 1] : -Z[j]) * 3 - Math.abs((X[i] + X[i + 1]) / 2 - len / 2) + (s > 0 ? 400 : 0)]);
@@ -81,7 +81,7 @@ export function* planCivic(o) {
   }
   /** Два марша и промежуточная площадка от этажа f до следующего. */
   function flights({ s }, f, a, b, z0, z1) {
-    const y = y0(f), rise = ((f + 1) * H - y) / 2, N = 11, run = 0.28 * N, q0 = Math.min(1.5, (z1 - z0) - run - 1.1), at = (q) => (s > 0 ? z0 + q : z1 - q), x0 = a + TI / 2, x1 = b - TI / 2, w = (x1 - x0 - 0.24) / 2, land = { front: L.CONCRETE, tint: 0xb9a99a }, two = (p, q) => [Math.min(at(p), at(q)), Math.max(at(p), at(q))];
+    const y = y0(f), rise = ((f + 1) * H - y) / 2, N = 11, tight = z1 - z0 < 5.1, run = (tight ? 0.25 : 0.28) * N, q0 = Math.min(1.5, z1 - z0 - run - (tight ? 1 : 1.1)), at = (q) => (s > 0 ? z0 + q : z1 - q), x0 = a + TI / 2, x1 = b - TI / 2, w = (x1 - x0 - 0.24) / 2, land = { front: L.CONCRETE, tint: 0xb9a99a }, two = (p, q) => [Math.min(at(p), at(q)), Math.max(at(p), at(q))];
     K.slab(x0, x1, ...two(0, q0), (f + 1) * H, TS, land); K.slab(x0, x1, ...two(q0 + run, z1 - z0), y + rise, TS, land);
     const go = (c, from, dir, y1) => { const P = [], d = run / N, r = rise / N; for (let k = 0; k < N; k++) P.push([k * d, k * r - 0.16, (k + 1) * d, (k + 1) * r - 0.16, (k + 1) * d, (k + 1) * r, k * d, (k + 1) * r]); return B.add({ kind: 'flight', o: [c, y1, from], u: [0, 0, dir], v: [0, 1, 0], n: [-dir, 0, 0], t: w, w: 0, h: 0, polys: P, front: L.CONCRETE, back: L.CONCRETE, side: L.CONCRETE, core: L.CORE, dens: 2400, jointK: 2 }); };
     const A = go(x0 + w / 2, at(q0), s, y); go(x1 - w / 2, at(q0 + run), -s, y + rise); const g = []; for (let k = 0; k <= 6; k++) g.push([x0 + w + 0.05, y + (rise * k) / 6 + 0.45, at(q0 + (run * k) / 6), 0.03, 0.95, 0.03, L.METAL, 0x4c5a55]); for (let k = 0; k < 14; k++) g.push([x0 + w + 0.05, y + (rise * (k + 0.5)) / 14 + 0.94, at(q0 + (run * (k + 0.5)) / 14), 0.05, rise / 14 + 0.04, run / 14 + 0.01, L.WOOD, 0x6e3b26]);

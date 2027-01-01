@@ -144,7 +144,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         gVis *= mix(.72, 1., tn.b);
         if (uSnow > .5 && vUp > .5 && vKind < 2.5) { // снег лежит на крыше, козырьках и отливах, но не на изломах
           float sn = smoothstep(.55, .85, vUp)*smoothstep(.55, .9, gVis)*(1. - soot)*(1. - raw)*smoothstep(.25, .45, fine + gVis*.2); col = mix(col, vec3(.80,.84,.90), sn); rgh = mix(rgh, .8, sn); }
-        if (uLamp > 0. && inner || uLamp > 0. && (li == 9 || li >= 12)) { // вечером в комнатах горит свет
+        if (uLamp > 0. && inner || uLamp > 0. && (li == 9 || li >= 12 && li != 18)) { // вечером в комнатах горит свет; профлист бывает только снаружи
           float s = mod(vRest.x, 15.4), rm = s < 3.2 ? 0. : s < 6.4 ? 1. : s < 9. ? 2. : s < 12.2 ? 3. : 4., fl = floor((vRest.y - 1.05 + .1)/2.7);
           float on = li == 8 ? .8 : step(.42, h2(vec2(rm + floor(vRest.x/15.4)*5. + uBrick*50. + step(0., vRest.z)*17., fl*7. + 3.)));
           float hc = fract((vRest.y - 1.05)/2.7); gGlow += col*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*(1. - soot)*(.35 + .65*hc)*1.15; }
@@ -201,7 +201,7 @@ export class BuildingView {
   *raise(scene) {
     const { b } = this, first = []; let n = 0; yield* this.volume.fill();
     for (const el of [...b.elements].sort((p, q) => p.sec - q.sec)) { first.push([el, elementMesh(el)]); if (++n % 24 === 0) yield; }
-    this.batch = new Batch(scene, this.material, Math.round(first.reduce((s, [, d]) => s + d.count, 0) * (b.small ? 1.25 : 1.2) + b.props.length * 330), b.small ? 24000 : undefined); this.batch.show(this.on); yield;
+    const box = (s, d) => s + d.boxes.length * 36, want = Math.round((first.reduce((s, [, d]) => s + d.count, 0) + b.props.reduce(box, 0)) * 1.2); this.batch = new Batch(scene, this.material, want, b.small ? 24000 : Math.max(48000, Math.round(want * 0.2)), first.length + b.props.length); this.batch.show(this.on); yield;
     for (const [el, d] of first) { this.element(el, d); if (++n % 24 === 0) yield; }
     this.volume.dirty.clear(); this.buildGlass(scene);
   }

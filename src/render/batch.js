@@ -81,10 +81,11 @@ class Page extends THREE.BatchedMesh {
 }
 
 export class Batch {
-  constructor(scene, material, first, step = PAGE) {
+  /** first — сколько вершин ждём сразу, many — сколько кусков: на страницу их влезает INST, поэтому большой дом сразу делим на страницы. */
+  constructor(scene, material, first, step = PAGE, many = 0) {
     this.scene = scene; this.material = material; this.pages = []; this.step = step; this.on = true;
     this.v4 = new THREE.Vector4();
-    this.page(Math.max(step, first));
+    this.page(Math.max(step, Math.round(many > INST ? (first * INST) / many : first)));
   }
 
   page(size) {
