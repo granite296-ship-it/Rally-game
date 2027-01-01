@@ -223,7 +223,7 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
     Q.papers(o, 60, [0, 10, 0]); Q.wool(o, 90, up, { spread: 3, fan: 9, size: 0.2 }); Q.rods(o, 26, [0, 8, 0], 2.5); Q.feathers(o, 50, [0, 8, 0]);
     Q.curls(o, 24, up, L.WALLPAPER_A, 0xe8dcc0, 0.3, 3, 8);
     Q.unsettle(p.x, p.y, p.z, 15 * k, 9 * k);
-    if (!many) g.hold = 0.55; // доля секунды, когда время словно вязнет: видно, как раскрывается взрыв
+    if (!many) g.hold = 0.18; // доля секунды, когда время словно вязнет: видно, как раскрывается взрыв
   }
 
   clear() { for (const b of this.list) if (b.mesh) this.g.scene.remove(b.mesh); for (const j of this.jets) if (j.m) this.g.scene.remove(j.m); this.fire.length = this.jets.length = this.list.length = this.comets.length = this.shells.length = this.queue.length = 0; for (const k in this.pools) this.pools[k].count = 0; this.spot.visible = false; }

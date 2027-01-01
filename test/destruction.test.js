@@ -47,7 +47,7 @@ for (const type of ['panel', 'brick']) {
     run(4);
     const left = mass(B.standing()) / total;
     assert.ok(left > 0.93 && left < 1, `осталось ${left}`);
-    assert.ok(D.clusters.size > 5);
+    assert.ok(D.clusters.size + D.ghosts.length > 5); // и подвижные, и уже улёгшиеся куски
   });
 }
 

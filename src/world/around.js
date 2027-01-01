@@ -2,6 +2,7 @@
 // а окна, швы панелей и балконы рисует видеочип. Дома собраны в куски по 300 м: что не в кадре, то не рисуется.
 
 import * as THREE from 'three';
+import { pocked } from '../render/pocks.js';
 import { makeRng } from '../core/math.js';
 import { SNOW } from '../render/mood.js';
 
@@ -69,12 +70,14 @@ export class Around {
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(roughness,.16,gWin);')
         .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance+=mix(vec3(1.,.62,.28),vec3(.9,.86,.72),fract(gHue*31.))*gWin*gOn*(.22+1.35*uV.y);');
     };
-    return m;
+    return pocked(m);
   }
 
   /** Запомнить волну: шейдер гасит окна, до которых она достала. Помнит шесть самых сильных. */
-  gust(p, r) { const B = WAVES.value; let k = 0; for (let i = 0; i < 6; i++) { if (Math.hypot(B[i].x - p.x, B[i].y - p.z) < 12 && B[i].z > 1) { B[i].z = Math.max(B[i].z, r); return; } if (B[i].z < B[k].z) k = i; } if (r > B[k].z) B[k].set(p.x, p.z, r); }
-  mend() { for (const b of WAVES.value) b.z = 0; }
+  gust(p, r) { const B = WAVES.value, G = this.goal ??= [0, 0, 0, 0, 0, 0]; let k = 0; for (let i = 0; i < 6; i++) { if (Math.hypot(B[i].x - p.x, B[i].y - p.z) < 12 && G[i] > 1) { G[i] = Math.max(G[i], r); return; } if (G[i] < G[k]) k = i; } if (r > G[k]) { G[k] = r; B[k].set(p.x, p.z, 0.5); } }
+  /** Волна бежит по дальним домам: стёкла гаснут рядами. */
+  spread(dt) { if (this.goal) WAVES.value.forEach((b, i) => { if (b.z < this.goal[i]) b.z = Math.min(this.goal[i], b.z + 120 * dt); }); }
+  mend() { this.goal = null; for (const b of WAVES.value) b.z = 0; }
 
   /** Ближайшая стена не дальше r от точки: { p, yaw } или null. */
   hit(p, r) {

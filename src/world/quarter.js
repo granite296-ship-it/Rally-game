@@ -2,6 +2,7 @@
 // Дома окраины не рушатся, зато у них вылетают стёкла, гаснет свет и остаются следы попаданий. Остальное ломается.
 
 import * as THREE from 'three';
+import { pocked } from '../render/pocks.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { boxesMesh } from '../destruction/geometry.js';
 import { toBufferGeometry } from '../render/batch.js';
@@ -10,6 +11,7 @@ import { makeRng, clamp } from '../core/math.js';
 import { LAYERS, L } from './layers.js';
 import { MAP, FAR, ROADS, LOTS, BAY, PLAYS, RINKS, HUTS, KIOSKS, MARKET, FACTORY, COTTAGES, SHOPS, DOORS, LINES, SITES, ZEBRAS, SIGNS, ADS, at, toRoad, inLot, inApron, solid } from './plan.js';
 import { Around } from './around.js';
+import { ripple } from '../blast.js';
 import { Herd } from '../render/herd.js';
 
 const H = 2.7, BASE = 1.05, geo = (b) => toBufferGeometry(boxesMesh(b)), WOODY = 0xb98a58;
@@ -28,7 +30,7 @@ export function surf(tex) {
       .replace('#include <normal_fragment_maps>', '{ vec3 q0=dFdx(-vViewPosition), q1=dFdy(-vViewPosition); vec2 s0=dFdx(tc.xy), s1=dFdy(tc.xy); vec3 a=cross(q1,normal), b=cross(normal,q0); vec3 T=a*s0.x+b*s1.x, B=a*s0.y+b*s1.y; float dt=max(dot(T,T),dot(B,B)); float sc=dt==0.?0.:inversesqrt(dt); vec2 nn=gTN.xy*2.-1.; normal=normalize(T*sc*nn.x+B*sc*nn.y+normal*max(.3,1.-dot(nn,nn)*.5)); }');
   };
   m.customProgramCacheKey = () => 'surf';
-  return dusty(m);
+  return pocked(dusty(m));
 }
 
 /** Дом второго ряда: [коробки, окна [x, y, z, w, h, сторона]]. */
@@ -86,7 +88,7 @@ export class Quarter {
 
   light(k, lamp) { this.uV.value.set(k, lamp); this.signMat.emissiveIntensity = k * (0.1 + 1.25 * lamp); }
   /** Волна выбивает стёкла и здесь: чем дальше, тем реже. */
-  shake(r, p) { const A = this.aG; let hit = false; this.win.forEach(([x, z], i) => { const d = Math.hypot(x - p.x, z - p.z); if (d < r && !A.getY(i) && Math.random() > (d / r) ** 1.6) { A.setY(i, 1); hit = true; } }); if (hit) A.needsUpdate = true; if (r > 60) this.around?.gust(p, r); }
+  shake(r, p, when) { const A = this.aG, rows = new Map(); this.win.forEach(([x, z], i) => { const d = Math.hypot(x - p.x, z - p.z); if (d < r && !A.getY(i) && Math.random() > (d / r) ** 1.6) { const k = Math.floor(d / 8), a = rows.get(k); if (a) a.push(i); else rows.set(k, [i]); } }); for (const [k, a] of rows) when(ripple(k * 8), () => { for (const i of a) A.setY(i, 1); A.needsUpdate = true; }); if (r > 60) this.around?.gust(p, r); }
   reset() { const A = this.aG; for (let i = 0; i < A.count; i++) A.setY(i, 0); A.needsUpdate = true; this.around?.mend(); this.nd = 0; this.dec.count = 0; this.mend(); for (const l of this.span) for (const w of l) w.visible = true; }
 
   // ---------------------------------------------------------------- след попадания на доме, который не рушится

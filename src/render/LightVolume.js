@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { pointInPoly } from '../destruction/poly.js';
-import { hash } from '../core/math.js';
+import { clamp, hash } from '../core/math.js';
 
 const H = 0.5, SH = 0.25, BOUNCE = 0.78;
 const TONE = Uint8Array.from({ length: 1024 }, (_, i) => Math.min(255, (0.04 + 0.96 * Math.pow(i / 1023, 0.62)) * 255));
@@ -146,19 +146,29 @@ export class LightVolume {
   }
 
   /** Закоптить (ch 0) или отбить отделку (ch 1) вокруг точки p (координаты здания), r — радиус, k — сила. */
-  burn(p, r, k = 1, ch = 0, part = 0, of = 1) { // part из of — только часть слоёв: большой взрыв коптит в несколько приёмов
+  burn(p, r, k = 1, ch = 0, part = 0, of = 1, hide = false) { // part из of — только часть слоёв: большой взрыв коптит в несколько приёмов; hide — горит внутри: фасад лишь чуть темнеет, сильнее над окном
     const [nx, ny, nz] = this.sn, R = Math.ceil(r / SH) + 1, c = p.map((v, q) => (v - this.min[q]) / SH - 0.5), S = this.soot, A = k * 210;
     const x0 = Math.max(0, Math.floor(c[0] - R)), x1 = Math.min(nx - 1, c[0] + R), y0 = Math.max(0, Math.floor(c[1] - R)), y1 = Math.min(ny - 1, c[1] + R), zl = c[2] - R, zh = (R * 2 + 1) / of, z0 = Math.max(0, Math.floor(zl + zh * part)), z1 = Math.min(nz - 1, part === of - 1 ? c[2] + R : Math.floor(zl + zh * (part + 1)) - 1);
-    const iq = (SH * SH) / (r * r);
+    const iq = (SH * SH) / (r * r), { len, depth, TE = 0.3 } = this.b.size, M = this.min, zo = (z) => Math.abs(M[2] + (z + 0.5) * SH) > depth + TE, xa = (-TE - M[0]) / SH - 0.5, xb = (len + TE - M[0]) / SH - 0.5; // откосы окон ещё чернеют, фасад уже нет
     for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
       const e = ((y - c[1]) ** 2 + (z - c[2]) ** 2) * iq; if (e >= 1) continue; // строка целиком вне шара
       const w = Math.sqrt((1 - e) / iq), a = Math.max(x0, Math.ceil(c[0] - w)), b = Math.min(x1, c[0] + w), o = (z * ny + y) * nx, h = (y * 71 + z * 263) | 0;
+      if (hide) { // снаружи копоть не набирается выше лёгкой дымки
+        const top = 22 + 56 * clamp((y - c[1]) * SH / 0.9, 0, 1), far = zo(z), yard = this.b.outer;
+        for (let x = a; x <= b; x++) { const dx = x - c[0], i = (o + x) * 2 + ch, add = (1 - e - dx * dx * iq) * NOISE[(h + x * 31) & 4095] * A; if (far || x < xa || x > xb || (yard && this.open(x, y, z))) { if (S[i] < top) S[i] = Math.min(top, S[i] + add * 0.5); } else S[i] = Math.min(255, S[i] + add); }
+        continue;
+      }
       for (let x = a; x <= b; x++) { const dx = x - c[0], i = (o + x) * 2 + ch; S[i] = Math.min(255, S[i] + (1 - e - dx * dx * iq) * NOISE[(h + x * 31) & 4095] * A); }
     }
     if (x1 < x0 || y1 < y0 || z1 < z0) return;
     const B = this.box, a = B.min, b = B.max; a.x = Math.min(a.x, x0); a.y = Math.min(a.y, y0); a.z = Math.min(a.z, z0); b.x = Math.max(b.x, Math.floor(x1) + 1); b.y = Math.max(b.y, Math.floor(y1) + 1); b.z = Math.max(b.z, Math.floor(z1) + 1);
     this.sootDirty = true;
   }
+
+  /** Под открытым небом ли эта ячейка копоти: у дома сложной формы двор попадает в его габариты. */
+  open(x, y, z) { const n = this.n, i = Math.floor((x + 0.5) * SH / H), j = Math.floor((y + 0.5) * SH / H), k = Math.floor((z + 0.5) * SH / H); return i < 0 || j < 0 || k < 0 || i >= n[0] || j >= n[1] || k >= n[2] || this.out[(k * n[1] + j) * n[0] + i] > 165; }
+  /** Точка (координаты здания) внутри дома; m — сколько метров снаружи ещё считать домом: рама стоит в толще стены, балкон висит на ней. */
+  within(p, m = 0) { const { len, depth, roof } = this.b.size; return p[0] > -m && p[0] < len + m && Math.abs(p[2]) < depth + m && p[1] < (roof ?? 1e9) + m && (m > 0 || !this.b.outer || this.sample(p) <= 0.65); }
 
   uniforms() {
     const inv = (n, h) => new THREE.Vector3(1 / (n[0] * h), 1 / (n[1] * h), 1 / (n[2] * h));

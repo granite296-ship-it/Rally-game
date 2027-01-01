@@ -1,6 +1,7 @@
 // Двор: земля со сплат-картой, трава, деревья, фонари, лавки, машины, дальние дома.
 
 import * as THREE from 'three';
+import { pocked } from '../render/pocks.js';
 import { Terrain } from './terrain.js';
 import { Birds } from './birds.js';
 import { GUST, WAVE, DUSTY, gust } from '../render/gust.js';
@@ -13,6 +14,7 @@ import { makeRng, lerp, hash, clamp } from '../core/math.js';
 import { DEEP, LAYERS, L } from './layers.js';
 import { DELVE, RELIEF } from '../render/relief.js';
 import { Street } from './street.js';
+import { surge } from '../blast.js';
 import { Vehicles } from './vehicles.js';
 
 const TALL = Math.sqrt(MAP.band / 290); // полоса леса на горизонте тем выше, чем она дальше
@@ -25,6 +27,7 @@ const LIE = `#include <project_vertex>
 
 export class Environment {
   constructor({ scene, tex, RAPIER, world, mirror }) {
+    this.surf = []; // дела, которые ждут прихода взрывной волны
     this.mirror = mirror;
     this.scene = scene; this.R = RAPIER; this.world = world; this.tex = tex;
     this.rng = makeRng(77);
@@ -187,14 +190,15 @@ export class Environment {
           if (color.b<.104 && (color.r-.55)/.3<aBare) transformed=vec3(0.,-3.,0.); }
         #endif`);
     };
-    // породы: две берёзы, клён, липа, тополь, ель. Вблизи ветви подробные, издали — ствол, крупные сучья и редкие карточки
+    for (const mat of mats) pocked(mat); // ствол у взрыва посечён
+    // породы: две берёзы, клён, липа, тополь, ель. Вблизи ветви подробные, дальше 20 м без тонких прутиков, издали — ствол, крупные сучья и редкие карточки
     const KIND = [[1, true], [2, true], [3, false], [4, false], [6, false], [8, false, true]], spots = this.forest(R), m = new THREE.Matrix4();
     this.leafMat = this.foliage(0); this.firMat = this.foliage(1); this.copses = [];
     KIND.forEach(([seed, birch, fir], k) => {
       const list = spots.filter((s) => s[2] === k), n = list.length; if (!n) return;
       const geo = fir ? new THREE.CylinderGeometry(0.03, 0.17, 9, 7).translate(0, 4.5, 0) : this.treeGeo(seed, birch, 4); if (fir) geo.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(geo.attributes.position.count * 3).fill(0.19), 3));
       const wood = mats[birch ? 0 : 1], leaf = fir ? this.firMat : this.leafMat, D = leaf.userData.depth, T = geo.userData.tips, crown = fir ? this.firGeo() : this.crownGeo(T, k, 400), far = fir ? this.firGeo(1.05) : this.crownGeo(T, k + 20, 84, 1, 2.3);
-      const herd = new Herd(this.scene, n, [{ to: 46, parts: [[geo, wood], [crown, leaf, D]] }, { to: 190, parts: [[fir ? geo : share(geo, geo.userData.bare), wood], [far, leaf, D]] }, ...(ROOMY > 2 ? [{ to: 430, parts: [[fir ? this.firGeo(2.1) : this.crownGeo(T, k + 40, 30, 1, 3.7), leaf]], cast: false }] : [])], { r: 4.5, extra: 'aBare' }); this.copses.push(herd);
+      const herd = new Herd(this.scene, n, [...(fir ? [] : [{ to: 20, parts: [[geo, wood], [crown, leaf, D]] }]), { to: 46, parts: [[fir ? geo : share(geo, geo.userData.mid), wood], [fir ? crown : share(crown), leaf, D]] }, { to: 190, parts: [[fir ? geo : share(geo, geo.userData.bare), wood], [far, leaf, D]] }, ...(ROOMY > 2 ? [{ to: 430, parts: [[fir ? this.firGeo(2.1) : this.crownGeo(T, k + 40, 30, 1, 3.7), leaf]], cast: false }] : [])], { r: 4.5, extra: 'aBare' }); this.copses.push(herd);
       list.forEach(([x, z, , tall], i) => {
         const s = R.range(0.82, 1.2), yaw = R() * 6.28, scale = new THREE.Vector3(s * (tall ? 0.62 : 1), s * (tall ? 1.35 : R.range(0.92, 1.1)), s * (tall ? 0.62 : 1)); herd.set(i, m.makeRotationY(yaw).scale(scale).setPosition(x, 0, z));
         this.street.tree({ herd, i, parts: [[geo, wood], [crown, leaf, D]], x, z, scale, fir, m4: m.clone(), q0: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) } });
@@ -287,7 +291,7 @@ export class Environment {
   power(k = this.volt ?? 1) { this.volt = k; LAMP.value = MOOD.lamp * k; this.lights.emissiveIntensity = (0.6 + 1.6 * MOOD.lamp) * k; this.quarter.light(k, MOOD.lamp); this.street.glow(MOOD.lamp * k); }
 
   treeGeo(seed, birch, top = 5) {
-    const tips = [], R = makeRng(seed * 991), pos = [], nor = [], uv = [], col = [], idx = [], bare = [];
+    const tips = [], R = makeRng(seed * 991), pos = [], nor = [], uv = [], col = [], idx = [], bare = [], mid = [];
     const up = new THREE.Vector3(0, 1, 0), d = new THREE.Vector3(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3();
     const tube = (p0, p1, r0, r1, sides, lvl, v0) => {
       d.subVectors(p1, p0).normalize(); a.crossVectors(d, Math.abs(d.y) > 0.9 ? c.set(1, 0, 0) : up).normalize(); b.crossVectors(d, a);
@@ -299,7 +303,7 @@ export class Environment {
         pos.push(q.x + nx * r, q.y + ny * r, q.z + nz * r); nor.push(nx, ny, nz);
         uv.push(i / sides, v0 + (e * L0) / 2.2); col.push(tone, tone * (birch ? 0.97 : 0.86), tone * (birch ? 0.93 : 0.74));
       }
-      for (let i = 0; i < sides; i++) { const s = base + i, t = s + sides + 1; idx.push(s, t, s + 1, s + 1, t, t + 1); if (lvl < 2 && (lvl < 1 || i % 2 === 0 || sides < 5)) bare.push(s, t, s + 1, s + 1, t, t + 1); }
+      for (let i = 0; i < sides; i++) { const s = base + i, t = s + sides + 1; idx.push(s, t, s + 1, s + 1, t, t + 1); if (lvl < 2 && (lvl < 1 || i % 2 === 0 || sides < 5)) bare.push(s, t, s + 1, s + 1, t, t + 1); if (lvl < 3) mid.push(s, t, s + 1, s + 1, t, t + 1); }
     };
     const leaf = (p) => {
       const s = R.range(0.016, 0.032), n = new THREE.Vector3(R() - 0.5, R() - 0.2, R() - 0.5).normalize(), base = pos.length / 3;
@@ -332,7 +336,7 @@ export class Environment {
     grow(new THREE.Vector3(0, -0.1, 0), new THREE.Vector3(0.03, 1, 0.02).normalize(), birch ? 11 : 9.5, birch ? 0.15 : 0.19, 0);
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(nor, 3));
-    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.userData.bare = new THREE.Uint32BufferAttribute(bare, 1); for (let i = tips.length - 1; i > 0; i--) { const j = R.int(i + 1);[tips[i], tips[j]] = [tips[j], tips[i]]; } g.userData.tips = tips;
+    g.setAttribute('uv', new THREE.Float32BufferAttribute(uv, 2)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.setIndex(idx); g.userData.bare = new THREE.Uint32BufferAttribute(bare, 1); g.userData.mid = new THREE.Uint32BufferAttribute(mid, 1); for (let i = tips.length - 1; i > 0; i--) { const j = R.int(i + 1);[tips[i], tips[j]] = [tips[j], tips[i]]; } g.userData.tips = tips;
     return g;
   }
 
@@ -431,10 +435,11 @@ export class Environment {
 
   /** Ударная волна по двору. k — масштаб боеприпаса. */
   blast(p, k, skip) {
-    this.cars.blast(p, k, skip); this.street.blast(p, k); gust(p, k > 2 ? Math.min(8, 1.7 * k) : 1.3 * k); this.birds.scare(p, 30 + 40 * k);
+    const when = (t, run) => (t < 0.01 ? run() : this.surf.push({ t, run })); p = { x: p.x, y: p.y, z: p.z };
+    this.cars.blast(p, k, skip, when); this.street.blast(p, k, when); gust(p, k > 2 ? Math.min(8, 1.7 * k) : 1.3 * k); this.birds.scare(p, 30 + 40 * k);
     const r = 5 + 6 * k; for (const o of this.street.items) { // листья сдувает
       if (o.kind !== 'tree' || o.state) continue; const d = Math.hypot(o.x - p.x, o.z - p.z); if (d > r) continue;
-      const A = o.herd.extra, was = A[o.i], now = Math.min(1, was + clamp(1.25 - d / r, 0.15, 1)); if (now - was > 0.05) { A[o.i] = now; o.herd.touch(); this.onLeaves?.(o, p, Math.round((now - was) * 70)); }
+      when(surge(d) + 0.05, () => { if (o.state) return; const A = o.herd.extra, was = A[o.i], now = Math.min(1, was + clamp(1.25 - d / r, 0.15, 1)); if (now - was > 0.05) { A[o.i] = now; o.herd.touch(); this.onLeaves?.(o, p, Math.round((now - was) * 70)); } });
     }
   }
   /** Тяжёлая бомба: в квартале моргает и гаснет свет, на всё вокруг садится пыль. */
@@ -442,12 +447,13 @@ export class Environment {
   havoc(k, p) { this.cut(); this.silt = Math.min(0.85, (this.silt || 0) + 0.34 * k); }
   /** На что-то во дворе упал обломок. */
   struck(handle, J, p) { return this.cars.struck(handle, J, p) || this.street.struck(handle, J, p); }
-  reset() { this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); for (const h of this.copses) { h.extra.fill(0); h.touch(); }
+  reset() { this.surf.length = 0; this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); for (const h of this.copses) { h.extra.fill(0); h.touch(); }
     this.land.clear(); if (this.mown) this.setGrass(this.grassCount); this.marks.fill(0); this.markDirty = true; this.cars.reset(); this.street.reset(); }
   sync() { const a = this.cars.sync(), b = this.street.sync(); return a || b; }
 
   update(dt) {
-    this.time.value += dt; this.cars.update(dt); WAVE.value.z += dt; this.birds.update(dt);
+    for (let i = this.surf.length - 1; i >= 0; i--) { const q = this.surf[i]; if ((q.t -= dt) <= 0) { this.surf.splice(i, 1); q.run(); } } // до кого дошла волна
+    this.quarter.around?.spread(dt); this.time.value += dt; this.cars.update(dt); WAVE.value.z += dt; this.birds.update(dt);
     DUSTY.value += ((this.silt || 0) - DUSTY.value) * Math.min(1, dt * 0.07);
     if (this.grid < 3) { this.grid += dt; this.power(this.grid > 1.6 ? 0 : Math.sin(this.grid * 31) + Math.sin(this.grid * 47) > 0.2 ? 1 : 0.1); }
     if (this.markDirty) { this.markDirty = false; const T = this.markTex, N = this.mN, a = this.markLo ?? 0, b = this.markHi ?? N - 1; T.clearUpdateRanges(); if (this.markLo !== undefined && a <= b) T.addUpdateRange(a * N * 2, (b - a + 1) * N * 2); T.needsUpdate = true; this.markLo = this.markHi = undefined; } // заливаем только тронутые строки

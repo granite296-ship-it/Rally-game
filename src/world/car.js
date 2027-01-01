@@ -2,6 +2,7 @@
 // Оси: x — вперёд, z — вбок, y — вверх от земли.
 
 import * as THREE from 'three';
+import { pocked } from '../render/pocks.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { RoundedBoxGeometry } from 'three/addons/geometries/RoundedBoxGeometry.js';
 import { lerp, hash, clamp } from '../core/math.js';
@@ -201,5 +202,5 @@ export function carPaint(color, tex, seed, state, only = 0) {
       .replace('#include <clearcoat_pars_fragment>', '#include <clearcoat_pars_fragment>')
       .replace('#include <lights_physical_fragment>', '#include <lights_physical_fragment>\nmaterial.clearcoat*=1.-gDirt*.9; material.clearcoatRoughness=mix(material.clearcoatRoughness,.6,gDirt*.5);');
   };
-  return m;
+  return pocked(m, 1);
 }

@@ -223,9 +223,37 @@ export class Building {
       for (const e of [J.a, J.b]) e.joints.splice(e.joints.indexOf(J), 1); return false;
     });
     for (const J of this.joints) if (J.a.soft && J.b) J.b.carry += J.a.mass / J.b.mass / J.a.joints.length;
-    for (const el of els) el.brace = this.held(el);
+    this.stiffen(); for (const el of els) el.brace = this.held(el);
     yield; yield* this.designJoints();
   }
+
+  /**
+   * Лестничная клетка — самое жёсткое место дома: марши, площадки и стены, на которых они лежат, связаны сваркой и держат друг друга.
+   * Помечаем их и усиливаем швы; взрыв и упавшие обломки тоже берут их хуже, см. DestructionWorld. Без этого одна выбитая стенка роняла все марши до первого этажа.
+   */
+  stiffen() {
+    const land = new Set(), all = new Set(), { len, depth } = this.size, front = (o) => o.outer === 'wall' || o.hi[0] < 0.35 || o.lo[0] > len - 0.35 || o.lo[2] > depth - 0.35 || o.hi[2] < 0.35 - depth, // фасад подъезда пробивается как везде
+      mate = (el, fn) => { for (const J of el.joints) { const o = J.a === el ? J.b : J.a; if (o) fn(o); } };
+    for (const el of this.elements) if (el.kind === 'flight') { all.add(el); mate(el, (o) => { if (o.kind === 'slab') land.add(o); }); }
+    for (const el of land) { all.add(el); mate(el, (o) => { if (o.kind === 'wall' && !o.soft && !front(o)) all.add(o); }); }
+    // стены клетки идут сплошным столбом от подвала до крыши: арматура проходит сквозь перекрытие, и оторванная квартирная плита не выбивает опору из-под верхних этажей
+    const made = new Map(), walls = this.elements.filter((el) => el.kind === 'wall' && !el.soft && !front(el)), ax = (el) => (Math.abs(el.n[0]) > 0.7 ? 2 : 0);
+    for (const el of all) if (el.kind === 'wall') for (const B of walls) {
+      const k = ax(el), m = 2 - k, gap = el.lo[1] - B.hi[1]; if (B === el || ax(B) !== k || gap < 0 || gap > 0.5 || Math.abs(el.pos[m] - B.pos[m]) > 0.12) continue;
+      const a = Math.max(el.lo[k], B.lo[k]), b = Math.min(el.hi[k], B.hi[k]); if (b - a < 0.3) continue; all.add(B);
+      const cnt = Math.max(1, Math.round((b - a) / 0.4)), ds = (b - a) / cnt;
+      for (let i = 0; i < cnt; i++) for (const r of [-0.25, 0.25]) {
+        const p = [0, el.lo[1] - gap / 2, 0]; p[k] = a + ds * (i + 0.5); p[m] = el.pos[m] + r * el.t; const up = el.toLocal([p[0], el.lo[1] + 0.03, p[2]]), dn = B.toLocal([p[0], B.hi[1] - 0.03, p[2]]), ca = el.locate(up[0], up[1]), cb = B.locate(dn[0], dn[1]);
+        if (ca && cb) this.weld(made, el, B, [0, -1, 0], k === 2 ? [0, 0, 1] : [1, 0, 0], el.t, ds, 2, p, ds * el.t / 2, ca, cb);
+      }
+    }
+    for (const el of all) { el.spine = true; el.S = scaleS(el.S, 18); el.full = 0; for (const c of el.cells) el.full += c.vol; }
+    this.core = [...all].filter((el) => el.kind === 'wall');
+    for (const J of this.joints) if (J.a.spine && (!J.b || J.b.spine)) J.k *= 24;
+  }
+
+  /** Какая доля стен лестничной клетки уцелела на высоте y. */
+  coreAt(y) { let a = 0, m = 0; for (const el of this.core) if (el.lo[1] - 0.2 <= y && el.hi[1] + 0.2 >= y) { m += el.full; for (const c of el.cells) if (!c.cluster) a += c.vol; } return m ? a / m : 1; }
 
   /** Сколько точек шва ещё держит элемент. */
   held(el) { let n = 0; for (const J of el.joints) if (!J.a.soft) for (const w of J.pts) if (w.ok && !w.ca.cluster && !w.cb?.cluster) n++; return n; }
@@ -335,7 +363,20 @@ export class Building {
   /** Граф для прочностного расчёта стоящей части здания. */
   graph() { const g = this.graphSteps(); for (;;) { const s = g.next(); if (s.done) return s.value; } }
   /** То же порциями: между yield можно показать кадр. Если дом за это время изменился, начинать надо заново. */
+  /** Соседние целые куски панели считаются одним жёстким блоком площадью до area. Через надорванные швы блок не растёт: там и порвётся. */
+  lumps(el, area, g, nodes) {
+    for (const c of el.cells) c._n = -1;
+    for (const c0 of el.cells) {
+      if (c0.cluster || c0._n >= 0) continue; const n = nodes.length, set = [c0]; let a = c0.vol / el.t; c0._n = n;
+      for (let i = 0; i < set.length && a < area; i++) for (const b of set[i].nb) { const o = b.a === set[i] ? b.b : b.a; if (b.broken || b.health < 0.25 || o.cluster || o._n >= 0 || a >= area) continue; const q = o.vol / el.t; if (a + q > area * 1.25) continue; o._n = n; a += q; set.push(o); }
+      if (set.length === 1) { nodes.push({ g, pos: c0.pos, load: c0.mass * el.carry * GRAV + c0.extra, get sol() { return c0.sol; }, set sol(v) { c0.sol = v; } }); continue; }
+      let m = 0, load = 0; const pos = [0, 0, 0]; for (const c of set) { m += c.mass; load += c.mass * el.carry * GRAV + c.extra; for (let k = 0; k < 3; k++) pos[k] += c.pos[k] * c.mass; } for (let k = 0; k < 3; k++) pos[k] /= m;
+      nodes.push({ g, pos, load, get sol() { return c0.sol; }, set sol(v) { for (const c of set) c.sol = v; } });
+    }
+  }
   *graphSteps() {
+    let bits = 0; for (const el of this.elements) if (!el.pristine && !el.soft) bits += el.cells.size;
+    const lump = bits < 700 ? 0 : clamp(0.3 + (bits - 700) / 1800, 0.3, 1.9); // м²: чем сильнее избит дом, тем крупнее считаем — иначе расчёт отстаёт от обвала на секунды
     const nodes = [], bonds = []; let tick = 0, id = 0; // id — номер битой панели: её куски решатель держит отдельно от целых
     for (const el of this.elements) {
       el._n = -1; id++; if (el.soft) continue;
@@ -346,7 +387,8 @@ export class Building {
         if (!first || first.cluster) continue;
         el._n = nodes.length;
         nodes.push({ g: -1, pos: el.pos, load: el.mass * el.carry * GRAV + el.extra, get sol() { return el.sol; }, set sol(v) { el.sol = v; } });
-      } else for (const c of el.cells) {
+      } else if (lump) this.lumps(el, lump, id, nodes);
+      else for (const c of el.cells) {
         c._n = -1;
         if (c.cluster) continue;
         c._n = nodes.length;
@@ -382,7 +424,7 @@ export class Building {
           y1 = Math.max(y1, Math.abs(b) + dh / 2); y2 = Math.max(y2, Math.abs(a) + J.ds / 2);
         }
         if (J.hinge) { I1 *= 0.04; I2 *= 0.3; y1 *= 0.1; y2 *= 0.1; } // надорванный стык: опирает, но не защемляет
-        bonds.push({ i: g.i, j: g.j, c, n, t, A, I1, I2, y1, y2, S: J.S || (J.S = scaleS(STRENGTH.joint, J.k)), health: (J.health ?? 1) * Math.min(J.a.slim, J.b ? J.b.slim : 1), ref: g.pts, joint: J, tie: Math.abs(n[1]) < 0.7 });
+        bonds.push({ i: g.i, j: g.j, c, n, t, A, I1, I2, y1, y2, S: J.S || (J.S = scaleS(STRENGTH.joint, J.k)), health: (J.health ?? 1) * Math.min(J.a.slim, J.b ? J.b.slim : 1), ref: g.pts, joint: J, tie: Math.abs(n[1]) < 0.7, core: !!J.a.spine && (!J.b || !!J.b.spine) });
       }
     }
     for (const el of this.elements) {
@@ -390,14 +432,14 @@ export class Building {
       for (const c of el.cells) {
         if (c.cluster) continue;
         for (const b of c.nb) {
-          if (b.a !== c || b.broken || b.b.cluster) continue;
+          if (b.a !== c || b.broken || b.b.cluster || c._n === b.b._n) continue;
           const A = b.len * el.t;
           const t = [0, 1, 2].map((k) => el.u[k] * b.ux + el.v[k] * b.uy);
           const n = [0, 1, 2].map((k) => el.u[k] * b.uy - el.v[k] * b.ux);
           bonds.push({
             i: c._n, j: b.b._n, c: el.toRest(b.x, b.y), n, t, A,
             I1: A * el.t * el.t / 12, I2: A * b.len * b.len / 12, y1: el.t / 2, y2: b.len / 2,
-            S: el.S, health: b.health * el.slim, ref: b, joint: null,
+            S: el.S, health: b.health * el.slim, ref: b, joint: null, core: !!el.spine,
           });
         }
       }

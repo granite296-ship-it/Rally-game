@@ -1,4 +1,6 @@
 // Мелочь: щебень, стекло, штукатурка, доски и щепа. Инстансы с баллистикой и отскоком по рейкасту.
+// Полёт рисует видеочип: процессор раз в четверть секунды говорит куску, откуда, куда и как быстро он летит и когда ударится,
+// а всё между этими точками считает шейдер. Поэтому тысячи крошек падают с настоящей скоростью, даже если кадр тяжёлый.
 // Предметы (рамы, двери, мебель, лавки) рассыпаются на куски своих же досок и листов — shatter().
 
 import * as THREE from 'three';
@@ -19,6 +21,31 @@ const ROCK = { concrete: [0.46, 0.445, 0.41], brick: [0.62, 0.53, 0.45] };
 const S = 10, PAGE = 1 << S, MASK = PAGE - 1, CELL = 2;
 const R1 = Math.random;
 const rr = (a, b) => a + (b - a) * R1();
+const SPAN = 0.36, LATE = 0.9, G0 = 9.81, NOW = { value: 0 }; // сколько секунд полёта считаем наперёд, сколько ещё можно лететь, если процессор опоздал
+
+/** Путь за t секунд с сопротивлением k: смещение или скорость по оси. g — ускорение по этой оси. */
+const gone = (v, k, t, g) => (k > 0.01 ? ((v - g / k) * (1 - Math.exp(-k * t)) + g * t) / k : v * t + (g / 2) * t * t);
+const fast = (v, k, t, g) => (k > 0.01 ? (v - g / k) * Math.exp(-k * t) + g / k : v + g * t);
+
+/** Научить материал полёту. aFly — скорость и когда вылетел (меньше нуля — лежит), aSpin — вращение, сопротивление и сколько лететь. */
+function airborne(mat) {
+  const was = mat.onBeforeCompile, key = mat.customProgramCacheKey(); mat.customProgramCacheKey = () => `${key}|air`;
+  mat.onBeforeCompile = (sh, r) => {
+    was?.call(mat, sh, r); sh.uniforms.uNow = NOW;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>
+      attribute vec4 aFly, aSpin; uniform float uNow; vec3 gOff = vec3(0.); vec4 gTurn = vec4(0., 1., 0., 0.);
+      vec3 whirl(vec3 v){ return v*cos(gTurn.w) + cross(gTurn.xyz, v)*sin(gTurn.w) + gTurn.xyz*dot(gTurn.xyz, v)*(1. - cos(gTurn.w)); }
+      void course(){ if (aFly.w < 0.) return; float e = floor(aSpin.w*.5), k = e*.125, t = clamp(uNow - aFly.w, 0., aSpin.w - e*2.), l = length(aSpin.xyz); vec3 g = vec3(0., -${G0}, 0.);
+        gOff = k > .01 ? ((aFly.xyz - g/k)*(1. - exp(-k*t)) + g*t)/k : aFly.xyz*t + .5*g*t*t; if (l > .01) gTurn = vec4(aSpin.xyz/l, l*t); }
+      vec3 flown(vec3 p){ vec3 c = instanceMatrix[3].xyz; return c + gOff + whirl(p - c); }`)
+      .replace('#include <defaultnormal_vertex>', 'course();\n#include <defaultnormal_vertex>\n#ifndef FLAT_SHADED\nif (gTurn.w > 0.) transformedNormal = mat3(viewMatrix)*whirl(transpose(mat3(viewMatrix))*transformedNormal);\n#endif')
+      .replace('#include <project_vertex>', 'vec4 mvPosition = instanceMatrix*vec4(transformed, 1.); mvPosition = modelViewMatrix*vec4(flown(mvPosition.xyz), 1.); gl_Position = projectionMatrix*mvPosition;')
+      .replace('#include <worldpos_vertex>', `#if defined( USE_ENVMAP ) || defined( DISTANCE ) || defined ( USE_SHADOWMAP ) || defined ( USE_TRANSMISSION ) || NUM_SPOT_LIGHT_COORDS > 0
+        vec4 worldPosition = modelMatrix*vec4(flown((instanceMatrix*vec4(transformed, 1.)).xyz), 1.);
+      #endif`);
+  };
+  return mat;
+}
 
 export class Rubble {
   constructor(scene, world, RAPIER, tex) {
@@ -90,22 +117,25 @@ export class Rubble {
       const o = g.toNonIndexed(); o.deleteAttribute('uv'); o.computeVertexNormals(); return o;
     };
     const defs = { block: [block(), skin], shard: [plate(7, 0.55), skin], concrete: [rock(0.75), stone], brick: [rock(0.7), stone], glass: [plate(4, 0.75, true), glass], piece: [new THREE.BoxGeometry(1, 1, 1), skin], flake: [plate(6, 0.55), skin], paper: [new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), skin], soft: [tuft(), skin], curl: [new THREE.PlaneGeometry(1, 1, 5, 7).rotateX(-Math.PI / 2), rag], rod: [bar(), skin] };
+    for (const m of [stone, skin, rag, glass]) airborne(m);
     for (const k in KINDS) {
       const d = KINDS[k], [geo, mat] = defs[k];
-      const P = this.pools[k] = { k, geo, mat, shadow: d.shadow, lays: mat === skin || mat === rag, drag: d.drag, pages: [], head: 0, items: [], flat: k === 'glass' || k === 'flake' || k === 'paper' || k === 'curl', flutter: d.flutter || 0, grip: d.grip ?? 0.62, life: d.life || 11 };
+      const P = this.pools[k] = { k, geo, mat, shadow: d.shadow, lays: mat === skin || mat === rag, drag: Math.round(d.drag * 8) / 8, pages: [], head: 0, items: [], flat: k === 'glass' || k === 'flake' || k === 'paper' || k === 'curl', flutter: d.flutter || 0, grip: d.grip ?? 0.62, life: d.life || 11 };
       this.page(P); // первая страница сразу, чтобы шейдер собрался до игры
     }
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.dq = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.s = new THREE.Vector3(); this.c = new THREE.Color(); this.e = new THREE.Euler();
     this.soot = () => 0; this.sky = () => 1; this.live = []; this.zones = []; this.touched = new Set(); this.floor = null; // floor(x, z) — высота земли: в воронке она ниже нуля
-    this.scan = { k: 0, i: 0 }; this.skip = undefined; // skip — тело игрока: об него крошка не останавливается
+    this.cols = new Map(); this.lag = 0; this.scan = { k: 0, i: 0 }; this.skip = undefined; // skip — тело игрока: об него крошка не останавливается
   }
 
   page(P) {
-    let g = P.geo; if (P.lays) { g = new THREE.BufferGeometry(); for (const n in P.geo.attributes) g.setAttribute(n, P.geo.attributes[n]); if (P.geo.index) g.setIndex(P.geo.index); g.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(PAGE * 2), 2)); }
+    const g = new THREE.BufferGeometry(), fly = new THREE.InstancedInterleavedBuffer(new Float32Array(PAGE * 8).fill(-1), 8); fly.setUsage(THREE.DynamicDrawUsage);
+    for (const n in P.geo.attributes) g.setAttribute(n, P.geo.attributes[n]); if (P.geo.index) g.setIndex(P.geo.index); if (P.lays) g.setAttribute('aLayer', new THREE.InstancedBufferAttribute(new Float32Array(PAGE * 2), 2));
+    g.setAttribute('aFly', new THREE.InterleavedBufferAttribute(fly, 4, 0)); g.setAttribute('aSpin', new THREE.InterleavedBufferAttribute(fly, 4, 4));
     const im = new THREE.InstancedMesh(g, P.mat, PAGE); im.castShadow = P.shadow; im.receiveShadow = true; im.count = 0; if (P.k === 'glass') im.renderOrder = 1;
     if (P.k !== 'concrete' && P.k !== 'brick') im.layers.set(1); // слой 1 виден глазом, но не рисуется в отражениях луж
     im.instanceMatrix.setUsage(THREE.DynamicDrawUsage); im.setColorAt(0, new THREE.Color(1, 1, 1)); im.frustumCulled = false; im.boundingSphere = new THREE.Sphere(new THREE.Vector3(), 1e4);
-    this.scene.add(im); const G = { im, P, n: 0, moved: 1, lay: g.attributes.aLayer }; im.userData.page = G; P.pages.push(G); return G;
+    this.scene.add(im); const G = { im, P, n: 0, moved: 1, lay: g.attributes.aLayer, fly, id: this.ids = (this.ids || 0) + 1 }; im.userData.page = G; P.pages.push(G); return G;
   }
 
   /** n — сколько мелочи держать всего (Infinity — не убирать ничего), live — сколько считать в полёте каждый кадр. */
@@ -119,11 +149,13 @@ export class Rubble {
     this.total = Object.values(this.pools).reduce((a, P) => a + P.items.length, 0); this.prune();
   }
   /** Лишние пустые страницы отдаём обратно. */
-  prune() { for (const k in KINDS) { const P = this.pools[k]; while (P.pages.length > 1 && !P.pages.at(-1).n) { const { im } = P.pages.pop(); this.scene.remove(im); if (im.geometry !== P.geo) { im.geometry.deleteAttribute('position'); im.geometry.dispose(); } im.dispose(); } } }
+  prune() { for (const k in KINDS) { const P = this.pools[k]; while (P.pages.length > 1 && !P.pages.at(-1).n) { const { im } = P.pages.pop(); this.scene.remove(im); for (const n in P.geo.attributes) im.geometry.deleteAttribute(n); im.geometry.setIndex(null); im.geometry.dispose(); im.dispose(); } } }
 
   store(it) {
     const G = it.P.pages[it.i >> S] || this.page(it.P), i = it.i & MASK; if (i >= G.n) { G.n = i + 1; G.im.count = G.n; }
-    G.im.setMatrixAt(i, this.m.compose(this.v.set(it.p[0], it.p[1], it.p[2]), it.q, this.s.set(it.sx, it.sy, it.sz))); this.touched.add(G); G.moved = 1;
+    G.im.setMatrixAt(i, this.m.compose(this.v.set(it.p[0], it.p[1], it.p[2]), it.q, this.s.set(it.sx, it.sy, it.sz)));
+    const A = G.fly.array, o = i * 8; if (it.rest) A[o + 3] = -1; else { A[o] = it.v[0]; A[o + 1] = it.v[1]; A[o + 2] = it.v[2]; A[o + 3] = it.at; A[o + 4] = it.w.x; A[o + 5] = it.w.y; A[o + 6] = it.w.z; A[o + 7] = Math.round(it.P.drag * 8) * 2 + it.end; }
+    this.touched.add(G); G.moved = 1;
   }
   paint(it) { const G = it.P.pages[it.i >> S], i = it.i & MASK; G.im.setColorAt(i, this.c.setRGB(it.c[0], it.c[1], it.c[2])); G.im.instanceColor.needsUpdate = true; if (G.lay) { G.lay.array[i * 2] = it.la + clamp(it.bu, 0, 1) * 0.9; G.lay.array[i * 2 + 1] = it.sky; G.lay.needsUpdate = true; } }
 
@@ -143,12 +175,12 @@ export class Rubble {
   emit(kind, x, y, z, vx, vy, vz, sx, sy, sz, col, layer = 0, q = null, spin = 24, burn = 0) {
     const P = this.pools[kind], room = this.total < this.max || P.items.length < 64, i = room ? P.items.length : this.spare(P);
     let it = P.items[i];
-    if (!it) { it = P.items[i] = { P, i, p: [0, 0, 0], v: [0, 0, 0], c: [0, 0, 0], la: 0, q: new THREE.Quaternion(), w: new THREE.Vector3(), sx, sy, sz, rest: true, cell: null, ci: 0 }; this.total++; }
+    if (!it) { it = P.items[i] = { P, i, p: [0, 0, 0], v: [0, 0, 0], c: [0, 0, 0], la: 0, q: new THREE.Quaternion(), w: new THREE.Vector3(), sx, sy, sz, rest: true, cell: null, ci: 0, at: 0, end: 0, due: 0 }; this.total++; }
     it.p[0] = x; it.p[1] = y; it.p[2] = z; it.v[0] = vx; it.v[1] = vy; it.v[2] = vz; it.c[0] = col[0]; it.c[1] = col[1]; it.c[2] = col[2]; it.la = layer; it.bu = burn; it.sky = P.lays ? this.sky(x, y, z) : 1;
     if (q) it.q.set(q.x, q.y, q.z, q.w); else it.q.set(R1() - 0.5, R1() - 0.5, R1() - 0.5, R1() - 0.5).normalize();
     it.w.set(R1() - 0.5, R1() - 0.5, R1() - 0.5).multiplyScalar(spin);
     it.sx = sx; it.sy = sy; it.sz = sz; it.r = kind === 'curl' ? 0.012 : Math.min(sx, sy, sz) * 0.5 + 0.004;
-    if (it.rest) this.rouse(it); else { it.age = it.next = 0; it.at = this.clock; it.hit = it.stuck = false; }
+    if (it.rest) this.rouse(it); else this.launch(it); it.end = LATE; // полетел сразу, ещё до первой проверки пути
     this.store(it); this.paint(it);
     return it;
   }
@@ -264,49 +296,44 @@ export class Rubble {
   }
 
   /**
-   * Полёт мелочи. Луч пускается не каждый кадр, а сразу на путь за следующую восьмую секунды:
-   * пока до встречи далеко, кусок летит по баллистике бесплатно.
+   * Полёт мелочи. Кусок трогаем, только когда кончился рассчитанный отрезок пути: он ударился или пора смотреть дальше.
+   * Страницы обходим по очереди, за три кадра, чтобы реже отправлять их видеочипу.
+   * spent — сколько миллисекунд кадра уже ушло на физику.
    */
-  /** spent — сколько миллисекунд кадра уже ушло на физику: если много, мелочь считаем реже. */
   update(dt, spent = 0) {
     const touched = this.touched, all = this.live;
     if (dt <= 0) return false; this.lod(); this.flow *= Math.exp(-dt * 0.8);
     this.recheck(dt);
-    // при завале считаем мелочь через кадр: глаз не заметит, а процессор — ещё как
-    const stride = Math.min(4, (all.length > this.maxLive * 2 ? 3 : all.length > this.maxLive ? 2 : 1) + (spent > 9 && all.length > 250 ? 1 : 0));
-    this.turn = (this.turn + 1) % stride; this.clock += dt;
-    // дольше этого срока за кадр крошкой не занимаемся: до кого не дошла очередь, те наверстают в следующем кадре
-    const t0 = performance.now(), cap = Math.max(1.2, 3 - spent * 0.2); let n = this.from ?? 0;
+    this.turn = (this.turn + 1) % 3; NOW.value = this.clock += dt; const now = this.clock, late = now - 0.07;
+    const t0 = performance.now(), cap = Math.max(1.5, 3.5 - spent * 0.15); let n = this.from ?? 0, done = 0;
     for (let c = all.length; c > 0 && all.length; c--, n--) {
       if (n < 0 || n >= all.length) n = all.length - 1;
-      if ((c & 31) === 0 && performance.now() - t0 > cap) break;
-      const it = all[n], { p, v, P } = it;
-      if (stride > 1 && it.i % stride !== this.turn) continue;
-      const h = Math.min(this.clock - it.at, 0.07); it.at = this.clock;
-      it.age += h;
-      v[1] -= 9.81 * h;
-      if (P.drag) { const k = Math.exp(-P.drag * h); v[0] *= k; v[1] *= k; v[2] *= k; }
-      if (P.flutter) { const q = P.flutter * h; v[0] += Math.sin(it.age * 5 + it.i) * q + 0.5 * h; v[2] += Math.cos(it.age * 4 + it.i * 2) * q; }
-      let stop = false;
-      if (it.next <= 0) this.plan(it);
-      it.next -= h;
-      if (it.hit && it.next <= 0) {
-        const d = v[0] * it.nx + v[1] * it.ny + v[2] * it.nz, e = 1.28, f = P.grip;
-        p[0] = it.tx; p[1] = it.ty; p[2] = it.tz; it.hit = false; it.next = 0;
-        v[0] = (v[0] - d * it.nx * e) * f; v[1] = (v[1] - d * it.ny * e) * (Math.abs(it.ny) > 0.5 ? 1 : f); v[2] = (v[2] - d * it.nz * e) * f;
-        it.w.multiplyScalar(0.55);
-        if (it.ny > 0.5 && Math.hypot(v[0], v[1], v[2]) < 0.8) stop = true;
-      } else { p[0] += v[0] * h; p[1] += v[1] * h; p[2] += v[2] * h; }
-      if (p[1] < it.r) { const g = this.floor ? this.floor(p[0], p[2]) : 0; if (p[1] < g + it.r) { p[1] = g + it.r; stop = true; } }
-      if (it.age > P.life || it.stuck) stop = true;
-      if (stop) { this.lay(it); if (P.lays) { it.sky = this.sky(p[0], p[1] + 0.25, p[2]); this.paint(it); } }
-      else { const wl = it.w.length(); if (wl > 0.01) it.q.premultiply(this.dq.setFromAxisAngle(this.v.copy(it.w).divideScalar(wl), wl * h)); }
-      this.store(it);
-      if (stop) { it.rest = true; this.file(it); all[n] = all[all.length - 1]; all.pop(); }
+      const it = all[n]; if (it.due > now || (it.due > late && (it.i >> S) % 3 !== this.turn)) continue;
+      if ((++done & 15) === 0 && performance.now() - t0 > cap) break;
+      this.lag += (Math.min(2, now - (it.due || it.at)) - this.lag) * 0.004; // насколько опаздываем с проверкой
+      if (this.step(it)) { it.rest = true; this.file(it); all[n] = all[all.length - 1]; all.pop(); } this.store(it);
     }
     this.from = n;
-    const moved = touched.size > 0; for (const G of touched) G.im.instanceMatrix.needsUpdate = true; touched.clear();
+    if (this.cols.size > 9000) this.cols.clear(); const moved = touched.size > 0; for (const G of touched) { G.im.instanceMatrix.needsUpdate = true; G.fly.needsUpdate = true; } touched.clear();
     return moved;
+  }
+
+  /** Отрезок пути пройден: сдвинуть кусок в его конец, отбить от преграды и рассчитать следующий. true — улёгся. */
+  step(it) {
+    const { p, v, w, P } = it, k = P.drag, t = Math.min(this.clock - it.at, it.end), g = [0, -G0, 0]; let stop = it.stuck;
+    for (let a = 0; a < 3; a++) { p[a] += gone(v[a], k, t, g[a]); v[a] = fast(v[a], k, t, g[a]); } it.age += t;
+    const wl = w.length(); if (wl > 0.01) it.q.premultiply(this.dq.setFromAxisAngle(this.v.copy(w).divideScalar(wl), wl * t));
+    if (it.hit) {
+      const d = v[0] * it.nx + v[1] * it.ny + v[2] * it.nz, e = 1.28, f = P.grip;
+      v[0] = (v[0] - d * it.nx * e) * f; v[1] = (v[1] - d * it.ny * e) * (Math.abs(it.ny) > 0.5 ? 1 : f); v[2] = (v[2] - d * it.nz * e) * f; w.multiplyScalar(0.55);
+      if (it.ground || (it.ny > 0.5 && Math.hypot(v[0], v[1], v[2]) < 0.8 + Math.min(4, this.lag * 8))) stop = true; // не успеваем — меньше прыгают
+    }
+    if (p[1] < it.r) { const q = this.floor ? this.floor(p[0], p[2]) : 0; if (p[1] < q + it.r) { p[1] = q + it.r; stop = true; } }
+    if (it.age > P.life) stop = true;
+    if (stop && it.lent && !it.ground && it.age <= P.life && !this.held(it)) { v[1] = Math.min(v[1], -0.3); stop = false; } // соседу там было на что лечь, а этому нет
+    if (stop) { this.lay(it); if (P.lays) { it.sky = this.sky(p[0], p[1] + 0.25, p[2]); this.paint(it); } return true; }
+    if (P.flutter) { v[0] += rr(-0.6, 0.6) * P.flutter + 0.08; v[2] += rr(-0.6, 0.6) * P.flutter; }
+    this.plan(it); return false;
   }
 
   /** Улёгшейся странице считаем границы: не видна — не рисуем, далеко — рисуем долю, вблизи — всё. */
@@ -321,15 +348,39 @@ export class Rubble {
     }
   }
 
+  /** Высота опоры под точкой. Столб воздуха общий на всех, кто падает рядом: один луч вместо десятков. null — точка внутри преграды. */
+  under(x, y, z, it) {
+    const key = ((Math.floor(x * 1.6) & 2047) * 2048 + (Math.floor(z * 1.6) & 2047)) * 64 + (Math.floor(y * 0.7) & 63), c = this.cols.get(key);
+    if (c && c.t > this.clock - 0.9 && c.y < y) { it.lent = true; return c.y; }
+    const ray = this.ray, g = this.floor ? this.floor(x, z) : 0; ray.origin.x = x; ray.origin.y = y; ray.origin.z = z; ray.dir.x = ray.dir.z = 0; ray.dir.y = -1;
+    const h = y > g ? this.world.castRay(ray, y - g, true, undefined, undefined, undefined, this.skip) : null; if (h && h.timeOfImpact <= 1e-4) return null;
+    const top = h ? y - h.timeOfImpact : g; if (c) { c.t = this.clock; c.y = top; } else this.cols.set(key, { t: this.clock, y: top }); return top;
+  }
+
+  /**
+   * Куда кусок долетит за следующий отрезок и не ударится ли раньше.
+   * Быстрые и только что вылетевшие проверяют путь лучом, а кто просто падает — смотрит, что под ним, и считает падение сразу до конца.
+   */
   plan(it) {
-    const { p, v, r, P } = it, T = P.flutter ? 0.07 : 0.13, x = v[0] * T, y = v[1] * T - 4.9 * T * T, z = v[2] * T, l = Math.hypot(x, y, z), ray = this.ray;
-    it.hit = false; it.next = T; if (l < 1e-5) return;
+    const { p, v, r, P } = it, k = P.drag, fall = this.lag > 0.4 || (it.age > 0.3 && (this.lag > 0.2 || v[0] * v[0] + v[2] * v[2] < 16)), T = P.flutter ? (fall ? 0.3 : 0.16) : fall ? 1.2 : SPAN, ray = this.ray;
+    it.hit = it.ground = it.lent = false; it.at = this.clock; it.end = T + LATE; it.due = it.at + T; let a = 0, b = T, away = null;
+    if (fall) {
+      let y = this.under(p[0], p[1], p[2], it); if (y === null) { it.stuck = it.age > 0.6; it.end = LATE; it.due = it.at + 0.05; return; }
+      away = (q) => p[1] + gone(v[1], k, q, -G0) - r - y; if (away(T) > 0) return;
+      for (let n = 0; n < 2; n++) { a = 0; b = T; for (let i = 0; i < 9; i++) { const m = (a + b) / 2; if (away(m) > 0) a = m; else b = m; } // под местом падения может быть не то, что под нами
+        if (n) break; const x = p[0] + gone(v[0], k, a, 0), z = p[2] + gone(v[2], k, a, 0); if (Math.abs(x - p[0]) + Math.abs(z - p[2]) < 0.4) break; const y2 = this.under(x, Math.min(p[1], y + 1.2), z, it); if (y2 === null || Math.abs(y2 - y) < 0.05) break; y = y2; if (away(T) > 0) return; }
+      it.hit = true; it.nx = it.nz = 0; it.ny = 1; it.end = a; it.due = it.at + a; return;
+    }
+    const x = gone(v[0], k, T, 0), y = gone(v[1], k, T, -G0), z = gone(v[2], k, T, 0), l = Math.hypot(x, y, z); if (l < 1e-5) return;
     ray.origin.x = p[0]; ray.origin.y = p[1]; ray.origin.z = p[2]; ray.dir.x = x / l; ray.dir.y = y / l; ray.dir.z = z / l;
-    const hit = this.world.castRayAndGetNormal(ray, l + r, true, undefined, undefined, undefined, this.skip); if (!hit) return;
-    const t = hit.timeOfImpact, go = Math.max(0, t - r);
-    if (t <= 1e-4) { if (it.age > 0.6) it.stuck = true; else it.next = 0.04; return; } // родились внутри коллайдера — просто пролетаем
-    it.hit = true; it.next = (go / l) * T; it.nx = hit.normal.x; it.ny = hit.normal.y; it.nz = hit.normal.z;
-    it.tx = p[0] + (x / l) * go; it.ty = p[1] + (y / l) * go; it.tz = p[2] + (z / l) * go;
+    const hit = this.world.castRayAndGetNormal(ray, l + r, true, undefined, undefined, undefined, this.skip), low = p[1] + y - r;
+    if (hit) {
+      const t = hit.timeOfImpact; if (t <= 1e-4) { it.stuck = it.age > 0.6; it.end = LATE; it.due = it.at + 0.05; return; } // родились внутри коллайдера — просто пролетаем
+      const n = hit.normal, o = (t * (x * n.x + y * n.y + z * n.z)) / l; it.nx = n.x; it.ny = n.y; it.nz = n.z; // когда путь подойдёт к плоскости удара на толщину куска
+      away = (q) => gone(v[0], k, q, 0) * n.x + gone(v[1], k, q, -G0) * n.y + gone(v[2], k, q, 0) * n.z - o - Math.min(r, -o * 0.9);
+    } else if (this.floor && low < 0.4 && low < this.floor(p[0] + x, p[2] + z)) { it.ground = true; it.nx = it.nz = 0; it.ny = 1; away = (q) => p[1] + gone(v[1], k, q, -G0) - r - this.floor(p[0] + gone(v[0], k, q, 0), p[2] + gone(v[2], k, q, 0)); }
+    if (!away) return; for (let i = 0; i < 9; i++) { const m = (a + b) / 2; if (away(m) > 0) a = m; else b = m; }
+    it.hit = true; it.end = a; it.due = it.at + a;
   }
 
   /** Здесь исчезла или сдвинулась опора: мелочь поблизости надо проверить. */
@@ -338,7 +389,9 @@ export class Rubble {
     if (this.zones.length < 40) this.zones.push({ x, y, z, r: r + 0.3, t: 0.06, n: 3 });
   }
 
-  rouse(it) { this.unfile(it); it.rest = it.hit = it.stuck = false; it.age = it.next = 0; it.at = this.clock; this.live.push(it); }
+  rouse(it) { this.unfile(it); it.rest = false; this.live.push(it); this.launch(it); }
+  /** Отпустить кусок. Скорость и место могут задать сразу после этого, поэтому путь считаем в ближайшем обходе. */
+  launch(it) { it.hit = it.stuck = it.ground = false; it.age = it.end = it.due = 0; it.at = this.clock; }
 
   /** Сразу положить кусок на место: q — как лежит. */
   rest(kind, x, y, z, sx, sy, sz, col, layer, q) { const it = this.emit(kind, x, y, z, 0, 0, 0, sx, sy, sz, col, layer, q, 0); if (this.live[this.live.length - 1] === it) { this.live.pop(); it.rest = true; this.file(it); } return it; }
@@ -364,11 +417,14 @@ export class Rubble {
     for (const it of late) this.store(it);
   }
 
-  /** Лежит ли кусок на чём-нибудь. Если нет — падает дальше. */
-  seat(it) {
+  held(it) {
     const { p, r } = it, ray = this.ray; if (p[1] < r + 0.03 && (!this.floor || p[1] < this.floor(p[0], p[2]) + r + 0.03)) return true;
     ray.origin.x = p[0]; ray.origin.y = p[1] + 0.02; ray.origin.z = p[2]; ray.dir.x = 0; ray.dir.y = -1; ray.dir.z = 0;
-    if (this.world.castRay(ray, r + 0.11, true, undefined, undefined, undefined, this.skip)) return true;
+    return !!this.world.castRay(ray, r + 0.11, true, undefined, undefined, undefined, this.skip);
+  }
+  /** Лежит ли кусок на чём-нибудь. Если нет — падает дальше. */
+  seat(it) {
+    if (this.held(it)) return true;
     this.rouse(it); it.v[0] = it.v[2] = 0; it.v[1] = -0.2; it.w.set(rr(-3, 3), rr(-3, 3), rr(-3, 3));
     return false;
   }

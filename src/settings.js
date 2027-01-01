@@ -28,7 +28,7 @@ export const SHADOW = [{ res: 1024, half: 32, every: 3 }, { res: 2048, half: 40,
 export const SMOKE = [{ limit: 900, mult: 0.55, puff: 512, res: 0.4, fill: 5 }, { limit: 1800, mult: 0.8, puff: 1024, res: 0.5, fill: 8 }, { limit: 3000, mult: 1, puff: 1024, res: 0.5, fill: 11 }, { limit: 5500, mult: 1.5, puff: 2048, res: 0.6, fill: 18 }];
 export const DEBRIS = [{ live: 450, bodies: 240, awake: 90 }, { live: 800, bodies: 380, awake: 140 }, { live: 1200, bodies: 520, awake: 200 }, { live: 1800, bodies: 800, awake: 340 }];
 // сколько мусора остаётся лежать: bits — мелочь, lumps — куски бетона
-export const LITTER = [[3e3, 300], [8e3, 700], [2e4, 1500], [4e4, 3000], [8e4, 6000], [Infinity, Infinity]].map(([bits, lumps]) => ({ bits, lumps }));
+export const LITTER = [[3e3, 300, 500], [8e3, 700, 1200], [2e4, 1500, 2600], [4e4, 3000, 4500], [8e4, 6000, 7000], [Infinity, Infinity, 14000]].map(([bits, lumps, glass]) => ({ bits, lumps, glass })); // glass — россыпей стекла, в каждой по семь десятков осколков
 export const DUST = [0.06, 0.3, 0.7, 1.3];
 export const GRASS = [0, 12000, 28000, 80000];
 export const TEX = [256, 512, 1024];

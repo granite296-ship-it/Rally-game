@@ -96,7 +96,7 @@ export class StressSolver {
     const rz = this.precond();
     this.p.set(this.z);
     this.rz = rz; this.tol = f2 * 1e-7;
-    this.iter = 0; this.maxIter = 900; this.was = null;
+    this.iter = 0; this.maxIter = 900; this.was = null; this.rough = this.exact = false;
     this.done = n === 0 || rz <= this.tol;
   }
 
@@ -218,9 +218,9 @@ export class StressSolver {
 
   /** Список рвущихся связей перестал меняться — дальше уточнять незачем, дом всё равно сейчас изменится. */
   settled() {
-    const u = this.utilization(), f = this.failing(u).filter((b) => u[b] > 1.5), old = this.was; this.was = new Set(f);
-    if (!old || this.iter < 80 || f.length < 12) return false; let same = 0; for (const b of f) if (old.has(b)) same++;
-    return same >= 0.94 * Math.max(f.length, old.size);
+    if (this.exact) return false; const u = this.utilization(), f = this.failing(u).filter((b) => u[b] > 1.5), old = this.was; this.was = new Set(f);
+    if (!old || this.iter < (f.length > 120 ? 40 : 80) || f.length < 12) return false; let same = 0; for (const b of f) if (old.has(b)) same++;
+    return this.rough = same >= (f.length > 120 ? 0.85 : 0.94) * Math.max(f.length, old.size); // дом сыплется целиком — хватит и общей картины
   }
 
   /** Крутит итерации, пока не сойдётся или не кончится бюджет (мс). Возвращает true, когда решение готово. */
@@ -238,7 +238,7 @@ export class StressSolver {
       const be = rz / this.rz;
       this.rz = rz;
       for (let i = 0; i < N; i++) p[i] = z[i] + be * p[i];
-      if (++this.iter >= this.maxIter || rz <= this.tol || (this.iter % 40 === 0 && this.settled())) this.done = true;
+      if (++this.iter >= this.maxIter || rz <= this.tol || (this.iter % 20 === 0 && this.settled())) this.done = true;
       if ((this.iter & 1) === 0 && performance.now() - t0 > budgetMs) break;
     }
     if (this.done) {
@@ -249,6 +249,16 @@ export class StressSolver {
       }
     }
     return this.done;
+  }
+
+  /**
+   * Что рвётся при запасе grit. Лестничная клетка (core) — последней: сначала отлетает навешанное на неё, и только если перегружена она одна
+   * и расчёт доведён до конца, сдаёт и она. null — решение пока грубое, надо досчитать: прикидка врёт как раз на жёстких местах.
+   */
+  verdict(u, grit) {
+    const f = this.failing(u).filter((b) => u[b] > grit); if (!f.some((b) => this.bonds[b].core)) return f;
+    const hung = f.filter((b) => !this.bonds[b].core); if (hung.length) return hung;
+    if (this.rough && !this.exact) { this.exact = true; this.done = false; return null; } return f;
   }
 
   /** Какие связи рвутся сейчас: перегруженные и при этом самые нагруженные в своей окрестности. */

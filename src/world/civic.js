@@ -52,8 +52,10 @@ export function* planCivic(o) {
       holes.forEach((h, q) => { if (door && q === holes.length - 1) K.door(el, axis, [h[0], h[1], h[2] * 0.5, h[3]], p, T, -s, look.glass ? 0x5a5f62 : 0x6b4a35, look.glass ? L.METAL : L.WOOD); else K.win(el, axis, h, p, h[2] > 3 ? 3 : h[2] > 1.7 ? 3 : 2, glassy ? 1 : st ? 2 : 1, look.glass ? 0x4a5054 : 0xeeeeea, look.glass ? { lay: L.METAL, f: 0.07 } : {}); });
       const q = s * (T / 2 + 0.03), bx = (u, y, su, sy, d, lay, col, off = 0) => (ax ? [u, y, p + q + off, su, sy, d, lay, col] : [p + q + off, y, u, d, sy, su, lay, col]), on = (u, y) => (ax ? [u, y, p] : [p, y, u]), boxes = [];
       if (!f && !door && !glassy) boxes.push(bx((a + b) / 2, 0.24, b - a, 0.48, 0.07, L.CONCRETE, 0x8f8b82)); // цоколь
-      if (f) boxes.push(bx((a + b) / 2, f * H - 0.14, b - a, 0.3, 0.06, L.CONCRETE, look.band)); // пояс между этажами
-      if (f === floors - 1 && !pitched) boxes.push(bx((a + b) / 2, cap + 0.5, b - a + 0.06, 0.28, 0.1, L.METAL, look.band)); // край крыши
+      // пояс между этажами и край крыши — кусками по два метра: каждый держится за свой участок стены и падает вместе с ним
+      const strip = (y, h, d, mat, grip, over) => { const n = Math.max(1, Math.round((b - a) / 2)), w = (b - a + over) / n; for (let i = 0; i < n; i++) { const u = a - over / 2 + w * (i + 0.5); K.deco(el, [bx(u, y, w, h, d, mat, look.band)], [on(u - w * 0.3, grip), on(u + w * 0.3, grip)], { trim: true, need: 2 }); } };
+      if (f) strip(f * H - 0.14, 0.3, 0.06, L.CONCRETE, lo + 0.14, 0);
+      if (f === floors - 1 && !pitched) strip(cap + 0.5, 0.28, 0.1, L.METAL, cap + 0.3, 0.06);
       if (boxes.length) K.deco(el, boxes, [on(a + 0.3, lo + 0.14), on(b - 0.3, lo + 0.14)]);
       for (const h of holes) if (h[1] > 0.6) K.deco(el, [bx(h[0] + h[2] / 2, h[1] - 0.05, h[2] + 0.12, 0.04, 0.16, L.METAL, 0xb4b8b8, s * 0.05)], [on(h[0] + h[2] / 2, h[1] - 0.15)]);
       if (door) { const u = dh[0] + dh[2] / 2; K.deco(el, [bx(u, 2.85, 3.4, 0.16, 2, L.CONCRETE, 0xa8a49a, s * 1), bx(u - 1.5, 1.4, 0.16, 2.8, 0.16, L.METAL, look.band, s * 1.8), bx(u + 1.5, 1.4, 0.16, 2.8, 0.16, L.METAL, look.band, s * 1.8), bx(u, 0.07, 3.8, 0.14, 2.2, L.CONCRETE, 0x9a968c, s * 1.1)], [on(u, 2.85)]); }
@@ -100,7 +102,7 @@ export function* planCivic(o) {
   }
 
   const ridge = pitched ? gables(K, o.wings, cap, look) : 0;
-  K.anchor(); B.sliver = 0.06; B.brick = true; B.civic = true; B.small = false; B.size = { len, depth: D, height: cap + Math.max(0.7, ridge), roof: cap + 0.6, TE: T, floors }; yield* B.finalizing(); return B;
+  K.anchor(); B.sliver = 0.06; B.brick = true; B.civic = true; B.small = cap < 12; B.size = { len, depth: D, height: cap + Math.max(0.7, ridge), roof: cap + 0.6, TE: T, floors }; yield* B.finalizing(); return B;
 }
 
 /** Отрезать от выпуклого многоугольника часть, где a·x + b·y + c ≥ 0 (keep = 1) или меньше нуля (keep = −1). */

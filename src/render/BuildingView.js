@@ -4,20 +4,22 @@ import * as THREE from 'three';
 import { elementMesh, clusterMesh, boxesMesh } from '../destruction/geometry.js';
 import { LightVolume } from './LightVolume.js';
 import { Batch } from './batch.js';
-import { hash, clamp } from '../core/math.js';
+import { clamp } from '../core/math.js';
 import { L } from '../world/layers.js';
 import { SNOW, LAMP, BOUNCE } from './mood.js';
 import { DELVE, RELIEF, deepOf } from './relief.js';
+import { HITS, POCKS } from './pocks.js';
+import { paneMaterial } from './glass.js';
 
 const PARS = /* glsl */`
 flat varying vec3 vTint; flat varying float vLayer; flat varying float vKind; flat varying float vChar;
-varying float vEdge; varying vec2 vTuv; varying vec3 vRest; varying vec3 vVisP; varying vec3 vWN; varying float vUp;
+varying float vEdge; varying vec2 vTuv; varying vec3 vRest; varying vec3 vHome; varying vec3 vHn; varying vec3 vVisP; varying vec3 vWN; varying float vUp;
 `;
 const FPARS = /* glsl */`
-uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform vec2 uScale[20];
+uniform mat4 uHome; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform vec2 uScale[20];
 ${DELVE}
 vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
-uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick, uSnow, uLamp; uniform vec3 uBounce;
+uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick, uRoom, uSnow, uLamp; uniform vec3 uBounce; 
 vec3 gNrm; float gVis; float gPit; vec3 gGlow;
 float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
@@ -32,17 +34,17 @@ float chips(vec2 u, float a){
     m=min(m, length(d)-r*(1.+.28*sin(w*3.+k*40.)+.18*sin(w*7.+k*90.))); }
   return max(q, -m*.42);
 }
-`;
+${POCKS}`;
 
 /** Общий материал здания: слой текстуры, трещины, сколы, копоть и затенение берутся из атрибутов и объёмов. */
 export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uSnow: SNOW, uLamp: LAMP, uBounce: BOUNCE, uRelief: RELIEF, ...volume.uniforms() };
+  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uRoom: { value: 0.14 }, uSnow: SNOW, uLamp: LAMP, uBounce: BOUNCE, uRelief: RELIEF, uHits: HITS.at, uHitN: HITS.n, uHome: { value: invMatrix.clone().invert() }, ...volume.uniforms() };
   mat.userData.uniforms = uni;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uni);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute vec4 aSurf; attribute vec2 aEdge; uniform mat4 uInvB;${PARS}`)
+      .replace('#include <common>', `#include <common>\nattribute vec4 aSurf; attribute vec2 aEdge; uniform mat4 uInvB, uHome;${PARS}`)
       .replace('#include <project_vertex>', /* glsl */`#include <project_vertex>
         vLayer = floor(aSurf.w*255.+.5); vEdge = aEdge.x*2.; vKind = aEdge.y*4.; vTuv = uv; vChar = 0.;
         vTint = aSurf.rgb*aSurf.rgb;
@@ -59,9 +61,9 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         #endif
         vWN = mat3(mm) * normal; vUp = normal.y;
         #ifdef SHELL
-          vVisP = position + normal*.3;
+          vVisP = position + normal*.3; vHome = (mm*vec4(position, 1.)).xyz; vHn = mat3(mm)*normal;
         #else
-          vVisP = (uInvB * (mm * vec4(position,1.) + vec4(vWN*.3,0.))).xyz;
+          vVisP = (uInvB * (mm * vec4(position,1.) + vec4(vWN*.3,0.))).xyz; vHome = vRest.x < -40. ? (mm*vec4(position, 1.)).xyz : (uHome*vec4(vRest, 1.)).xyz; vHn = vRest.x < -40. ? mat3(mm)*normal : mat3(uHome)*normal; // мебель помнит не место в доме, а где стоит сейчас
         #endif`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${PARS}${FPARS}`)
@@ -71,25 +73,28 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         vec3 macro = texture(uAlbedo, vec3(vRest.xy*.083 + vRest.z*.061, 0.)).rgb;
         float mac = macro.g;                                        // крупная неоднородность ~0.55..0.8
         float fine = texture(uAlbedo, vec3(vTuv*1.7, 1.)).g;        // мелкий шум из текстуры скола
-        vec2 dmg = texture(uSoot, (vRest - uVolMin)*uSootInv).rg;   // копоть и сколы
-        vec3 tint = vTint; float lip = 1., raw = 0.;
-        bool inner = li >= 5 && li <= 8, outer = li == 2 || li == 3 || li == 0, wood = li == 12 || li == 9;
+        vec2 dmg = vec2(texture(uSoot, (vRest + (normalize(vHn)*mat3(uHome))*.3 - uVolMin)*uSootInv).r, texture(uSoot, (vRest - uVolMin)*uSootInv).g); // копоть берём из воздуха перед стеной: сгоревшая комната не чернит фасад и соседей; сколы — с самой стены
+        vec3 tint = vTint; float lip = 1., raw = 0., grime = 0.;
+        bool inner = li >= 5 && li <= 8, outer = li == 2 || li == 3 || li == 0, wood = li == 12 || li == 9, skin = li == ${L.SHEET} || li == ${L.METAL}, cloth = li == ${L.FABRIC} || li == ${L.CARPET};
+        vec3 hurt = uHitN > 0 ? struck(normalize(vHn), inner || wood || cloth ? uRoom : 1.) : vec3(0.); dmg.g = max(dmg.g, .55*smoothstep(12., 90., hurt.z)); // совсем рядом отделка отлетает пластами
         // у кромки излома отделка отбита — видно тело стены
         if (vKind > 3.4) { if (li != 3 && li != 4 && vEdge < .016 + .22*max(0., fine - .42)) { lay = 4.; li = 4; tint = vec3(.95,.88,.82); } } // под отбитой штукатуркой кладка
         else if (vKind > 2.5 && vEdge < .012 + .10*max(0., fine - .42)) { lay = 1.; li = 1; tint = vec3(1.); }
-        else if (dmg.g > .015 && (inner || outer || wood || li == 10 || li == 4)) {
-          float q = chips(vTuv, dmg.g), fq = fwidth(q) + 1e-5;
+        else if ((dmg.g > .015 || hurt.z > .02) && li != 1 && li != 19) {
+          float q = skin || cloth || dmg.g < .015 ? -1. : chips(vTuv, inner ? min(dmg.g, .56) : dmg.g); float pk = pocks(vTuv, hurt + (skin || cloth ? dmg.g*vec3(0., 3., 22.) : vec3(0.))); q = max(q, pk); float fq = fwidth(q) + 1e-5;
           raw = smoothstep(-fq, fq, q);
           if (raw > .0) {
             lip = mix(1., mix(.50, 1., smoothstep(0., .035, q)), raw);
             gPit = -raw*.022*smoothstep(0., .05, q);
             if (raw > .5) {
               if (wood) tint *= vec3(1.9,1.7,1.4);
+              else if (skin) { tint = q > .012 ? vec3(.07) : max(tint, vec3(.5))*1.5; raw = 0.; } // в металле рваная дыра с отогнутым блестящим краем
+              else if (cloth) { tint *= q > .01 ? .12 : .4; raw = 0.; } // ткань прожжена
               else if (inner) { // под обоями штукатурка, под ней кирпич или бетон
-                float deep = step(.085 + .05*(fine-.5), q);
-                if (deep > .5) { lay = uBrick > .5 ? 4. : 1.; tint = uBrick > .5 ? vec3(.95,.88,.82) : vec3(1.); } else { lay = 0.; tint = vec3(1.10,1.04,.93); }
-                lip *= mix(.6, 1., smoothstep(.0, .012, abs(q - .085 - .05*(fine-.5))));
-              } else { lay = li == 3 || li == 4 ? 19. : li == 0 ? 1. : q < .06 ? 0. : 1.; tint = li == 3 ? vec3(1.1,.92,.80) : vec3(1.); }
+                float thick = .115 + .17*(n2(vTuv*2.1 + 3.)-.35) + .05*(fine-.5), deep = step(thick, q); grime = deep > .5 ? 1. : .5;
+                if (deep > .5) { bool mason = uBrick > .5 && abs(vUp) < .7; lay = mason ? 4. : 1.; tint = mason ? vec3(.95,.88,.82) : vec3(1.); } // потолок и в кирпичном доме бетонный else { lay = 0.; tint = vec3(1.10,1.04,.93); }
+                lip *= mix(.6, 1., smoothstep(.0, .012, abs(q - thick)));
+              } else { lay = li == 3 || li == 4 ? 19. : li == 0 ? 1. : q < .06 ? 0. : 1.; tint = li == 3 || li == 4 ? mix(li == 3 ? vec3(2.3,2.1,1.9) : vec3(1.8,1.2,1.), vec3(.42,.38,.35), smoothstep(.006, .045, pk)) : vec3(1.); } // свежий излом кирпича светлый, в глубине тень
               li = int(lay);
             }
           } else lip = 1. + .28*(1. - smoothstep(0., .03, -q))*float(inner); // рваный светлый край обоев
@@ -118,6 +123,9 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         if (li == 0 || li == ${L.MOSAIC} || li == ${L.SILICATE} || li == ${L.REDBRICK} || li == ${L.ROOF}) ta.rgb = even(ta.rgb, vec3(tuv, lay), .85);
         if (li == ${L.METAL}) ta.rgb = mix(vec3(.72,.71,.70), ta.rgb, .40 + .60*smoothstep(.66, .84, n2(vRest.xy*.9 + vRest.z*.7)*.8 + fine*.3)); // ржавчина пятнами кое-где, а не на каждом холодильнике
         vec3 col = ta.rgb; if (li != 1) col *= tint;
+        if (grime > 0.) { // под отбитой штукатуркой грязно: кладка в старом растворе и серой пыли, черновой слой в потёках
+          float mud = n2(vTuv*3.3 + 1.)*.55 + n2(vTuv*11. + 5.)*.3 + n2(vTuv*41.)*.15, smear = smoothstep(.40, .58, mud);
+          col = grime > .75 ? mix(col*mix(.42, .7, mud), vec3(.27,.245,.215)*mix(.55, 1.15, n2(vTuv*23.)), .30 + .62*smear) : col*mix(.48, .92, smoothstep(.3, .7, mud))*vec3(1.,.96,.9); }
         if (li == 1) { // в бетоне на изломе виден щебень: камешки 1–3 см разного цвета, часть выпала и оставила лунки
           vec2 gp = tp*38.; float gf = 1. - smoothstep(.25, .8, max(length(u0), length(u1))*38.);
           if (gf > 0.) { vec2 gi = floor(gp), gq = fract(gp); float d1 = 9., id = 0.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 o = vec2(x, y), c = gi + o; float h = h2(c); vec2 r = o + vec2(h, h2(c + 7.3))*.8 + .1 - gq; float d = dot(r, r)/(.10 + .30*h2(c + 3.1)); if (d < d1) { d1 = d; id = h; } }
@@ -183,29 +191,13 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
   return mat;
 }
 
-/** Солнце в стекле: яркость блика ограничена, иначе свечение раздувает его в шар на пол-окна. */
-export const softSun = (src) => src.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(9., 8.2, 7.));');
-
-const TEETH = 5;
-/** Осколки, оставшиеся в раме: зубья по контуру с рваной дырой посередине. */
-function teeth(seed) {
-  const pos = [], n = 18, at = (i) => { const t = (i / n) * 4, s = Math.floor(t) % 4, f = (t % 1) - 0.5; return [[f, -0.5], [0.5, f], [-f, 0.5], [-0.5, -f]][s]; };
-  for (let i = 0; i < n; i++) {
-    const a = at(i), b = at(i + 1), k = hash(i, seed, 3), d = hash(i, seed, 9);
-    if (k < 0.3) continue;
-    const c = 0.10 + 0.62 * d * d, m = [(a[0] + b[0]) / 2 + (hash(i, seed, 5) - 0.5) * 0.12, (a[1] + b[1]) / 2 + (hash(i, seed, 6) - 0.5) * 0.12];
-    pos.push(a[0], a[1], 0, b[0], b[1], 0, m[0] * (1 - c), m[1] * (1 - c), 0);
-  }
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
-}
-
 export class BuildingView {
   /** lazy — собирать порциями: прокручивать raising, пока не кончится. */
   constructor(building, tex, scene, lazy = false) {
     this.b = building;
     this.volume = new LightVolume(building);
     this.matrix = new THREE.Matrix4().makeRotationY(building.yaw).setPosition(...building.pos);
-    this.material = makeBuildingMaterial(tex, this.volume, this.matrix.clone().invert(), building.brick);
+    this.material = makeBuildingMaterial(tex, this.volume, this.matrix.clone().invert(), building.brick); if (building.small) this.material.userData.uniforms.uRoom.value = 0.85; // в магазине перегородок почти нет
     // отсеки: по шесть метров в длину, по два этажа, фасады отдельно от середины. Стены одного отсека лежат в буфере рядом и рисуются одним вызовом
     const S = building.size, sec = (el) => { const p = el.pos, z = p[2] > S.depth - 0.7 ? 2 : p[2] < 0.7 - S.depth ? 0 : 1; return (Math.max(0, Math.floor(p[1] / 5.4)) * 16 + clamp(Math.floor(p[0] / 6.2), 0, 15)) * 3 + z; };
     for (const el of building.elements) el.sec = sec(el);
@@ -223,11 +215,11 @@ export class BuildingView {
   }
 
   on = true;
-  show(on) { this.on = on; this.batch?.show(on); if (this.glass) for (const o of [this.glass, ...this.teeth]) o.visible = on && o.count > 0; }
+  show(on) { this.on = on; this.batch?.show(on); if (this.glass) this.glass.visible = on && this.glass.count > 0; }
 
   /** Дом переехал: всё, что посчитано в координатах мира, — заново. */
   move() {
-    const { b } = this, V = this.volume; V.cs = V.sn2 = undefined; this.matrix.makeRotationY(b.yaw).setPosition(...b.pos); this.material.userData.uniforms.uInvB.value.copy(this.matrix).invert();
+    const { b } = this, V = this.volume; V.cs = V.sn2 = undefined; this.matrix.makeRotationY(b.yaw).setPosition(...b.pos); this.material.userData.uniforms.uInvB.value.copy(this.matrix).invert(); this.material.userData.uniforms.uHome.value.copy(this.matrix);
     for (const h of this.elIds.values()) this.batch.matrix(h, this.matrix); for (const { m } of this.batch.pages) m.stale = true;
     for (const [o, h] of this.bodyIds) this.place(o, h);
     for (let i = 0; i < this.glass.count; i++) this.glass.setMatrixAt(i, this.m4.fromArray(this.rest, i * 16).premultiply(this.matrix)); this.glass.instanceMatrix.needsUpdate = true; this.glass.computeBoundingSphere();
@@ -287,18 +279,8 @@ export class BuildingView {
   buildGlass(scene) {
     const panes = [];
     for (const el of this.b.elements) for (const g of el.glass) panes.push(g);
-    // отражение складывается со сценой (One), а сама плёнка стекла лишь чуть глушит то, что за ней;
-    // ior завышен намеренно: двойная рама отражает примерно вчетверо сильнее одной поверхности
-    const mat = new THREE.MeshPhysicalMaterial({ color: 0x0d1412, roughness: 0.03, metalness: 0, ior: 2.1, transparent: true, envMapIntensity: 1.1, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false, // иначе каждое стекло рисуется дважды
-      blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
-    mat.onBeforeCompile = (sh) => {
-      sh.fragmentShader = softSun(sh.fragmentShader).replace('#include <opaque_fragment>', `
-        float fr = pow(1. - abs(dot(normal, normalize(vViewPosition))), 3.);
-        diffuseColor.a = mix(.28, .95, fr);
-        #include <opaque_fragment>`);
-    };
-    const mesh = this.glass = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, Math.max(1, panes.length));
-    this.teeth = Array.from({ length: TEETH }, (_, i) => { const t = new THREE.InstancedMesh(teeth(i * 7 + 1), mat, Math.max(1, Math.ceil(panes.length / 2))); t.count = 0; t.visible = false; t.slots = []; return t; }); this.rest = new Float32Array(panes.length * 16);
+    const mesh = this.glass = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), paneMaterial(), Math.max(1, panes.length)); mesh.geometry.setAttribute('aBreak', this.cracks = new THREE.InstancedBufferAttribute(new Float32Array(mesh.count), 1));
+    this.rest = new Float32Array(panes.length * 16);
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     panes.forEach((g, i) => {
       g.index = i;
@@ -307,26 +289,16 @@ export class BuildingView {
       m.compose(new THREE.Vector3(...g.c), q.setFromEuler(e), new THREE.Vector3(g.w, g.h, 1));
       m.toArray(this.rest, i * 16); mesh.setMatrixAt(i, m.premultiply(this.matrix));
     });
-    mesh.visible = this.on && panes.length > 0; if (panes.length) mesh.computeBoundingSphere(); for (const o of [mesh, ...this.teeth]) { o.frustumCulled = o === mesh && panes.length > 0; o.renderOrder = 2; scene.add(o); }
+    mesh.visible = this.on && panes.length > 0; if (panes.length) mesh.computeBoundingSphere(); mesh.frustumCulled = panes.length > 0; mesh.renderOrder = 2; scene.add(mesh);
   }
 
-  /** Разбить стекло. jag — оставить в раме зубья. */
-  breakGlass(g, jag) {
-    const M = this.glass;
-    if (jag) {
-      const T = this.teeth[g.index % TEETH], i = T.slots.pop() ?? (T.count < T.instanceMatrix.count ? T.count++ : -1); T.visible = this.on;
-      if (i >= 0) { M.getMatrixAt(g.index, this.m4); T.setMatrixAt(i, this.m4); T.instanceMatrix.needsUpdate = true; g.tooth = [T, i]; }
-    }
-    M.setMatrixAt(g.index, this.m4.makeScale(0, 0, 0)); M.instanceMatrix.needsUpdate = true;
-  }
-  dropTeeth(g) {
-    if (!g.tooth) return; const [T, i] = g.tooth; g.tooth = null;
-    T.setMatrixAt(i, this.m4.makeScale(0, 0, 0)); T.instanceMatrix.needsUpdate = true; T.slots.push(i);
-  }
+  /** Разбить стекло. left — сколько выбито: чуть больше нуля — одни трещины, около единицы — зубья по краям, 0 — в раме ничего не осталось. */
+  breakGlass(g, left) { if (!left) return this.dropTeeth(g); this.cracks.setX(g.index, left); this.cracks.needsUpdate = true; }
+  dropTeeth(g) { const M = this.glass; M.setMatrixAt(g.index, this.m4.makeScale(0, 0, 0)); M.instanceMatrix.needsUpdate = true; }
 
   dispose(scene) {
     this.batch.dispose(); this.material.dispose(); for (const m of this.signs || []) scene.remove(m);
-    for (const o of [this.glass, ...this.teeth]) { scene.remove(o); o.geometry.dispose(); o.dispose(); }
+    scene.remove(this.glass); this.glass.geometry.dispose(); this.glass.dispose();
     this.glass.material.dispose();
     this.volume.tex.dispose(); this.volume.sootTex.dispose();
   }

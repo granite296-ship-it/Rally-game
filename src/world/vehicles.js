@@ -1,9 +1,10 @@
 // Машины: мнутся, теряют двери, капот и колёса, горят, и бак взрывается.
 
 import { dusty } from '../render/gust.js';
+import { surge } from '../blast.js';
 import * as THREE from 'three';
 import { clamp, lerp, rigidAt, quatRotate } from '../core/math.js';
-import { softSun } from '../render/BuildingView.js';
+import { softSun } from '../render/sun.js';
 import { CARS, RIDES, ROADS } from './plan.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { Herd } from '../render/herd.js';
@@ -130,23 +131,26 @@ export class Vehicles {
   }
 
   /** Ударная волна. k — масштаб боеприпаса. Возвращает true, если машину накрыло плотно. */
-  blast(p, k = 1, skip = null) {
-    for (const c of this.list) {
-      if (c === skip) continue;
-      const q = this.local(c, [p.x, p.y, p.z]), n = [clamp(q[0], -2, 2), clamp(q[1], 0.3, 1.3), clamp(q[2], -0.78, 0.78)], dir = [n[0] - q[0], n[1] - q[1], n[2] - q[2]];
-      const d = Math.hypot(...dir), e = d / k; if (e > 9) continue;
-      if (d < 0.05) { dir[0] = -n[0] * 0.2; dir[1] = -0.6; dir[2] = -n[2]; }
-      this.impulse(c, p, k);
-      if (e < 7 && R1() > (e / 7) ** 1.5) this.breakGlass(c, [0, 1.5, 0]);
-      if (e > 3.6) continue;
-      const s = 1 - e / 3.6, i0 = c.hp; c.hp -= s * s * 1.5;
-      this.dent(c, n, dir, 0.95 + 1.0 * s, 0.14 + 0.46 * s); if (s > 0.3) for (const g of SOFT) warp(c.mesh[g].geometry, 0.02 + 0.09 * (s - 0.3), c.spec[0] + c.hp);
-      if (s > 0.55) this.dent(c, [n[0] * 0.6, n[1] + 0.2, n[2] * 0.6], dir, 1.5, 0.18 * s);
-      for (let i = 1; i <= 6; i++) { const P = PANELS[i].c, near = Math.hypot(P[0] - n[0], P[1] - n[1], P[2] - n[2]); if (R1() < s * 1.35 - near * 0.22 + (1 - c.hp) * 0.2) this.tear(c, i, p, 3 + 6 * s); }
-      WHEELS.forEach((w, i) => { if (R1() < s * 1.2 - Math.hypot(w[0] - n[0], w[2] - n[2]) * 0.45) this.loseWheel(c, i, 3 + 4 * s); });
-      this.hooks.sparks(this.at(c)(n), Math.round(20 * s));
-      if (s > 0.8 && i0 <= 0.2 && !c.ash) c.tank = Math.min(c.tank, 0.3);
-    }
+  /** when(t, дело) — отложить до прихода волны. */
+  blast(p, k = 1, skip = null, when = (t, f) => f()) {
+    for (const c of this.list) { if (c === skip) continue; const t = c.rb.translation(), l = Math.hypot(t.x - p.x, t.y - p.y, t.z - p.z); if (l < 9 * k + 4) when(surge(Math.max(0, l - 1.5)), () => this.caught(c, p, k)); }
+  }
+
+  /** Волна дошла до машины. */
+  caught(c, p, k) {
+    const q = this.local(c, [p.x, p.y, p.z]), n = [clamp(q[0], -2, 2), clamp(q[1], 0.3, 1.3), clamp(q[2], -0.78, 0.78)], dir = [n[0] - q[0], n[1] - q[1], n[2] - q[2]];
+    const d = Math.hypot(...dir), e = d / k; if (e > 9) return;
+    if (d < 0.05) { dir[0] = -n[0] * 0.2; dir[1] = -0.6; dir[2] = -n[2]; }
+    this.impulse(c, p, k);
+    if (e < 7 && R1() > (e / 7) ** 1.5) this.breakGlass(c, [0, 1.5, 0]);
+    if (e > 3.6) return;
+    const s = 1 - e / 3.6, i0 = c.hp; c.hp -= s * s * 1.5;
+    this.dent(c, n, dir, 0.95 + 1.0 * s, 0.14 + 0.46 * s); if (s > 0.3) for (const g of SOFT) warp(c.mesh[g].geometry, 0.02 + 0.09 * (s - 0.3), c.spec[0] + c.hp);
+    if (s > 0.55) this.dent(c, [n[0] * 0.6, n[1] + 0.2, n[2] * 0.6], dir, 1.5, 0.18 * s);
+    for (let i = 1; i <= 6; i++) { const P = PANELS[i].c, near = Math.hypot(P[0] - n[0], P[1] - n[1], P[2] - n[2]); if (R1() < s * 1.35 - near * 0.22 + (1 - c.hp) * 0.2) this.tear(c, i, p, 3 + 6 * s); }
+    WHEELS.forEach((w, i) => { if (R1() < s * 1.2 - Math.hypot(w[0] - n[0], w[2] - n[2]) * 0.45) this.loseWheel(c, i, 3 + 4 * s); });
+    this.hooks.sparks(this.at(c)(n), Math.round(20 * s));
+    if (s > 0.8 && i0 <= 0.2 && !c.ash) c.tank = Math.min(c.tank, 0.3);
   }
 
   impulse(c, p, k) {

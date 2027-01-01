@@ -36,7 +36,7 @@ export class Herd {
       const o = i * 16; if (A[o + 5] === 0 && A[o] === 0) continue;
       const dx = A[o + 12] - x, dz = A[o + 14] - z, d = Math.sqrt(dx * dx + dz * dz), e = d * zoom; if (e > far) continue;
       if (d > safe + r && !all && Math.abs(dx * fz - dz * fx) * c - (dx * fx + dz * fz) * s > r + 1.5) continue; // не в кадре и тени сюда не бросает
-      let q = 0; while (e > L[q].to) q++;
+      let q = 0; while (e * Herd.haste > L[q].to && q < L.length - 1) q++;
       const l = L[q], k = l.k++; if (l.ids[k] !== i) { l.ids[k] = i; l.new = true; }
     }
     for (const l of L) {
@@ -48,14 +48,16 @@ export class Herd {
     this.dirty = false;
   }
 
+  /** Во сколько раз раньше подробная модель сменяется простой: растёт, когда телефон не успевает. */
+  static haste = 1;
   /** Звать раз в кадр до отрисовки. half — половина стороны карты теней. Возвращает true, если список менялся целиком. */
   static update(cam, half) {
     cam.getWorldDirection(D); const e = cam.matrixWorld.elements, x = e[12], z = e[14], h = Math.hypot(D.x, D.z), pitch = Math.atan2(D.y, h), ty = Math.tan(cam.fov * Math.PI / 360), tx = ty * cam.aspect;
     const fx = h > 1e-3 ? D.x / h : V.fx, fz = h > 1e-3 ? D.z / h : V.fz;
-    const turn = Math.hypot(x - V.x, z - V.z) > 1.2 || fx * V.fx + fz * V.fz < 0.9982 || Math.abs(pitch - V.pitch) > 0.06 || Math.abs(cam.fov - V.fov) > 1.5 || V.half !== half;
+    const turn = Math.hypot(x - V.x, z - V.z) > 1.2 || fx * V.fx + fz * V.fz < 0.9982 || Math.abs(pitch - V.pitch) > 0.06 || Math.abs(cam.fov - V.fov) > 1.5 || V.half !== half || V.haste !== Herd.haste;
     if (turn) { // клин видимости сверху: с запасом, чтобы между пересборками ничего не пропадало
       const q = Math.cos(pitch) - ty * Math.abs(Math.sin(pitch)), a = q > 0.05 ? Math.atan2(tx, q) + 0.1 : 9;
-      Object.assign(V, { x, z, fx, fz, pitch, fov: cam.fov, half, all: a > 1.5, c: Math.cos(a), s: Math.sin(a), safe: half * 0.6 + 6, zoom: Math.min(1, ty / 0.7) });
+      Object.assign(V, { x, z, fx, fz, pitch, fov: cam.fov, half, haste: Herd.haste, all: a > 1.5, c: Math.cos(a), s: Math.sin(a), safe: half * 0.6 + 6, zoom: Math.min(1, ty / 0.7) });
     }
     for (const q of ALL) if (turn || q.dirty) q.pick();
     return turn;

@@ -11,6 +11,7 @@ import { BuildingView } from '../render/BuildingView.js';
 import { Shell, carve } from '../render/shell.js';
 import { quatRotate, clamp } from '../core/math.js';
 import { reachOf } from '../destruction/DestructionWorld.js';
+import { ripple } from '../blast.js';
 
 const WAKE = MAP.wake, FREE = WAKE + 12, SHOW = 24, GRID = 16, NONE = []; // ближе WAKE дом просыпается, дальше FREE целый дом можно забрать для другого места
 const R1 = Math.random;
@@ -46,10 +47,15 @@ export class City {
     this.seat(b, q); this.stats.moved++;
   }
 
+  /** Из окна спящего дома стекло сыплется под стену; в комнаты — когда дом проснётся. */
+  litter(q, i) {
+    const K = q.kind.shell, c = K.c[i], { len } = q.kind.size, g = K.panes[i], inv = { ...q.quat, y: -q.quat.y }, o = g.axis === 'x' ? [Math.sign(c[0] - len / 2), 0, 0] : [0, 0, Math.sign(c[2])], w = quatRotate(inv, ...c, [0, 0, 0]).map((v, k) => v + q.pos[k]);
+    this.g.shards.under(w, quatRotate(inv, ...o, [0, 0, 0]), g.w, g.h);
+  }
   /** Дом на месте: оболочку убрать, показать настоящий, доиграть то, что успело прилететь. */
   seat(b, q) {
     const { g } = this, v = g.views.get(b); b.site = q; q.b = b; this.face(q); q.hull.setEnabled(false); this.index(); g.shadowDirty = true;
-    if (q.broke.size) { const P = b.elements.flatMap((el) => el.glass); for (const [i, jag] of q.broke) { P[i].broken = true; v.breakGlass(P[i], jag); } b.scarred = true; q.broke.clear(); }
+    if (q.broke.size) { const P = b.elements.flatMap((el) => el.glass); for (const [i, jag] of q.broke) { if (jag === 0.04) P[i].cracked = true; else P[i].broken = true; v.breakGlass(P[i], jag); if (jag !== 0.04) { const e = P[i], o = e.axis === 'x' ? [Math.sign(b.size.len / 2 - e.c[0]), 0, 0] : [0, 0, -Math.sign(e.c[2])], n = quatRotate(b.quat, ...o, [0, 0, 0]); g.D.after(0.1 + R1() * 2, () => g.shards.throw(b.toWorld(e.c), n.map((a) => a * (0.8 + 2.4 * R1())), { pane: Math.sqrt(e.w * e.h) })); } } b.scarred = true; q.broke.clear(); }
     for (const fn of q.calls.splice(0)) fn(b);
   }
 
@@ -111,14 +117,14 @@ export class City {
       if (d < glass) {
         const K = q.kind.shell, p = quatRotate(q.quat, P[0] - q.pos[0], P[1] - q.pos[1], P[2] - q.pos[2], [0, 0, 0]), inv = { ...q.quat, y: -q.quat.y }, wave = q.d > 75 && new Map(); let loud = 0;
         for (let i = 0; i < K.c.length; i++) {
-          if (q.broke.has(i)) continue; const c = K.c[i], l = reachOf(K.panes[i], p, q.kind.size.depth); if (l > glass || R1() < (l / glass) ** pow) continue; const jag = R1() < 0.85; q.broke.set(i, jag);
+          if (q.broke.has(i)) continue; const c = K.c[i], l = reachOf(K.panes[i], p, q.kind.size.depth); if (l > glass || R1() < (l / glass) ** pow) continue; const jag = l > glass * 0.72 && R1() < 0.55 ? 0.04 : R1() < 0.85 ? 0.5 + 0.7 * R1() : 0; q.broke.set(i, jag);
           if (wave) { const k = Math.floor(l / 9); let a = wave.get(k); if (!a) wave.set(k, a = []); a.push(i); continue; } // далеко: окна гаснут рядами, как идёт волна
-          g.D.after(l / 320 + R1() * 0.06, () => {
-            if (q.b) return; q.stand.break(i); const w = quatRotate(inv, ...c, [0, 0, 0]).map((v, k) => v + q.pos[k]), far = Math.hypot(w[0] - cam.x, w[1] - cam.y, w[2] - cam.z); if (far > 70 || loud++ > 26) return;
+          g.D.after(ripple(l) + R1() * 0.06, () => {
+            if (q.b) return; q.stand.break(i, jag); if (jag !== 0.04) this.litter(q, i); const w = quatRotate(inv, ...c, [0, 0, 0]).map((v, k) => v + q.pos[k]), far = Math.hypot(w[0] - cam.x, w[1] - cam.y, w[2] - cam.z); if (far > 70 || loud++ > 26) return;
             if (loud < 9) g.audio.glass(w); const k = Math.max(1, l), o = [(w[0] - P[0]) / k, 0.2, (w[2] - P[2]) / k]; g.rubble.burst({ pos: w, vel: o.map((v) => v * clamp(12 / k, 0.5, 4)), spread: 0.5, count: far < 30 ? 22 : 9, kind: 'glass', size: 0.075, fan: 1.3 });
           });
         }
-        if (wave) for (const [k, a] of wave) g.D.after((k * 9) / 340, () => { if (q.b) return; for (const i of a) q.stand.break(i); const w = quatRotate(inv, ...K.c[a[0]], [0, 0, 0]).map((v, j) => v + q.pos[j]); g.audio.glass(w); });
+        if (wave) for (const [k, a] of wave) g.D.after(ripple(k * 9), () => { if (q.b) return; for (const i of a) { const jag = q.broke.get(i); q.stand.break(i, jag); if (jag !== 0.04) this.litter(q, i); } const w = quatRotate(inv, ...K.c[a[0]], [0, 0, 0]).map((v, j) => v + q.pos[j]); g.audio.glass(w); });
       }
     }
     return hit;

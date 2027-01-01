@@ -1,12 +1,14 @@
 // Дворовая утварь: лавки, фонари, урны, турник и деревья. Всё это можно разнести, опрокинуть или завалить.
 
 import * as THREE from 'three';
+import { pocked } from '../render/pocks.js';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, rigidAt, makeRng } from '../core/math.js';
 import { LAYERS, L } from './layers.js';
 import { boxesMesh } from '../destruction/geometry.js';
 import { toBufferGeometry } from '../render/batch.js';
 import { dusty } from '../render/gust.js';
+import { surge } from '../blast.js';
 import { BINS, DOORS, LAMPS, PLAYS, RACKS, at } from './plan.js';
 import { Herd } from '../render/herd.js';
 
@@ -55,7 +57,7 @@ export class Street {
         .replace('#include <normal_fragment_maps>', '{ vec3 q0=dFdx(-vViewPosition), q1=dFdy(-vViewPosition); vec2 s0=dFdx(tc.xy), s1=dFdy(tc.xy); vec3 a=cross(q1,normal), b=cross(normal,q0); vec3 T=a*s0.x+b*s1.x, B=a*s0.y+b*s1.y; float dt=max(dot(T,T),dot(B,B)); float sc=dt==0.?0.:inversesqrt(dt); vec2 nn=gTN.xy*2.-1.; normal=normalize(T*sc*nn.x+B*sc*nn.y+normal); }');
     };
     m.customProgramCacheKey = () => `clad${layer}${k}${tank}`;
-    return dusty(m);
+    return pocked(dusty(m), metal > 0.3 ? 1 : 0);
   }
 
   /** extras — вывески и знаки: [геометрия, материал, матрица относительно предмета]. */
@@ -155,16 +157,20 @@ export class Street {
     const m = new THREE.Mesh(mergeGeometries(spikes), this.stumpMat ??= this.clad('WOOD', 0xa08c6c, 1)); m.position.set(o.x, 0, o.z); m.castShadow = m.receiveShadow = true; return m;
   }
 
-  blast(p, k = 1) {
-    for (const o of this.items) {
-      if (o.state === 2) continue;
-      const t = o.rb?.translation(), x = t ? t.x : o.x, z = t ? t.z : o.z, y = clamp(p.y, 0, o.h * 0.8), d = Math.hypot(x - p.x, p.y - y, z - p.z) / k;
-      if (o.state === 1) { if (d < o.near) this.smash(o, [p.x, p.y, p.z], 1.2); else if (d < 7) { const m = o.rb.mass(), v = Math.min(9, 420 * k / m * (1 - d / 7) + 1.5 * (1 - d / 7)), l = Math.max(0.5, Math.hypot(x - p.x, z - p.z)); o.rb.applyImpulse({ x: (x - p.x) / l * v * m, y: v * m * 0.6, z: (z - p.z) / l * v * m }, true); } continue; }
-      if (d < o.near) this.smash(o, [p.x, p.y, p.z], clamp(1.5 - d * 0.3, 0.6, 1.4));
-      else if (d < o.far) {
-        if (o.kind === 'pole' || o.kind === 'tree') this.topple(o, p, clamp(1.6 - d * 0.35, 0.5, 1.5));
-        else { const s = (1 - d / o.far) * 8 * k + 1.2, l = Math.max(0.5, Math.hypot(x - p.x, z - p.z)); this.loosen(o, [(x - p.x) / l * s, s * 0.7, (z - p.z) / l * s], { x: rr(-5, 5), y: rr(-4, 4), z: rr(-5, 5) }, 0.05); if (o.kind === 'bin') this.hooks.trash([x, 0.9, z]); }
-      }
+  /** when(t, дело) — отложить до прихода волны. */
+  blast(p, k = 1, when = (t, f) => f()) {
+    for (const o of this.items) { if (o.state === 2) continue; const t = o.rb?.translation(), l = Math.hypot((t ? t.x : o.x) - p.x, (t ? t.z : o.z) - p.z); if (l < Math.max(7, o.near, o.far) * k) when(surge(l), () => this.caught(o, p, k)); }
+  }
+
+  /** Волна дошла до скамейки, дерева, забора. */
+  caught(o, p, k) {
+    if (o.state === 2) return;
+    const t = o.rb?.translation(), x = t ? t.x : o.x, z = t ? t.z : o.z, y = clamp(p.y, 0, o.h * 0.8), d = Math.hypot(x - p.x, p.y - y, z - p.z) / k;
+    if (o.state === 1) { if (d < o.near) this.smash(o, [p.x, p.y, p.z], 1.2); else if (d < 7) { const m = o.rb.mass(), v = Math.min(9, 420 * k / m * (1 - d / 7) + 1.5 * (1 - d / 7)), l = Math.max(0.5, Math.hypot(x - p.x, z - p.z)); o.rb.applyImpulse({ x: (x - p.x) / l * v * m, y: v * m * 0.6, z: (z - p.z) / l * v * m }, true); } return; }
+    if (d < o.near) this.smash(o, [p.x, p.y, p.z], clamp(1.5 - d * 0.3, 0.6, 1.4));
+    else if (d < o.far) {
+      if (o.kind === 'pole' || o.kind === 'tree') this.topple(o, p, clamp(1.6 - d * 0.35, 0.5, 1.5));
+      else { const s = (1 - d / o.far) * 8 * k + 1.2, l = Math.max(0.5, Math.hypot(x - p.x, z - p.z)); this.loosen(o, [(x - p.x) / l * s, s * 0.7, (z - p.z) / l * s], { x: rr(-5, 5), y: rr(-4, 4), z: rr(-5, 5) }, 0.05); if (o.kind === 'bin') this.hooks.trash([x, 0.9, z]); }
     }
   }
 
