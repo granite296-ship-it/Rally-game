@@ -87,35 +87,30 @@ export function distToPoly(p, x, y) {
  * sites — [[x,y],...]. Один и тот же набор можно применять к соседним кускам: швы совпадут.
  */
 export function voronoiSplit(poly, sites) {
-  const res = [];
-  const n = sites.length;
+  const res = [], m = poly.length;
+  if (sites.length < 2) return [poly];
+  // хозяином точки куска может быть только точка не дальше «ближайшая + два радиуса» от его середины: остальные не нужны
+  let cx = 0, cy = 0, r = 0, d0 = 1e18; for (let i = 0; i < m; i += 2) { cx += poly[i]; cy += poly[i + 1]; } cx /= m / 2; cy /= m / 2;
+  for (let i = 0; i < m; i += 2) r = Math.max(r, Math.hypot(poly[i] - cx, poly[i + 1] - cy));
+  for (const s of sites) { const dx = s[0] - cx, dy = s[1] - cy, d = dx * dx + dy * dy; if (d < d0) d0 = d; }
+  const lim = (Math.sqrt(d0) + 2 * r + 1e-6) ** 2, F = sites.filter((s) => (s[0] - cx) ** 2 + (s[1] - cy) ** 2 <= lim), n = F.length;
   if (n < 2) return [poly];
-  const order = new Array(n);
-  const dist = new Float64Array(n);
+  // точки по клеткам: соседей ищем кольцами вокруг, а не сортировкой всех со всеми
+  let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9; for (const s of F) { x0 = Math.min(x0, s[0]); x1 = Math.max(x1, s[0]); y0 = Math.min(y0, s[1]); y1 = Math.max(y1, s[1]); }
+  const g = Math.max(0.05, Math.sqrt(Math.max(1e-4, (x1 - x0) * (y1 - y0)) / n) * 1.3), W = Math.min(64, Math.floor((x1 - x0) / g) + 1), H = Math.min(64, Math.floor((y1 - y0) / g) + 1), box = new Array(W * H);
+  const ix = (x) => Math.min(W - 1, Math.floor((x - x0) / g)), iy = (y) => Math.min(H - 1, Math.floor((y - y0) / g));
+  F.forEach((s, i) => { const k = iy(s[1]) * W + ix(s[0]); (box[k] ??= []).push(i); });
   for (let i = 0; i < n; i++) {
-    const sx = sites[i][0], sy = sites[i][1];
-    for (let j = 0; j < n; j++) {
-      order[j] = j;
-      const dx = sites[j][0] - sx, dy = sites[j][1] - sy;
-      dist[j] = dx * dx + dy * dy;
-    }
-    order.sort((a, b) => dist[a] - dist[b]);
-    let cell = poly;
-    for (let k = 1; k < n && cell; k++) {
-      const j = order[k];
-      // дальше этого радиуса биссектрисы уже не достают до ячейки
-      let rmax = 0;
-      for (let q = 0; q < cell.length; q += 2) {
-        const dx = cell[q] - sx, dy = cell[q + 1] - sy;
-        const d = dx * dx + dy * dy;
-        if (d > rmax) rmax = d;
-      }
-      if (dist[j] > 4 * rmax) break;
-      const tx = sites[j][0], ty = sites[j][1];
-      const nx = tx - sx, ny = ty - sy;
-      const l = Math.hypot(nx, ny);
-      if (l < 1e-6) continue;
-      cell = clipHalfPlane(cell, nx / l, ny / l, ((tx * tx + ty * ty) - (sx * sx + sy * sy)) / (2 * l));
+    const sx = F[i][0], sy = F[i][1], a = ix(sx), b = iy(sy), far = Math.max(a, W - 1 - a, b, H - 1 - b); let cell = poly;
+    for (let ring = 0; ring <= far && cell; ring++) {
+      let rm = 0; for (let q = 0; q < cell.length; q += 2) { const dx = cell[q] - sx, dy = cell[q + 1] - sy, d = dx * dx + dy * dy; if (d > rm) rm = d; }
+      if (ring > 1 && ((ring - 1) * g) ** 2 > 4 * rm) break; // дальше биссектрисы уже не достают до куска
+      for (let y = b - ring; y <= b + ring && cell; y++) { if (y < 0 || y >= H) continue; const edge = y === b - ring || y === b + ring;
+        for (let x = a - ring; x <= a + ring && cell; x += edge || !ring ? 1 : 2 * ring) { if (x < 0 || x >= W) continue; const B = box[y * W + x]; if (!B) continue;
+          for (const j of B) {
+            if (j === i) continue; const tx = F[j][0], ty = F[j][1], nx = tx - sx, ny = ty - sy, l2 = nx * nx + ny * ny; if (l2 > 4 * rm || l2 < 1e-12) continue; const l = Math.sqrt(l2);
+            cell = clipHalfPlane(cell, nx / l, ny / l, ((tx * tx + ty * ty) - (sx * sx + sy * sy)) / (2 * l)); if (!cell) break;
+          } } }
     }
     if (cell) res.push(cell);
   }

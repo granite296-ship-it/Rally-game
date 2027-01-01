@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { elementMesh, clusterMesh, boxesMesh } from '../destruction/geometry.js';
 import { LightVolume } from './LightVolume.js';
 import { Batch } from './batch.js';
-import { hash } from '../core/math.js';
+import { hash, clamp } from '../core/math.js';
 import { L } from '../world/layers.js';
 import { SNOW, LAMP, BOUNCE } from './mood.js';
 
@@ -182,7 +182,9 @@ export class BuildingView {
     this.volume = new LightVolume(building);
     this.matrix = new THREE.Matrix4().makeRotationY(building.yaw).setPosition(...building.pos);
     this.material = makeBuildingMaterial(tex, this.volume, this.matrix.clone().invert(), building.brick);
-    const first = building.elements.map((el) => [el, elementMesh(el)]);
+    // отсеки: по шесть метров в длину, по два этажа, фасады отдельно от середины. Стены одного отсека лежат в буфере рядом и рисуются одним вызовом
+    const S = building.size, sec = (el) => { const p = el.pos, z = p[2] > S.depth - 0.7 ? 2 : p[2] < 0.7 - S.depth ? 0 : 1; return (Math.max(0, Math.floor(p[1] / 5.4)) * 16 + clamp(Math.floor(p[0] / 6.2), 0, 15)) * 3 + z; };
+    const first = building.elements.map((el) => [el, elementMesh(el)]).sort((a, b) => (a[0].sec = sec(a[0])) - (b[0].sec = sec(b[0])));
     this.batch = new Batch(scene, this.material, Math.round(first.reduce((s, [, d]) => s + d.count, 0) * 1.35 + building.props.length * 400));
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.one = new THREE.Vector3(1, 1, 1);
     this.elIds = new Map(); this.bodyIds = new Map();
@@ -190,13 +192,13 @@ export class BuildingView {
     this.buildGlass(scene);
   }
 
-  upload(data, prev, origin, char) {
+  upload(data, prev, origin, char, chunk, see) {
     if (prev != null) this.batch.drop(prev);
-    return data.count ? this.batch.add(data, origin, char) : null;
+    return data.count ? this.batch.add(data, origin, char, chunk, see) : null;
   }
 
   element(el, data = elementMesh(el)) {
-    const h = this.upload(data, this.elIds.get(el), [0, 0, 0]);
+    const h = this.upload(data, this.elIds.get(el), [0, 0, 0], 0, el.sec);
     if (h) { this.batch.matrix(h, this.matrix); this.elIds.set(el, h); } else this.elIds.delete(el);
     this.volume.changed(el);
   }
@@ -207,7 +209,7 @@ export class BuildingView {
   }
 
   prop(p) {
-    const h = this.upload(boxesMesh(p.boxes), this.bodyIds.get(p), [-50, 0, 0], p.char || 0);
+    const h = this.upload(boxesMesh(p.boxes), this.bodyIds.get(p), [-50, 0, 0], p.char || 0, -1, p.dormant ? 42 + Math.cbrt(p.size[0] * p.size[1] * p.size[2]) * 26 : 1e9); // мебель в целой квартире издали всё равно не разглядеть
     this.bodyIds.set(p, h);
     this.place(p, h);
   }
@@ -230,7 +232,7 @@ export class BuildingView {
   sync() {
     let moved = false;
     for (const [o, h] of this.bodyIds) {
-      if (o.ghost || o.frozen || o.dormant || o.body.isSleeping()) { if (o._still || o.ghost) continue; o._still = true; } else o._still = false;
+      if (o.ghost || o.frozen || o.dormant || o.body.isSleeping()) { if (o._still) continue; o._still = true; } else { if (o.isProp && o._still !== false) this.batch.reach(h, 1e9); o._still = false; }
       this.place(o, h);
       moved = true;
     }

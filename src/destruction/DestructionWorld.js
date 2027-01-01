@@ -2,7 +2,7 @@
 
 import { Building, exposedSpans } from './Structure.js';
 import { StressSolver } from './StressSolver.js';
-import { quatRotate, clamp, makeRng, smoothstep, rigidAt } from '../core/math.js';
+import { quatRotate, clamp, lerp as lerpN, makeRng, smoothstep, rigidAt } from '../core/math.js';
 
 export const LIMITS = { bodies: 420, awake: 240, clusterEls: 12, ghosts: 1500, props: 1100, hangs: 30 };
 const tmp = [0, 0, 0];
@@ -28,6 +28,15 @@ class Still {
   translation() { return this.t; } rotation() { return this.q; } linvel() { return { x: 0, y: 0, z: 0 }; } angvel() { return { x: 0, y: 0, z: 0 }; } mass() { return 1; }
   isSleeping() { return true; } isValid() { return false; }
   applyImpulse() {} applyImpulseAtPoint() {} applyTorqueImpulse() {} setLinvel() {} setAngvel() {} setTranslation() {} setRotation() {} setLinearDamping() {} setAngularDamping() {} wakeUp() {} sleep() {}
+}
+
+/** Мелкий осколок стены в полёте: тела в физике у него нет, он летит по баллистике, а препятствия ищет редким лучом. */
+class Flyer {
+  constructor(p, q, v, w) { this.p = { x: p[0], y: p[1], z: p[2] }; this.q = { x: q.x, y: q.y, z: q.z, w: q.w }; this.v = { x: v[0], y: v[1], z: v[2] }; this.w = w; this.next = 0; this.age = 0; this.hit = null; this.lay = null; }
+  translation() { return this.p; } rotation() { return this.q; } linvel() { return this.v; } angvel() { return this.w; } mass() { return 1; }
+  isSleeping() { return false; } isValid() { return false; }
+  setLinvel(v) { this.v = { x: v.x, y: v.y, z: v.z }; this.next = 0; } setAngvel(w) { this.w = { x: w.x, y: w.y, z: w.z }; }
+  applyImpulse() {} applyImpulseAtPoint() {} applyTorqueImpulse() {} setTranslation() {} setRotation() {} setLinearDamping() {} setAngularDamping() {} wakeUp() {} sleep() {}
 }
 
 export class Cluster {
@@ -64,6 +73,8 @@ export class DestructionWorld {
     this.clusters = new Set();
     this.hangs = [];               // куски, повисшие на арматуре
     this.ghosts = [];              // улёгшаяся мелочь: видна, но из физики уже убрана
+    this.panes = [];               // разбитые стёкла, из которых ещё не высыпались осколки
+    this.chips = [];               // мелкие осколки в полёте, без тел
     this.ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     this.props = new Set();
     this.byCollider = new Map();   // handle коллайдера -> Cell | prop
@@ -218,7 +229,8 @@ export class DestructionWorld {
       if (!k.frozen || !k.sup || n > 80) continue;
       if (k.sup.length ? k.sup.some((q) => !this.holds(q)) : !this.ground(k.body.translation(), Math.cbrt(k.vol) + 0.6, k.body)) { this.wake(k); n++; }
     }
-    this.ghosts = this.ghosts.filter((k) => !k.sup || k.sup.every((q) => this.holds(q)) || this.crumble(k));
+    // улёгшаяся мелочь: проверяем по кругу, чаще — пока вокруг что-то рушится
+    const G = this.ghosts; for (let m = Math.min(G.length, this.stats.awake > 4 || this.chips.length ? 320 : 90); m > 0 && G.length; m--) { const i = this.ghostAt = ((this.ghostAt ?? 0) + 1) % G.length, k = G[i]; if (k.sup && !k.sup.every((q) => this.holds(q))) { G[i] = G[G.length - 1]; G.pop(); this.lift(k); } }
     // мебель стоит, пока под ней есть пол
     const all = [...this.props]; let m = Math.min(all.length, 160);
     for (this.propAt = (this.propAt || 0) % Math.max(1, all.length); m-- > 0; this.propAt = (this.propAt + 1) % all.length) {
@@ -232,6 +244,16 @@ export class DestructionWorld {
     return !!this.world.castRay(r, d + up, true, undefined, undefined, undefined, self);
   }
 
+  /** Взрыв рядом: лежавшее вплотную — в щебень, что подальше — снова в воздух. */
+  scatter(P, r0, r1, v0) {
+    const up = []; this.ghosts = this.ghosts.filter((k) => {
+      const d = Math.hypot(k.gp[0] - P[0], k.gp[1] - P[1], k.gp[2] - P[2]); if (d > r1) return true; if (d < r0 || this.chips.length + up.length > 220) return d > r0 ? true : this.crumble(k);
+      up.push([k, d]); return false;
+    });
+    for (const [k, d] of up) { const s = v0 * (1 - d / (r1 + 0.5)) * (0.5 + this.rng()), l = Math.max(0.5, d); this.lift(k, [((k.gp[0] - P[0]) / l) * s, ((k.gp[1] - P[1]) / l) * s * 0.6 + s * 0.7, ((k.gp[2] - P[2]) / l) * s], 9); }
+    for (const k of this.chips) { const { p, v } = k.body, x = p.x - P[0], y = p.y - P[1], z = p.z - P[2], d = Math.max(0.6, Math.hypot(x, y, z)); if (d > r1 || k.body.age < 0.05) continue; const s = v0 * (1 - d / r1); k.body.lay = null; k.body.setLinvel({ x: v.x + (x / d) * s, y: v.y + (y / d + 0.35) * s, z: v.z + (z / d) * s }); }
+  }
+
   /** Лежавшая на виду мелочь осталась без опоры и осыпается. */
   crumble(k) {
     k.gone = true; this.hooks.shards({ pos: k.gp, vel: [0, -0.5, 0], spread: 0.15, count: 7, kind: 'concrete', size: clamp(Math.cbrt(k.vol) * 0.5, 0.05, 0.13) }); this.hooks.clusterRemoved(k);
@@ -240,7 +262,7 @@ export class DestructionWorld {
 
   // ---------------------------------------------------------------- обломки
   /** Оторвать набор ячеек в одно динамическое тело. from — тело-источник (или null, если от здания). */
-  spawnCluster(b, cells, from, { dv = null, spin = 0, fly = false } = {}) {
+  spawnCluster(b, cells, from, { dv = null, spin = 0, fly = false, keep = false, light = this.light } = {}) {
     const { R, world, rng } = this;
     const k = new Cluster(b);
     let m = 0, vol = 0;
@@ -258,7 +280,9 @@ export class DestructionWorld {
       lv[0] = v.x + av.y * rz - av.z * ry; lv[1] = v.y + av.z * rx - av.x * rz; lv[2] = v.z + av.x * ry - av.y * rx;
     }
     if (dv) { lv[0] += dv[0]; lv[1] += dv[1]; lv[2] += dv[2]; }
+    if (from && !fly) lv[1] = Math.min(lv[1], 1.5); // край крутящейся плиты не катапульта: вверх обломки не летят
     const s = spin;
+    if (!keep && cells.length < 4 && vol < light) return this.chip(k, b, cells, pos, rot, lv, { x: av.x + (rng() - 0.5) * s, y: av.y + (rng() - 0.5) * s, z: av.z + (rng() - 0.5) * s });
     k.body = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(...pos).setRotation(rot)
       .setLinvel(...lv).setAngvel({ x: av.x + (rng() - 0.5) * s, y: av.y + (rng() - 0.5) * s, z: av.z + (rng() - 0.5) * s })
       .setLinearDamping(0.02).setAngularDamping(vol < 0.05 ? 0.6 : 0.12).setSoftCcdPrediction(vol > 0.1 ? 0.4 : 0));
@@ -275,6 +299,64 @@ export class DestructionWorld {
     k.dirtyMesh = true;
     this.hooks.vacated(pos, 0.5 + Math.cbrt(vol) * 1.2);
     return k;
+  }
+
+  // ---------------------------------------------------------------- осколки без тел
+  /** Куски легче этого объёма летят без физического тела. Чем теснее в завале, тем порог выше. */
+  get light() { const q = this.stats.awake / LIMITS.awake; return q > 0.9 ? 0.09 : q > 0.45 ? 0.05 : 0.03; }
+
+  chip(k, b, cells, pos, rot, lv, av) {
+    for (const c of cells) { this.dropCollider(c); if (c.cluster) c.cluster.cells.delete(c); else this.dirtyEls.add(c.el); c.cluster = k; k.cells.add(c); }
+    const c = cells.reduce((a, q) => (q.vol > a.vol ? q : a)); k.flat = c.rad * 1.3 > c.el.t ? [...c.el.n] : null; k.half = k.flat ? c.el.t / 2 : Math.cbrt(k.vol) * 0.5; k.reinf = c.el.reinf;
+    k.body = new Flyer(pos, rot, lv, av); k.chip = true; this.hooks.clusterMesh(k); b.destroy(cells); k.cells.clear();
+    if (this.chips.length >= 320) this.land(this.chips.shift(), null);
+    this.chips.push(k); this.hooks.vacated(pos, 0.5 + Math.cbrt(k.vol) * 1.2); return k;
+  }
+
+  /** Осевший осколок: остаётся на виду, помнит опору. Без опоры — сыплется дальше. */
+  land(k, sup) {
+    const { p } = k.body; if (!sup) { k.gp = [p.x, p.y, p.z]; this.crumble(k); return; }
+    k.gp = [p.x, p.y, p.z]; k.sup = [sup]; k.ghost = true; k.body = new Still({ ...p }, { ...k.body.q }); this.ghosts.push(k);
+  }
+  /** Снова в полёт: пропала опора или рядом рвануло. */
+  lift(k, v = [0, -0.2, 0], w = 3) {
+    const t = k.body.translation(), q = k.body.rotation(), r = () => (this.rng() - 0.5) * w; k.ghost = false; k.sup = null; k.half ??= Math.cbrt(k.vol) * 0.5; k.reinf ??= true;
+    k.body = new Flyer([t.x, t.y + 0.02, t.z], q, v, { x: r(), y: r(), z: r() }); k.chip = true; this.chips.push(k);
+  }
+
+  flight(dt) {
+    const S = this.chips, ray = this.ray, T = 0.12; let rays = 110;
+    for (let i = S.length - 1; i >= 0; i--) {
+      const k = S[i], f = k.body, { p, v, w, q } = f, out = () => { S[i] = S[S.length - 1]; S.pop(); };
+      if (f.lay) { // последние миллисекунды ложится плашмя
+        const L = f.lay, a = Math.min(1, (L.t += dt / 0.13)); p.x += (L.p[0] - p.x) * a; p.y += (L.p[1] - p.y) * a; p.z += (L.p[2] - p.z) * a; slerpTo(q, L.q, a);
+        if (a >= 1) { out(); this.land(k, L.sup); } continue;
+      }
+      f.age += dt;
+      if (f.next <= 0) {
+        if (rays <= 0) continue; rays--; f.next = T; f.hit = null;
+        const x = v.x * T, y = v.y * T - 4.9 * T * T, z = v.z * T, l = Math.hypot(x, y, z) || 1e-6;
+        ray.origin.x = p.x; ray.origin.y = p.y; ray.origin.z = p.z; ray.dir.x = x / l; ray.dir.y = y / l; ray.dir.z = z / l;
+        const h = this.world.castRayAndGetNormal(ray, l + k.half, true, undefined, undefined, undefined, this.skip);
+        if (h && h.timeOfImpact > 1e-4) { const go = Math.max(0, h.timeOfImpact - k.half * 0.8); f.hit = { n: h.normal, c: h.collider.handle, t: (go / l) * T, d: go, x: p.x + ray.dir.x * go, y: p.y + ray.dir.y * go, z: p.z + ray.dir.z * go }; f.next = f.hit.t; }
+        else if (h) f.next = 0.05; // родился внутри стены — просто вылетает
+      }
+      v.y -= 9.81 * dt; f.next -= dt;
+      const wl = Math.hypot(w.x, w.y, w.z); if (wl > 0.01) spinBy(q, w, wl, dt);
+      if (f.hit && f.next <= 0) {
+        const H = f.hit, n = H.n, d = v.x * n.x + v.y * n.y + v.z * n.z, hitV = Math.abs(d); f.hit = null; f.next = 0; p.x = H.x; p.y = H.y; p.z = H.z;
+        if (hitV > 2.5 && this.time > k.cool) { k.cool = this.time + 0.3; this.hooks.impact({ pos: [p.x, p.y, p.z], J: k.mass * hitV, dv: hitV, mass: k.mass, vol: k.vol, kind: k.reinf ? 'concrete' : 'brick' }); }
+        const e = 1.2, g = 0.62; v.x = (v.x - d * n.x * e) * g; v.y = (v.y - d * n.y * e) * (Math.abs(n.y) > 0.5 ? 1 : g); v.z = (v.z - d * n.z * e) * g; w.x *= 0.55; w.y *= 0.55; w.z *= 0.55;
+        if (n.y > 0.5 && Math.hypot(v.x, v.y, v.z) < 1.5 + f.age * 0.1) {
+          const at = this.world.getCollider(H.c)?.translation(), sup = at && { h: H.c, o: this.byCollider.get(H.c) || null, x: at.x, y: at.y, z: at.z };
+          let to = { ...q }; if (k.flat) { const a = quatRotate(q, k.flat[0], k.flat[1], k.flat[2], [0, 0, 0]), s = a[0] * n.x + a[1] * n.y + a[2] * n.z < 0 ? -1 : 1; to = mulQuat(between(a[0] * s, a[1] * s, a[2] * s, n), q); }
+          f.lay = { t: 0, q: to, p: [p.x, p.y + k.half * 0.15, p.z], sup };
+        }
+        continue;
+      }
+      p.x += v.x * dt; p.y += v.y * dt; p.z += v.z * dt;
+      if (p.y < -12 || f.age > 14) { out(); this.land(k, null); }
+    }
   }
 
   // ---------------------------------------------------------------- куски на арматуре
@@ -335,9 +417,10 @@ export class DestructionWorld {
   }
 
   /** После дробления: поставить коллайдеры новым ячейкам на место старых. */
-  swapColliders(b, hit, fresh, cluster) {
+  swapColliders(b, hit, fresh, cluster, hole = null) { // hole — куски, которые сейчас же улетят: коллайдер им не нужен
     for (const c of hit) { this.dropCollider(c); if (cluster) cluster.cells.delete(c); }
     for (const c of fresh) {
+      if (hole?.has(c)) { if (cluster) cluster.cells.add(c); continue; }
       if (cluster) { cluster.cells.add(c); this.addCollider(c, cluster.body, cluster.origin, 0.008); }
       else this.addCollider(c, b.body, [0, 0, 0], 0);
     }
@@ -345,11 +428,11 @@ export class DestructionWorld {
   }
 
   /** Разделить тело на связные части, если оно распалось. */
-  resplit(k, opt = {}) {
+  resplit(k, { fresh = false, ...opt } = {}) { // fresh — куска стало меньше: у остатка другие масса и центр, заводим его заново
     if (!this.clusters.has(k)) return;
     if (!k.cells.size) { this.removeCluster(k); return; }
     const comps = k.building.components(k.cells, false);
-    if (comps.length < 2) return;
+    if (comps.length < 2 && !fresh) return;
     for (const g of comps) {
       if (g.cells.reduce((s, c) => s + c.vol, 0) < 0.004) {
         const v = k.body.linvel();
@@ -453,9 +536,7 @@ export class DestructionWorld {
   }
 
   breakGlass(b, g, from, P) {
-    g.broken = true;
-    const w = (from && this.clusters.has(from) ? from : b).toWorld(g.c), d = g.decor;
-    this.hooks.glass(g, b, w, !d.gone && !d.host && this.rng() < 0.85, P);
+    g.broken = true; const w = (from && this.clusters.has(from) ? from : b).toWorld(g.c), d = g.decor; this.panes.push([g, b, w, !d.gone && !d.host && this.rng() < 0.85, P]);
   }
 
   // ---------------------------------------------------------------- взрыв
@@ -496,14 +577,11 @@ export class DestructionWorld {
         if (near < R) ops.push({ dist: near + 0.5, run: () => this.clusters.has(k) && this.blastElement(k.building, el, k, q, P, dir, R * 0.9, { bias, push }) });
       }
     }
-    ops.push({ dist: R + 1, run: () => this.smashDecor(P, dir, decor) });
+    for (const b of this.buildings) { const p = b.toRest(P); for (const el of b.elements) if (el.decor.length) { const dd = boxDist(el.lo, el.hi, p); if (dd < 6.5 * decor) ops.push({ dist: R + 1 + dd * 0.1, run: () => this.smashDecor(P, dir, decor, el) }); } }
     ops.sort((x, y) => x.dist - y.dist);
     this.queue.unshift(...ops);
     // улёгшаяся мелочь рядом разлетается щебнем
-    this.ghosts = this.ghosts.filter((k) => {
-      const d = Math.hypot(k.gp[0] - P[0], k.gp[1] - P[1], k.gp[2] - P[2]); if (d > R + 1.2) return true;
-      return this.crumble(k);
-    });
+    this.scatter(P, R, R + 3.5, 7 * Math.max(0.6, push ** 0.5));
     // импульс по всему подвижному
     const reach = 8 * Math.max(1, push ** 0.5);
     const shove = (body, m, size) => {
@@ -517,7 +595,7 @@ export class DestructionWorld {
     for (const p of [...this.props]) {
       const t = p.body.translation(), d = Math.hypot(t.x - P[0], t.y - P[1], t.z - P[2]);
       if (d > reach) continue;
-      if (d < props || (d < props * 1.7 && !this.blocked(P, [t.x, t.y + 0.4, t.z], d))) this.removeProp(p, true, { from: P, power: clamp(1.5 - d * 0.2, 0.5, 1.4) });
+      if (d < props || (d < props * 1.7 && !this.blocked(P, [t.x, t.y + 0.4, t.z], d))) this.queue.push({ dist: R + d, run: () => this.removeProp(p, true, { from: P, power: clamp(1.5 - d * 0.2, 0.5, 1.4) }) });
       else if (!p.dormant) { p.hit = this.time; shove(p.body, p.m, 0.25); }
     }
   }
@@ -549,7 +627,7 @@ export class DestructionWorld {
       if (d < core) { ops.push({ dist: d, run: () => { if (this.clusters.has(k)) { this.pulverize(k.building, [...k.cells], k, [0, 6, 0]); this.removeCluster(k); } } }); continue; }
       if (d < reach) this.shove(k.body, k.mass, P, clamp(1400 * push * (1 - d / reach) ** 2 * Math.cbrt(k.vol) ** 2 / k.mass, 0, 20));
     }
-    this.ghosts = this.ghosts.filter((k) => Math.hypot(k.gp[0] - P[0], k.gp[1] - P[1], k.gp[2] - P[2]) > R + 2 || this.crumble(k));
+    this.scatter(P, core * 0.7, R + 7, 15);
     for (const p of this.props) {
       const t = p.body.translation(), d = Math.hypot(t.x - P[0], t.y - P[1], t.z - P[2]); if (d > reach) continue;
       if (d < props) ops.push({ dist: R + d * 0.1, run: () => this.removeProp(p, true, { from: P, power: clamp(2.2 - d * 0.15, 0.6, 2) }) });
@@ -581,7 +659,7 @@ export class DestructionWorld {
     for (const c of list) if (near(c) < edge * (0.86 + this.rng() * 0.28)) gone.add(c);
     for (const c of gone) {
       const at = b.toWorld(c.pos), q = near(c), grip = q > core * 0.5 && el.reinf ? this.catchAt(el, c, gone) : null;
-      if (grip) { this.hang(b, this.spawnCluster(b, [c], null, { dv: out(at, v * 0.15), spin: 2, fly: true }), grip, 20 + this.rng() * 90); continue; }
+      if (grip) { this.hang(b, this.spawnCluster(b, [c], null, { dv: out(at, v * 0.15), spin: 2, fly: true, keep: true }), grip, 20 + this.rng() * 90); continue; }
       if (q > core * 0.24 && this.clusters.size < LIMITS.bodies && c.vol > 0.008 && this.rng() < 0.84) this.spawnCluster(b, [c], null, { dv: out(at, v * (0.6 + this.rng() * 0.8)), spin: 7, fly: true }); else dust.push(c);
     }
     if (dust.length) this.pulverize(b, dust, null, out(w, v));
@@ -642,9 +720,9 @@ export class DestructionWorld {
     if (r < 0.22) return;
     const cells = [...el.cells].filter((c) => c.cluster === cluster);
     const res = b.fracture(el, cells, l[0], l[1], { hole: r, reach: r * 1.75 + 0.25, fine: fine || clamp(r * 0.27, 0.2, 0.36), coarse: 1.35 });
-    if (!res.fresh.length) return;
-    this.swapColliders(b, res.hit, res.fresh, cluster);
-    const src = cluster || b, dust = [], solo = [];
+    if (!res.fresh.length && !res.hole.length) return;
+    this.swapColliders(b, res.hit, res.fresh, cluster, new Set(res.hole));
+    const src = cluster || b, dust = [], solo = []; if (!cluster) { b.dirty = true; b.nextSolve = Math.max(b.nextSolve, this.time + 0.12); }
     for (const c of res.hole) {
       const d = Math.hypot(c.cx - l[0], c.cy - l[1]) / r;
       const roomy = this.clusters.size < LIMITS.bodies && this.stats.awake < LIMITS.awake * 1.3;
@@ -655,18 +733,21 @@ export class DestructionWorld {
       const s = (6.5 * push * (0.4 + this.rng())) / (0.6 + d), back = this.rng() < 0.3 ? -0.55 : 1;
       return [(dx / d) * s + dir[0] * s * bias * back + (this.rng() - 0.5) * 2, (dy / d) * s + 1.2 * this.rng() + dir[1] * s * back, (dz / d) * s + dir[2] * s * bias * back + (this.rng() - 0.5) * 2];
     };
-    const gone = new Set(res.hole);
-    for (const c of solo) {
-      const grip = cluster ? null : this.catchAt(el, c, gone), k = this.spawnCluster(b, [c], cluster, { dv: grip ? kick(c).map((v) => v * 0.25) : kick(c), spin: grip ? 2 : 9, fly: true });
+    const gone = new Set(res.hole), jobs = [], ok = (c) => !c.dead && c.cluster === cluster, here = () => !cluster || this.clusters.has(cluster);
+    // куски из дыры разлетаются порциями по несколько штук: крупная плита не подвесит кадр
+    for (let i = 0; i < solo.length; i += 5) jobs.push({ dist: 0, run: () => { if (here()) for (const c of solo.slice(i, i + 5)) {
+      if (!ok(c)) continue; const grip = cluster ? null : this.catchAt(el, c, gone), k = this.spawnCluster(b, [c], cluster, { dv: grip ? kick(c).map((v) => v * 0.25) : kick(c), spin: grip ? 2 : 9, fly: true, keep: !!grip });
       if (grip) this.hang(b, k, grip, 5 + this.rng() * 55);
-    }
-    for (const c of dust) this.pulverize(b, [c], cluster, kick(c));
-    const w = src.toWorld(el.toRest(l[0], l[1]));
-    this.hooks.dust({ pos: w, amount: r * (el.t / 0.2), vel: [dir[0] * 2, 0.4, dir[2] * 2], kind: el.reinf ? 'concrete' : 'brick', burst: true });
-    this.hooks.hole({ el, b, pos: w, r, n: quatRotate(cluster ? mulQuat(cluster.body.rotation(), el.q) : mulQuat(b.quat, el.q), 0, 0, 1, [0, 0, 0]), dir, cluster, P });
-    if (!cluster) { this.dirtyEls.add(el); b.dirty = true; b.nextSolve = Math.max(b.nextSolve, this.time + 0.12); }
-    else this.resplit(cluster, { spin: 3 });
-    this.fixDecor([el]);
+    } } });
+    for (let i = 0; i < dust.length; i += 8) jobs.push({ dist: 0, run: () => { if (here()) for (const c of dust.slice(i, i + 8)) if (ok(c)) this.pulverize(b, [c], cluster, kick(c)); } });
+    const w = src.toWorld(el.toRest(l[0], l[1])), n = quatRotate(cluster ? mulQuat(cluster.body.rotation(), el.q) : mulQuat(b.quat, el.q), 0, 0, 1, [0, 0, 0]);
+    jobs.push({ dist: 0, run: () => {
+      this.hooks.dust({ pos: w, amount: r * (el.t / 0.2), vel: [dir[0] * 2, 0.4, dir[2] * 2], kind: el.reinf ? 'concrete' : 'brick', burst: true });
+      this.hooks.hole({ el, b, pos: w, r, n, dir, cluster: cluster && this.clusters.has(cluster) ? cluster : null, P });
+      if (!cluster) { this.dirtyEls.add(el); b.dirty = true; b.nextSolve = Math.max(b.nextSolve, this.time + 0.12); } else if (here()) { cluster.dirtyMesh = true; this.resplit(cluster, { spin: 3, fresh: true }); }
+      this.fixDecor([el]);
+    } });
+    this.queue.unshift(...jobs);
   }
 
   // ---------------------------------------------------------------- удары
@@ -699,10 +780,11 @@ export class DestructionWorld {
       const was = Math.hypot(p.x, p.y, p.z), need = k.vol > 0.3 ? 1.9 : 3.2;
       if (dv > need && was > need * 0.8 && this.time > k.cool && this.time - k.born > 0.2) {
         k.cool = this.time + 0.25;
-        this.onImpact(k, dv);
+        this.onImpact(k, dv, was);
       }
     }
     for (const k of [...this.clusters]) if (k.lost) this.removeCluster(k);
+    if (this.chips.length) this.flight(dt);
     const broken = [];
     for (const p of this.props) {
       if (p.dormant || p.body.isSleeping()) continue;
@@ -711,9 +793,10 @@ export class DestructionWorld {
       if (p.body.translation().y < -20) broken.push([p, false]);
       else if (!p.flat && dv > (p.m > 40 ? 4.6 : 3.8) && this.time - (p.hit ?? -9) > 0.12) broken.push([p, true]); // грохнулось об пол — в щепки
     }
-    for (const [p, s] of broken) this.removeProp(p, s, { power: 0.5 });
+    for (const [p, s] of broken) if (s) { p.flat = true; this.queue.push({ dist: 0, run: () => this.removeProp(p, true, { power: 0.5 }) }); } else this.removeProp(p, false);
     this.stats.awake = awake;
-    for (let i = this.timers.length - 1; i >= 0; i--) if (this.timers[i].t <= this.time) this.timers.splice(i, 1)[0].fn();
+    const it = awake > 130 ? 2 : awake > 60 ? 3 : 4; if (it !== this.iters) this.world.integrationParameters.numSolverIterations = this.iters = it; // в большом обвале точность каждого касания не видна
+    const t0 = performance.now(); for (let i = this.timers.length - 1; i >= 0; i--) if (this.timers[i].t <= this.time) { const T = this.timers[i]; this.timers[i] = this.timers[this.timers.length - 1]; this.timers.pop(); T.fn(); if (performance.now() - t0 > 3) break; } // не успели — доделаем в следующем кадре
   }
 
   /**
@@ -732,7 +815,7 @@ export class DestructionWorld {
 
   after(sec, fn) { this.timers.push({ t: this.time + sec, fn }); }
 
-  onImpact(k, dv) {
+  onImpact(k, dv, was = dv) {
     const pts = [], J = k.mass * dv;
     let i = 0;
     for (const c of k.cells) {
@@ -750,10 +833,10 @@ export class DestructionWorld {
     if (!pts.length) { const t = k.body.translation(); pts.push({ p: [t.x, t.y, t.z], other: null }); }
     this.hooks.impact({ pos: pts[0].p, J, dv, mass: k.mass, vol: k.vol, kind: k.cells.values().next().value?.el.reinf ? 'concrete' : 'brick' });
     if (k.vol < 0.03) return;
-    this.queue.push({ J, run: () => this.applyImpact(k, pts, J, dv) });
+    this.queue.push({ J, run: () => this.applyImpact(k, pts, J, dv, was) });
   }
 
-  applyImpact(k, pts, J, dv) {
+  applyImpact(k, pts, J, dv, was = dv) {
     const { rng } = this, b = k.building;
     // 1. урон тому, во что врезались
     const seen = new Set();
@@ -781,7 +864,7 @@ export class DestructionWorld {
         const r = clamp(0.3 * Math.sqrt(ratio), 0.3, 1.25);
         const cells = [...el.cells].filter((c) => c.cluster === host);
         const res = Hb.fracture(el, cells, q[0], q[1], { hole: r, reach: r * 2 + 0.3, fine: clamp(r * 0.5, 0.3, 0.55), coarse: 1.5 });
-        if (!res.fresh.length) continue;
+        if (!res.fresh.length && !res.hole.length) continue;
         this.swapColliders(Hb, res.hit, res.fresh, host);
         const dust = [];
         for (const c of res.hole) {
@@ -795,6 +878,7 @@ export class DestructionWorld {
     }
     // 2. сам обломок ломается
     if (!this.clusters.has(k)) return;
+    const V0 = Math.max(dv, was * 0.75); if (V0 > 5.4 && k.vol > 0.05) { this.wreck(k, pts.map((q) => q.p), V0); return; }
     const crowded = this.stats.awake > LIMITS.awake || this.clusters.size > LIMITS.bodies;
     if (crowded && k.vol < 1.5) return;
     const hit = pts.map((q) => k.toRest(q.p));
@@ -828,6 +912,34 @@ export class DestructionWorld {
     this.resplit(k);
   }
 
+  /**
+   * Упало с высоты: плита не остаётся целой. Чем быстрее прилетела, тем мельче бой: с одного этажа — на крупные куски,
+   * с пятого — в щебень с торчащей арматурой. Каждая панель дробится отдельной операцией, чтобы не было рывка.
+   */
+  wreck(k, pts, v) {
+    const E = clamp((v - 5.4) / 9, 0, 1), b = k.building, hit = pts.map((p) => k.toRest(p)), near = (p) => Math.min(...hit.map((h) => Math.hypot(h[0] - p[0], h[1] - p[1], h[2] - p[2])));
+    const els = [...new Set([...k.cells].map((c) => c.el))].map((el) => [el, near(el.pos)]).sort((a, c) => a[1] - c[1]), deep = 3.2 + E * 7; k.cool = this.time + 0.35;
+    const todo = els.filter(([, d], i) => i === 0 || d < deep), ops = todo.map(([el], i) => ({ dist: i, run: () => {
+      if (!this.clusters.has(k)) return; const cells = [...el.cells].filter((c) => c.cluster === k); if (!cells.length) return;
+      const at = hit.reduce((a, h) => (Math.hypot(h[0] - el.pos[0], h[1] - el.pos[1], h[2] - el.pos[2]) < Math.hypot(a[0] - el.pos[0], a[1] - el.pos[1], a[2] - el.pos[2]) ? h : a)), q = el.toLocal(at), area = cells.reduce((s, c) => s + c.area, 0);
+      const fine = lerpN(0.62, 0.30, E), res = area > 0.16 ? b.fracture(el, cells, q[0], q[1], { hole: 0.4 + E * 1.1, reach: 12, fine, coarse: lerpN(1.05, 0.56, E) }) : { fresh: [], hit: [] };
+      if (res.fresh.length) { for (const c of res.hit) { this.dropCollider(c); k.cells.delete(c); } for (const c of res.fresh) k.cells.add(c); }
+      const dust = [], list = [...el.cells].filter((c) => c.cluster === k), P = pts[0], u = k.body.linvel(), full = this.clusters.size > LIMITS.bodies * 0.9;
+      for (const c of list) {
+        const d = near(c.pos), w = k.toWorld(c.pos), dx = w[0] - P[0], dz = w[2] - P[2], l = Math.max(0.4, Math.hypot(dx, dz)), s = v * (0.10 + 0.30 * this.rng()) / (0.7 + d * 0.35);
+        if (this.rng() < (0.10 + 0.40 * E) * (d < 1.4 ? 1.5 : 0.7) || (full && c.vol > 0.2 === false && this.rng() < 0.3)) { dust.push(c); continue; }
+        if (c.nb.length && c.vol > 0.05 && this.rng() > 0.6 + 0.4 * E) continue; // часть кусков держится вместе на сетке
+        this.spawnCluster(b, [c], k, { dv: [(dx / l) * s - u.x * 0.3, v * 0.10 * this.rng(), (dz / l) * s - u.z * 0.3], spin: 3 + 5 * E, light: full ? 0.2 : 0.075 });
+      }
+      this.pulverize(b, dust, k, [0, v * 0.12, 0]);
+      for (const J of el.joints) for (const w of J.pts) if (w.ca.cluster === k || w.cb?.cluster === k) w.ok = false;
+      for (const c of k.cells) if (!c.collider) this.addCollider(c, k.body, k.origin, 0.008); k.dirtyMesh = true;
+      if (i < 4) this.hooks.wreck({ pos: P, v, E, area, reinf: el.reinf, el }); this.fixDecor([el]);
+      if (i === todo.length - 1) this.resplit(k, { spin: 2, fresh: true });
+    } }));
+    this.queue.unshift(...ops);
+  }
+
   // ---------------------------------------------------------------- несущая способность
   /** Разбить крупный неопёртый кусок на группы по несколько панелей. */
   partition(b, cells) {
@@ -850,28 +962,30 @@ export class DestructionWorld {
     return out;
   }
 
-  structure(b, budget) {
-    if (b.dirty) {
-      b.dirty = false; b.needSolve = true; b.prep = null; // дом изменился — недоделанная подготовка устарела
-      const loose = b.components(b.standing(), true).filter((g) => !g.grounded);
-      const els = new Set();
-      for (const g of loose) {
-        const vol = g.cells.reduce((s, c) => s + c.vol, 0);
-        for (const c of g.cells) els.add(c.el);
-        if (vol < 0.004) { this.pulverize(b, g.cells, null, [0, 0, 0]); continue; }
-        for (const part of this.partition(b, g.cells)) {
-          const k = this.spawnCluster(b, part, null, { spin: 0.12 }), B = this.lastBlast;
-          if (B?.panels && this.time - B.t < 0.5) { // панель уносит давлением
-            const w = b.toWorld(k.origin), d = Math.max(1, Math.hypot(w[0] - B.p[0], w[1] - B.p[1], w[2] - B.p[2])), f = Math.max(0, 1 - d / (B.panels * 2)) * 9;
-            if (f > 0) k.hit = this.time; if (f > 0) k.body.setLinvel({ x: ((w[0] - B.p[0]) / d) * f, y: ((w[1] - B.p[1]) / d) * f * 0.6 + f * 0.15, z: ((w[2] - B.p[2]) / d) * f }, true);
-          }
-          if (k.vol > 0.25) this.hooks.detach(k);
-          if (k.vol > 0.05 && k.vol < 1.3 && this.hangs.length < LIMITS.hangs && this.rng() < 0.45) this.snag(b, k, part);
-          this.wakeProps(b, k.origin, 2.2 + Math.cbrt(k.vol) * 1.5);
-          if (k.vol > 0.1) this.thaw(b.toWorld(k.origin), 4);
-        }
+  /** Часть дома ни на чём не держится: отделить и отпустить. */
+  part(b, all) {
+    const cells = all.filter((c) => !c.cluster && !c.dead); if (!cells.length) return;
+    const els = new Set(cells.map((c) => c.el)), vol = cells.reduce((s, c) => s + c.vol, 0);
+    if (vol < 0.004) this.pulverize(b, cells, null, [0, 0, 0]);
+    else for (const part of this.partition(b, cells)) {
+      const k = this.spawnCluster(b, part, null, { spin: 0.12 }), B = this.lastBlast;
+      if (B?.panels && this.time - B.t < 0.6) { // панель уносит давлением
+        const w = b.toWorld(k.origin), d = Math.max(1, Math.hypot(w[0] - B.p[0], w[1] - B.p[1], w[2] - B.p[2])), f = Math.max(0, 1 - d / (B.panels * 2)) * 9;
+        if (f > 0) { k.hit = this.time; k.body.setLinvel({ x: ((w[0] - B.p[0]) / d) * f, y: ((w[1] - B.p[1]) / d) * f * 0.6 + f * 0.15, z: ((w[2] - B.p[2]) / d) * f }, true); }
       }
-      if (els.size) this.fixDecor(els);
+      if (k.vol > 0.25) this.hooks.detach(k);
+      if (!k.chip && k.vol > 0.05 && k.vol < 1.3 && this.hangs.length < LIMITS.hangs && this.rng() < 0.45) this.snag(b, k, part);
+      this.wakeProps(b, k.origin, 2.2 + Math.cbrt(k.vol) * 1.5);
+      if (k.vol > 0.1) this.thaw(b.toWorld(k.origin), 4);
+    }
+    this.fixDecor(els);
+  }
+
+  structure(b, budget) {
+    if (b.dirty) b.prep = null; // дом меняется — недоделанная подготовка уже неверна
+    if (b.dirty && (!this.queue.length || this.time > (b.nextLoose || 0))) { // пока удары ещё сыплются, связность ищем не каждый кадр
+      b.nextLoose = this.time + 0.12; b.dirty = false; b.needSolve = true; b.prep = null; // дом изменился — недоделанная подготовка устарела
+      for (const cells of b.loose()) this.queue.push({ dist: 0, run: () => this.part(b, cells) });
     }
     if (b.prep) {
       const t0 = performance.now(); let s; do s = b.prep.next(); while (!s.done && performance.now() - t0 < budget);
@@ -920,22 +1034,24 @@ export class DestructionWorld {
     if (best) { this.hang(b, k, best, 4 + this.rng() * 45); const v = k.body.linvel(); k.body.setLinvel({ x: v.x * 0.3, y: 0, z: v.z * 0.3 }, true); }
   }
 
-  /** Один раз за кадр: разгрести очередь и посчитать конструкцию в рамках бюджета времени. */
+  /** Один раз за кадр: разгрести очередь и посчитать конструкцию. Срок один на всё: и на удары, и на расчёт, и на новые модели. */
   update(budgetMs = 6) {
-    const t0 = performance.now();
-    let n = 0; if (this.rush > 0) { this.rush--; budgetMs = Math.max(budgetMs, 9); } // первые кадры после бомбы закрыты вспышкой
+    const t0 = performance.now(), left = () => budgetMs - (performance.now() - t0);
+    let n = 0; if (this.rush > 0) { this.rush--; budgetMs = Math.max(budgetMs, 7); } // первые кадры после бомбы закрыты вспышкой
     if (this.queue.length > 60) { // завал ударов: оставляем самые сильные
       const blasts = this.queue.filter((q) => !q.J), hits = this.queue.filter((q) => q.J).sort((a, b) => b.J - a.J).slice(0, 40);
       this.queue = [...blasts, ...hits];
     }
-    while (this.queue.length && (n === 0 || performance.now() - t0 < budgetMs)) { const op = this.queue.shift(); n++; try { op.run(); } catch (e) { this.fault(e); } }
-    for (const b of this.buildings) if (!this.queue.length || performance.now() - t0 < budgetMs || this.time > (this.solvedAt || 0) + 0.25) { this.solvedAt = this.time; this.structure(b, Math.max(1, budgetMs - (performance.now() - t0))); }
+    // если модели стен сильно отстали, сначала догоняем их: дыра должна появиться сразу
+    const late = this.dirtyEls.size > 24 ? 0.45 : 0.75;
+    while (this.queue.length && (n === 0 || left() > budgetMs * (1 - late))) { const op = this.queue.shift(); n++; try { op.run(); } catch (e) { this.fault(e); } }
+    for (const b of this.buildings) if (!this.queue.length || left() > 1 || this.time > (this.solvedAt || 0) + 0.25) { this.solvedAt = this.time; this.structure(b, Math.max(0.8, left() * 0.6)); }
+    if (this.panes.length) { const t1 = performance.now(); n = 0; while (this.panes.length && (n++ < 2 || performance.now() - t1 < 1.6)) this.hooks.glass(...this.panes.shift()); }
     this.checkSupport(); if (this.hangs.length) this.checkHangs();
-    if (this.clusters.size > LIMITS.bodies) this.cull();
+    if (this.clusters.size > LIMITS.bodies) this.cull(); else if (this.ghosts.length > LIMITS.ghosts) this.sweep();
     // модели пересобираем порциями: сначала стены, потом отлетевшие куски
-    const t1 = performance.now(), lim = Math.max(2, budgetMs * 1.3);
-    for (const el of this.dirtyEls) { this.dirtyEls.delete(el); this.hooks.elementChanged(el); if (performance.now() - t1 > lim) break; }
-    if (!this.dirtyEls.size) for (const k of this.clusters) if (k.dirtyMesh) { k.dirtyMesh = false; this.hooks.clusterMesh(k); if (performance.now() - t1 > lim * 1.5) break; }
+    n = 0; for (const el of this.dirtyEls) { this.dirtyEls.delete(el); this.hooks.elementChanged(el); if (++n > 1 && left() < 0) break; }
+    if (this.dirtyEls.size < 8) for (const k of this.clusters) if (k.dirtyMesh) { k.dirtyMesh = false; this.hooks.clusterMesh(k); if (left() < -0.5) break; }
   }
 
   /** Сбой в одной операции не должен останавливать игру. */
@@ -952,10 +1068,11 @@ export class DestructionWorld {
       k.building.destroy([...k.cells]);
       this.bury(k); this.clusters.delete(k); this.ghosts.push(k);
     }
-    while (this.ghosts.length > LIMITS.ghosts) { const k = this.ghosts.shift(); k.gone = true; this.hooks.clusterRemoved(k); }
+    this.sweep();
   }
+  sweep() { while (this.ghosts.length > LIMITS.ghosts) { const k = this.ghosts.shift(); k.gone = true; this.hooks.clusterRemoved(k); } }
 
-  get busy() { return this.stats.awake > 0 || this.queue.length > 0 || this.buildings.some((b) => b.dirty || b.prep || b.solving || b.needSolve); }
+  get busy() { return this.stats.awake > 0 || this.chips.length > 0 || this.queue.length > 0 || this.buildings.some((b) => b.dirty || b.prep || b.solving || b.needSolve); }
 }
 
 function* prepare(b) { return yield* b.graphSteps(); }
@@ -977,6 +1094,11 @@ function boxDist(lo, hi, p) {
   for (let i = 0; i < 3; i++) { const d = p[i] < lo[i] ? lo[i] - p[i] : p[i] > hi[i] ? p[i] - hi[i] : 0; s += d * d; }
   return Math.sqrt(s);
 }
+
+/** Поворот, переводящий единичный вектор (x, y, z) в n. */
+function between(x, y, z, n) { const d = x * n.x + y * n.y + z * n.z, q = { x: y * n.z - z * n.y, y: z * n.x - x * n.z, z: x * n.y - y * n.x, w: 1 + d }, l = Math.hypot(q.x, q.y, q.z, q.w) || 1; q.x /= l; q.y /= l; q.z /= l; q.w /= l; return q; }
+function slerpTo(q, t, a) { const s = q.x * t.x + q.y * t.y + q.z * t.z + q.w * t.w < 0 ? -1 : 1; for (const k of ['x', 'y', 'z', 'w']) q[k] += (t[k] * s - q[k]) * a; const l = Math.hypot(q.x, q.y, q.z, q.w) || 1; q.x /= l; q.y /= l; q.z /= l; q.w /= l; }
+function spinBy(q, w, wl, dt) { const h = wl * dt * 0.5, s = Math.sin(h) / wl, x = w.x * s, y = w.y * s, z = w.z * s, c = Math.cos(h), a = q.x, b = q.y, d = q.z, e = q.w; q.x = c * a + x * e + y * d - z * b; q.y = c * b + y * e + z * a - x * d; q.z = c * d + z * e + x * b - y * a; q.w = c * e - x * a - y * b - z * d; }
 
 export function mulQuat(a, b) {
   return {

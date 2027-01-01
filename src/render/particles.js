@@ -37,7 +37,7 @@ export function bakePuffs(renderer, size, into) {
 
 // Грубая сетка плотности: по ней клубы затеняют друг друга, поэтому густой дым снизу тёмный, а сверху светлый
 const GX = 30, GY = 18, GZ = 30, CELL = 2.4;
-const BINS = 1024, FIELDS = ['life', 'max', 's0', 's1', 'rot', 'rv', 'alpha', 'temp', 'cool', 'drag', 'lift', 'tile', 'kind', 'vis', 'vent', 'top', 'sh', 'ao', 'swirl', 'keep'];
+const BINS = 1024, FIELDS = ['life', 'max', 's0', 's1', 'rot', 'rv', 'alpha', 'temp', 'cool', 'drag', 'lift', 'tile', 'kind', 'vis', 'vent', 'top', 'sh', 'ao', 'swirl', 'keep', 'rank'];
 
 const quadGeo = (cap, attrs) => {
   const g = new THREE.InstancedBufferGeometry();
@@ -50,7 +50,7 @@ const HEAT = 'vec3 fire(float t){ return vec3(1.,.36,.075)*pow(t,1.6)*9. + vec3(
 export class Particles {
   constructor(renderer, capacity, puffSize) {
     this.cap = this.limit = capacity; this.n = 0; this.mult = this.base = 1; this.renderer = renderer; this.puffSize = puffSize;
-    this.probe = null; this.turn = 0; this.time = 0; // probe(x,y,z) — сколько неба видно из точки
+    this.probe = null; this.fill = 10; this.thin = 1; this.cover = 0; this.turn = 0; this.time = 0; // probe(x,y,z) — сколько неба видно из точки
     const F = (k) => new Float32Array(capacity * k);
     this.p = F(3); this.v = F(3); this.col = F(3); for (const k of FIELDS) this[k] = F(1); this.kind = new Uint8Array(capacity); this.dustK = 0.35;
     this.order = new Uint32Array(capacity); this.depth = F(1); this.bin = new Uint16Array(capacity); this.head = new Uint32Array(BINS + 1);
@@ -115,14 +115,14 @@ export class Particles {
     } else this.n++;
     const a = i * 3;
     this.p[a] = x; this.p[a + 1] = y; this.p[a + 2] = z; this.v[a] = vx; this.v[a + 1] = vy; this.v[a + 2] = vz;
-    this.life[i] = -(o.wait || 0); this.max[i] = o.life; this.s0[i] = o.s0; this.s1[i] = o.s1; this.rot[i] = Math.random() * 6.28; this.rv[i] = (Math.random() - 0.5) * (o.spin ?? 0.5);
+    this.life[i] = -(o.wait || 0); this.max[i] = o.life; this.s0[i] = o.s0; this.s1[i] = o.s1; this.rank[i] = Math.random(); this.rot[i] = Math.random() * 6.28; this.rv[i] = (Math.random() - 0.5) * (o.spin ?? 0.5);
     this.col[a] = o.c[0]; this.col[a + 1] = o.c[1]; this.col[a + 2] = o.c[2]; this.alpha[i] = o.a; this.temp[i] = o.t || 0; this.cool[i] = o.cool || 3; this.drag[i] = o.drag ?? 1.5; this.lift[i] = o.lift ?? 0;
     this.tile[i] = Math.floor(Math.random() * GRID * GRID); this.kind[i] = o.spark ? 1 : 0; this.swirl[i] = o.swirl ?? 1; this.keep[i] = o.keep ? 1 : 0; this.sh[i] = this.ao[i] = 1;
     this.vis[i] = this.probe ? this.probe(x, y, z) : 1; this.vent[i] = o.vent || 0; this.top[i] = o.top ?? 1e9;
   }
 
   update(dt, cam) {
-    const { p, v, life, max, kind, drag, lift, vent, vis, top, rot, rv, swirl, s0, s1, alpha } = this, w = this.wind, T = (this.time += dt), third = (this.turn + 1) % 3;
+    const { p, v, life, max, kind, drag, lift, vent, vis, top, rot, rv, swirl, s0, s1, alpha, keep, rank } = this, w = this.wind, T = (this.time += dt), third = (this.turn + 1) % 3;
     for (let i = this.n - 1; i >= 0; i--) {
       if ((life[i] += dt) >= max[i]) { this.copy(--this.n, i); continue; }
       if (life[i] < 0) continue; // ещё не родилась
@@ -153,6 +153,12 @@ export class Particles {
       const q = d[i] = (p[a] - cp.x) * fx + (p[a + 1] - cp.y) * fy + (p[a + 2] - cp.z) * fz; if (q < -s1[i]) { d[i] = 1e9; continue; }
       if (q < lo) lo = q; if (q > hi) hi = q;
     }
+    // Видеочип тонет не от числа клубов, а от закрашенной площади: вблизи каждый клуб — весь экран. Считаем, сколько раз дым
+    // перекрывает экран, и если слишком много — часть клубов не рисуем, а оставшиеся делаем гуще. Общая густота та же.
+    const fc = cam.projectionMatrix.elements[5], asp = cam.aspect || 1; let cover = 0;
+    for (let i = 0; i < n; i += 2) if (d[i] < 1e8) { const t = life[i] / max[i], r = (s0[i] + (s1[i] - s0[i]) * (1 - (1 - t) * (1 - t))) * fc / Math.max(0.6, d[i]); cover += Math.min(1, r * 0.8) * Math.min(1, r * 0.8 / asp); }
+    cover *= 2; this.cover = cover; const need = Math.min(1, this.fill / Math.max(1, cover)); this.thin += (need - this.thin) * (need < this.thin ? 0.35 : 0.03); const thin = this.thin, gain = 1 / thin;
+    if (thin < 0.985) for (let i = 0; i < n; i++) if (d[i] < 1e8 && rank[i] > thin + 0.06 && !keep[i]) d[i] = 1e9;
     const K = (BINS - 1) / Math.max(0.01, hi - lo); head.fill(0);
     for (let i = 0; i < n; i++) if (d[i] < 1e8) head[(bin[i] = ((hi - d[i]) * K) | 0) + 1]++;
     for (let b = 0; b < BINS; b++) head[b + 1] += head[b];
@@ -162,7 +168,8 @@ export class Particles {
     for (let q = 0; q < m; q++) {
       const i = ord[q], t = life[i] / max[i], a = i * 3, o = q * 4, u = 1 - t;
       P[o] = p[a]; P[o + 1] = p[a + 1]; P[o + 2] = p[a + 2]; P[o + 3] = s0[i] + (s1[i] - s0[i]) * (1 - u * u);
-      C[o] = col[a]; C[o + 1] = col[a + 1]; C[o + 2] = col[a + 2]; C[o + 3] = alpha[i] * Math.min(1, Math.max(0.15, t * 14)) * Math.min(1, u * 3.2) * (1 - t * 0.55);
+      const al = thin < 0.985 && !keep[i] ? (1 - Math.pow(1 - Math.min(0.98, alpha[i]), gain)) * clamp((thin + 0.06 - rank[i]) / 0.06, 0, 1) : alpha[i];
+      C[o] = col[a]; C[o + 1] = col[a + 1]; C[o + 2] = col[a + 2]; C[o + 3] = al * Math.min(1, Math.max(0.15, t * 14)) * Math.min(1, u * 3.2) * (1 - t * 0.55);
       M[o] = rot[i]; M[o + 1] = tile[i]; M[o + 2] = temp[i] > 0 ? temp[i] * Math.exp(-life[i] * cool[i]) : 0; M[o + 3] = vis[i];
       V[o] = t; V[o + 1] = sh[i]; V[o + 2] = ao[i];
     }
@@ -199,7 +206,8 @@ export class Particles {
     for (const k of FIELDS) this[k][d] = this[k][s];
   }
 
-  setLevel({ limit, mult, puff }) {
+  setLevel({ limit, mult, puff, fill = 10 }) {
+    this.fill = this.fill0 = fill;
     this.limit = Math.min(this.cap, limit); this.n = Math.min(this.n, this.limit); this.mult = this.base = mult;
     if (puff !== this.puffSize) { this.puffSize = puff; bakePuffs(this.renderer, puff, this.puffs); }
   }

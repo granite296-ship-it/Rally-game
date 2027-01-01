@@ -24,7 +24,7 @@ export class Rubble {
   constructor(scene, world, RAPIER, tex) {
     this.scene = scene; this.max = 20000; this.total = 0; this.flow = 0; this.fat = 1; this.cells = new Map(); this.cam = null;
     this.world = world; this.R = RAPIER; this.ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
-    this.pools = {}; this.turn = 0; this.maxLive = 1600;
+    this.pools = {}; this.turn = 0; this.clock = 0; this.maxLive = 1600;
     const rng = makeRng(5);
     const rock = (k) => {
       const g = new THREE.IcosahedronGeometry(1, 0), p = g.attributes.position, m = new Map();
@@ -141,7 +141,7 @@ export class Rubble {
     if (q) it.q.set(q.x, q.y, q.z, q.w); else it.q.set(R1() - 0.5, R1() - 0.5, R1() - 0.5, R1() - 0.5).normalize();
     it.w.set(R1() - 0.5, R1() - 0.5, R1() - 0.5).multiplyScalar(spin);
     it.sx = sx; it.sy = sy; it.sz = sz; it.r = kind === 'curl' ? 0.012 : Math.min(sx, sy, sz) * 0.5 + 0.004;
-    if (it.rest) this.rouse(it); else { it.age = it.lag = it.next = 0; it.hit = it.stuck = false; }
+    if (it.rest) this.rouse(it); else { it.age = it.next = 0; it.at = this.clock; it.hit = it.stuck = false; }
     this.store(it); this.paint(it);
     return it;
   }
@@ -252,12 +252,15 @@ export class Rubble {
     this.recheck(dt);
     // при завале считаем мелочь через кадр: глаз не заметит, а процессор — ещё как
     const stride = Math.min(4, (all.length > this.maxLive * 2 ? 3 : all.length > this.maxLive ? 2 : 1) + (spent > 9 && all.length > 250 ? 1 : 0));
-    this.turn = (this.turn + 1) % stride;
-    for (let n = all.length - 1; n >= 0; n--) {
+    this.turn = (this.turn + 1) % stride; this.clock += dt;
+    // дольше этого срока за кадр крошкой не занимаемся: до кого не дошла очередь, те наверстают в следующем кадре
+    const t0 = performance.now(), cap = Math.max(1.2, 3 - spent * 0.2); let n = this.from ?? 0;
+    for (let c = all.length; c > 0 && all.length; c--, n--) {
+      if (n < 0 || n >= all.length) n = all.length - 1;
+      if ((c & 31) === 0 && performance.now() - t0 > cap) break;
       const it = all[n], { p, v, P } = it;
-      it.lag += dt;
       if (stride > 1 && it.i % stride !== this.turn) continue;
-      const h = Math.min(it.lag, 0.07); it.lag = 0;
+      const h = Math.min(this.clock - it.at, 0.07); it.at = this.clock;
       it.age += h;
       v[1] -= 9.81 * h;
       if (P.drag) { const k = Math.exp(-P.drag * h); v[0] *= k; v[1] *= k; v[2] *= k; }
@@ -279,6 +282,7 @@ export class Rubble {
       this.store(it);
       if (stop) { it.rest = true; this.file(it); all[n] = all[all.length - 1]; all.pop(); }
     }
+    this.from = n;
     const moved = touched.size > 0; for (const G of touched) G.im.instanceMatrix.needsUpdate = true; touched.clear();
     return moved;
   }
@@ -312,7 +316,7 @@ export class Rubble {
     if (this.zones.length < 40) this.zones.push({ x, y, z, r: r + 0.3, t: 0.06, n: 3 });
   }
 
-  rouse(it) { this.unfile(it); it.rest = it.hit = it.stuck = false; it.age = it.lag = it.next = 0; this.live.push(it); }
+  rouse(it) { this.unfile(it); it.rest = it.hit = it.stuck = false; it.age = it.next = 0; it.at = this.clock; this.live.push(it); }
 
   /** Лежит ли кусок на чём-нибудь. Если нет — падает дальше. */
   seat(it) {

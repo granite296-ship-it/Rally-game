@@ -172,7 +172,7 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
     for (const k in this.pools) { const I = this.pools[k]; I.count = Math.min(64, (count[k] ?? -1) + 1); I.instanceMatrix.needsUpdate = true; }
     // залп разносим по кадрам: следующий взрыв ждёт, пока разберётся предыдущий
     for (let left = Q.length > 14 || Q[0]?.kind === 'gsh' ? 2 : 1; left > 0 && Q.length; left--) {
-      const q = Q[0], heavy = q.kind === 'shell' || q.kind === 'grad' || q.kind === 'rod'; if (heavy && g.D.queue.length > 90 && this.pause > -0.5) break; Q.shift(); if (heavy) { this.pause = 0; left = 0; }
+      const q = Q[0], heavy = q.kind === 'shell' || q.kind === 'grad' || q.kind === 'rod'; if (heavy && (g.D.queue.length > 36 || g.D.dirtyEls.size > 20) && this.pause > -0.9) break; Q.shift(); if (heavy) { this.pause = 0; left = 0; }
       if (q.kind === 'star') { if (R1() < 0.8) g.fire.spot(q.p.x, q.p.y + 0.3, q.p.z, rr(0.25, 0.45), rr(9, 20), 0.7); g.fire.blast([q.p.x, q.p.y, q.p.z], 2, 0.5); g.fx.sparks(q.p.x, q.p.y, q.p.z, 14, { dir: [0, 0.6, 0], speed: 6, temp: 1.2, life: 0.9 }); }
       else if (q.kind === 'rod') { const P = [q.p.x, q.p.y, q.p.z], path = q.inside ? g.D.pierce(P, [q.dir.x, q.dir.y, q.dir.z], { R: 0.8, reach: 40, layers: 14 }) : [], far = path.at(-1); g.fx.fireball(q.p.x, q.p.y + 0.5, q.p.z, 0.8); this.blow(q.p, q.dir, q.n, 0.42, q.inside, 'kab', true); if (far && far.d > 6) g.after.later(0.12, () => this.blow(new THREE.Vector3(...far.p), q.dir, q.n, 0.5, true, 'deep', true)); }
       else if (q.cal) this.land(q); else g.detonate(q.p, q.dir, q.n, q.kind, { hit: q.inside });

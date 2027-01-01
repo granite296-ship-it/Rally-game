@@ -25,7 +25,7 @@ const res = (px) => Math.min(RES_MAX, Math.max(25, Math.round((Math.min(px, dpr)
 // every — раз в сколько кадров перерисовывать тени, пока что-то движется
 export const SHADOW = [{ res: 1024, half: 32, every: 3 }, { res: 2048, half: 40, every: 2 }, { res: 2560, half: 44, every: 2 }, { res: 4096, half: 52, every: 1 }];
 // res — во сколько раз дым рисуется мельче картинки
-export const SMOKE = [{ limit: 900, mult: 0.55, puff: 512, res: 0.4 }, { limit: 1800, mult: 0.8, puff: 1024, res: 0.5 }, { limit: 3000, mult: 1, puff: 1024, res: 0.5 }, { limit: 5500, mult: 1.5, puff: 2048, res: 0.6 }];
+export const SMOKE = [{ limit: 900, mult: 0.55, puff: 512, res: 0.4, fill: 5 }, { limit: 1800, mult: 0.8, puff: 1024, res: 0.5, fill: 8 }, { limit: 3000, mult: 1, puff: 1024, res: 0.5, fill: 11 }, { limit: 5500, mult: 1.5, puff: 2048, res: 0.6, fill: 18 }];
 export const DEBRIS = [{ live: 450, bodies: 240, awake: 90 }, { live: 800, bodies: 380, awake: 140 }, { live: 1200, bodies: 520, awake: 200 }, { live: 1800, bodies: 800, awake: 340 }];
 // сколько мусора остаётся лежать: bits — мелочь, lumps — куски бетона
 export const LITTER = [[3e3, 300], [8e3, 700], [2e4, 1500], [4e4, 3000], [8e4, 6000], [Infinity, Infinity]].map(([bits, lumps]) => ({ bits, lumps }));

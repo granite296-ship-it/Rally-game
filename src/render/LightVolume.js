@@ -7,6 +7,8 @@ import { pointInPoly } from '../destruction/poly.js';
 import { hash } from '../core/math.js';
 
 const H = 0.5, SH = 0.25, BOUNCE = 0.78;
+const TONE = Uint8Array.from({ length: 1024 }, (_, i) => Math.min(255, (0.04 + 0.96 * Math.pow(i / 1023, 0.62)) * 255));
+const NOISE = Float32Array.from({ length: 4096 }, (_, i) => 0.55 + 0.75 * hash(i & 15, (i >> 4) & 15, i >> 8));
 
 function vol(data, x, y, z, format = THREE.RedFormat) {
   const t = new THREE.Data3DTexture(data, x, y, z);
@@ -40,6 +42,7 @@ export class LightVolume {
     this.sn = [Math.ceil((s.len + 4) / SH), Math.ceil((s.height + 2) / SH), Math.ceil((s.depth * 2 + 4) / SH)];
     this.soot = new Uint8Array(this.sn[0] * this.sn[1] * this.sn[2] * 2); // R — копоть, G — сколы отделки
     this.sootTex = vol(this.soot, ...this.sn, THREE.RGFormat); this.sootWait = 0;
+    this.sootSrc = vol(this.soot, ...this.sn, THREE.RGFormat); this.sootSrc.version = 0; this.box = new THREE.Box3(); this.at0 = new THREE.Vector3();
   }
 
   each(fn) {
@@ -70,9 +73,10 @@ export class LightVolume {
     this.faces.set(el, list);
   }
 
-  sweep(rev) {
+  /** part из of — обойти только часть слоёв: один проход растягивается на несколько кадров. */
+  sweep(rev, part = 0, of = 1) {
     const [nx, ny, nz] = this.n, v = this.val, [bx, by, bz] = this.block, sy = nx, sz = nx * ny;
-    for (let q = 1; q < nz - 1; q++) {
+    const m = nz - 2; for (let q = 1 + Math.floor((m * part) / of), e = 1 + Math.floor((m * (part + 1)) / of); q < e; q++) {
       const z = rev ? nz - 1 - q : q;
       for (let y = 1; y < ny - 1; y++) {
         let i = z * sz + y * sy + 1;
@@ -92,7 +96,7 @@ export class LightVolume {
 
   write() {
     const v = this.val, o = this.out;
-    for (let i = 0; i < v.length; i++) o[i] = Math.min(255, (0.04 + 0.96 * Math.pow(v[i], 0.62)) * 255);
+    for (let i = 0; i < v.length; i++) o[i] = TONE[Math.min(1023, (v[i] * 1023.5) | 0)];
     this.tex.needsUpdate = true;
   }
 
@@ -100,15 +104,19 @@ export class LightVolume {
 
   update(dt) {
     this.sootWait -= dt;
-    if (this.sootDirty && this.sootWait <= 0) { this.sootDirty = false; this.sootWait = 0.12; this.sootTex.needsUpdate = true; }
+    if (this.sootDirty && this.sootWait <= 0) { // копоть занимает пару мегабайт: в видеопамять отправляем только изменившийся кусок
+      this.sootDirty = false; this.sootWait = 0.12; const B = this.box, R = LightVolume.renderer, v = B.getSize(this.at0);
+      if (!R || !R.properties.get(this.sootTex).__webglTexture || v.x * v.y * v.z > this.soot.length * 0.3) this.sootTex.needsUpdate = true; else R.copyTextureToTexture(this.sootSrc, this.sootTex, B, this.at0.copy(B.min));
+      B.makeEmpty();
+    }
     this.wait -= dt;
     if (this.dirty.size && this.wait <= 0) {
       const t0 = performance.now(); for (const el of this.dirty) { this.mark(el); this.dirty.delete(el); if (performance.now() - t0 > 1.5) break; }
-      this.sweeps = 16; this.wait = this.dirty.size ? 0 : 0.2;
+      this.sweeps = Math.max(this.sweeps, 30); this.wait = this.dirty.size ? 0 : 0.25;
     }
     if (this.sweeps > 0) {
-      this.sweep(this.sweeps & 1); // по проходу за кадр: свет доходит в комнату за четверть секунды, зато без рывка
-      if (--this.sweeps % 4 === 0) this.write();
+      const q = --this.sweeps; this.sweep(Math.floor(q / 3) & 1, 2 - (q % 3), 3); // по трети прохода за кадр: свет доходит в комнату за полсекунды, зато без рывка
+      if (q % 9 === 0) this.write();
     }
   }
 
@@ -134,15 +142,17 @@ export class LightVolume {
   }
 
   /** Закоптить (ch 0) или отбить отделку (ch 1) вокруг точки p (координаты здания), r — радиус, k — сила. */
-  burn(p, r, k = 1, ch = 0) {
+  burn(p, r, k = 1, ch = 0, part = 0, of = 1) { // part из of — только часть слоёв: большой взрыв коптит в несколько приёмов
     const [nx, ny, nz] = this.sn, R = Math.ceil(r / SH) + 1, c = p.map((v, q) => (v - this.min[q]) / SH - 0.5), S = this.soot, A = k * 210;
-    const x0 = Math.max(0, Math.floor(c[0] - R)), x1 = Math.min(nx - 1, c[0] + R), y0 = Math.max(0, Math.floor(c[1] - R)), y1 = Math.min(ny - 1, c[1] + R), z0 = Math.max(0, Math.floor(c[2] - R)), z1 = Math.min(nz - 1, c[2] + R);
-    for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
-      const d2 = ((x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2) * SH * SH / (r * r);
-      if (d2 >= 1) continue;
-      const i = ((z * ny + y) * nx + x) * 2 + ch;
-      S[i] = Math.min(255, S[i] + (1 - d2) * (0.55 + 0.75 * hash(x, y, z)) * A);
+    const x0 = Math.max(0, Math.floor(c[0] - R)), x1 = Math.min(nx - 1, c[0] + R), y0 = Math.max(0, Math.floor(c[1] - R)), y1 = Math.min(ny - 1, c[1] + R), zl = c[2] - R, zh = (R * 2 + 1) / of, z0 = Math.max(0, Math.floor(zl + zh * part)), z1 = Math.min(nz - 1, part === of - 1 ? c[2] + R : Math.floor(zl + zh * (part + 1)) - 1);
+    const iq = (SH * SH) / (r * r);
+    for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {
+      const e = ((y - c[1]) ** 2 + (z - c[2]) ** 2) * iq; if (e >= 1) continue; // строка целиком вне шара
+      const w = Math.sqrt((1 - e) / iq), a = Math.max(x0, Math.ceil(c[0] - w)), b = Math.min(x1, c[0] + w), o = (z * ny + y) * nx, h = (y * 71 + z * 263) | 0;
+      for (let x = a; x <= b; x++) { const dx = x - c[0], i = (o + x) * 2 + ch; S[i] = Math.min(255, S[i] + (1 - e - dx * dx * iq) * NOISE[(h + x * 31) & 4095] * A); }
     }
+    if (x1 < x0 || y1 < y0 || z1 < z0) return;
+    const B = this.box, a = B.min, b = B.max; a.x = Math.min(a.x, x0); a.y = Math.min(a.y, y0); a.z = Math.min(a.z, z0); b.x = Math.max(b.x, Math.floor(x1) + 1); b.y = Math.max(b.y, Math.floor(y1) + 1); b.z = Math.max(b.z, Math.floor(z1) + 1);
     this.sootDirty = true;
   }
 

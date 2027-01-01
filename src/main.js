@@ -10,6 +10,7 @@ import { createSky, bakeSky, fitSun } from './render/sky.js';
 import { MOOD, setMood, SUN_COLOR, LAMP } from './render/mood.js';
 import { SITES, SPAWN, SPAWN_YAW } from './world/plan.js';
 import { BuildingView } from './render/BuildingView.js';
+import { LightVolume } from './render/LightVolume.js';
 import { Particles, bakePuffs } from './render/particles.js';
 import { Rubble } from './render/rubble.js';
 import { Post } from './render/post.js';
@@ -32,7 +33,7 @@ import { LIMITS } from './destruction/DestructionWorld.js';
 import { SolveHost } from './destruction/SolveHost.js';
 import { clamp, lerp } from './core/math.js';
 import { Governor } from './governor.js';
-import { warmup } from './warmup.js';
+import { warmup, warmRuin } from './warmup.js';
 import { Peels } from './render/peels.js';
 import { Strands } from './render/strands.js';
 import { Wells } from './world/water.js';
@@ -78,7 +79,7 @@ class Game {
   async init() {
     await say('Запускаю физику');
     await RAPIER.init();
-    await tick(); warmup(RAPIER);
+    await tick(); warmup(RAPIER); try { warmRuin(RAPIER); } catch (e) { console.warn(e); }
     const canvas = $('view');
     const r = this.renderer = new THREE.WebGLRenderer({ canvas, antialias: false, powerPreference: 'high-performance', stencil: false });
     const set = this.settings = new Settings(r.getContext(), params.get('q')), S = set.v;
@@ -117,10 +118,11 @@ class Game {
     this.player.onStep = (k) => { const q = this.camera.position, [a, c] = this.env.surface(q.x, q.z), out = !this.env.inHouse(q.x, q.z); this.audio.step(k, !out ? 'step' : MOOD.season === 2 ? 'snow' : a > 90 || c > 90 ? 'step' : 'soft'); }; this.rubble.skip = this.player.body;
     this.yardHooks(); this.strands = new Strands(this.scene); this.wells = new Wells({ scene: this.scene, time: this.env.time, fx: this.fx, audio: this.audio, land: this.env.land, quench: (...a) => this.fire.quench(...a) });
     this.rpg = new RPG7({ scene: this.scene, camera: this.camera, physics: this.physics, player: this.player, fx: this.fx, audio: this.audio, onHit: (h) => this.boom(h) });
-    this.rpg.onPass = (a, b) => this.throughGlass(a, b); this.player.floor = this.rubble.floor;
+    this.rpg.onPass = (a, b) => this.throughGlass(a, b); this.player.floor = this.rubble.floor; this.D.skip = this.player.body;
     this.strike = new Strike(this); this.charges = new Charges(this); this.guns = new Guns(this); this.drone = new Drone(this); this.after = new Aftermath(this);
     this.rpg.onTool = (id) => ({ laser: () => this.strike.call(), charge: () => this.charges.throw(), toss: () => this.guns.toss(this.rpg.hold), fpv: () => this.drone.start() })[id]();
     this.rpg.onGun = (w) => this.guns.fire(w);
+    LightVolume.renderer = r;
     this.post = new Post(r, this.scene, this.camera, this.fx);
     this.mirror.hide.push(this.rpg.view);
     this.timeScale = 1; this.slow = false; this.time = 0; this.acc = 0; this.playing = false; this.expo = 1; this.shockT = 9;
@@ -151,7 +153,7 @@ class Game {
       this.views.set(b, v);
       this.D.addBuilding(b);
     }
-    if (this.physics) this.physics.D = this.D;
+    if (this.physics) this.physics.D = this.D; if (this.player) this.D.skip = this.player.body;
     this.fire.bind({ D: this.D, views: this.views, cars: this.env.cars }); this.leaks.length = this.edges.length = 0;
     this.shadowDirty = true;
   }
@@ -199,6 +201,14 @@ class Game {
         const d = this.camera.position.distanceTo(this.v3.set(...pos));
         if (J > 15000 && vol > 0.1 && this.time > (this.dentT || 0) && pos[1] < this.env.height(pos[0], pos[2]) + 0.5) { this.dentT = this.time + 0.14; this.env.dent(pos[0], pos[2], J); }
         if (J > 9000) this.player?.shake(clamp((J / 90000) * (1 - d / 40), 0, 0.2), 0.45);
+      },
+      // плита разбилась о землю: облако, крошка, оголённая арматура
+      wreck: ({ pos, v, E, area, reinf, el }) => {
+        const kind = reinf ? 'concrete' : 'brick', n = clamp(area, 0.5, 14); this.fx.dust(...pos, 0, 0.6, 0, clamp(0.5 + n * 0.16 * (0.5 + E), 0.5, 3), dustC[kind], true);
+        this.rubble.burst({ pos, vel: [0, v * 0.14, 0], spread: 0.4 + Math.sqrt(n) * 0.35, count: Math.round(14 + n * 8 * (0.4 + E)), kind, size: 0.1, fan: 1.5 + v * 0.28 });
+        if (reinf) this.rubble.rods(pos, Math.round(1 + n * 0.5 * (0.3 + E)), [0, v * 0.1, 0], 0.5 + Math.sqrt(n) * 0.3);
+        const layer = el.front; if (layer !== undefined) this.rubble.flakes({ pos, vel: [0, v * 0.12, 0], spread: 0.6 + Math.sqrt(n) * 0.3, count: Math.round(4 + n), layer, tint: el.tint ?? 0xffffff, size: 0.07, fan: 2 + v * 0.15 });
+        if (pos[1] < 3) this.smudge(pos, 2 + Math.sqrt(n), 0.25);
       },
       crack: ({ pos, area }) => {
         this.audio.crack(pos, area); if (R1() < 0.5) this.fx.dust(...pos, 0, -0.3, 0, clamp(area * 0.6, 0.12, 0.7));
@@ -364,7 +374,7 @@ class Game {
   detonate(p, dir, n, id, { skip = null, hit = true, size = 1 } = {}) {
     const B = BLAST[id], k = size * (id === 'tank' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
     if (B.fx && id !== 'tbg' && id !== 'tank') this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8);
-    for (const [b, v] of this.views) { const q = b.toRest(P); v.volume.burn(q, B.soot * k, 0.95); v.volume.burn(q, B.scar * k, 0.72, 1); }
+    for (const [b, v] of this.views) { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, 0.95, 0], [B.scar * k, 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m)); }
     this.chores.push(() => Q.scorch(...P, B.soot * k * 1.1, 0.25 + B.fire * 0.7));
     if (B.bomb) D.bomb(P, [dir.x, dir.y, dir.z], Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'push' ? v * k * k : v * k])));
     else D.explode(P, [dir.x, dir.y, dir.z], { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, props: B.props * k, panels: (B.panels || 0) * k });
@@ -398,8 +408,7 @@ class Game {
           const layer = side > 0 ? el.front : el.back; if (!PAPER.has(layer) || R1() < 0.45) continue;
           const at = el.lo.map((lo, i) => lerp(lo, el.hi[i], R1())); at[1] = el.hi[1] - 0.05; const l = el.toLocal(at), c = el.locate(l[0], l[1]); if (!c || c.cluster) continue;
           const len = rr(0.6, 2), rest = el.toRest(l[0], l[1], side * (el.t / 2 + 0.006)), w = b.toWorld(rest), t = b.toWorld(el.toRest(l[0], l[1], side * (el.t / 2 + 1))), n = w.map((x, i) => (t[i] - x) / (1 - 0.006));
-          this.peels.sheet({ root: w, n, len, layer, tint: (side > 0 ? el.tint : el.tint2) ?? 0xffffff }); left--;
-          for (let y = 0.2; y < len * 1.1; y += 0.3) v.volume.burn([rest[0], rest[1] - y, rest[2]], 0.42, 0.75, 1); // под полосой голая стена
+          left--; this.chores.push(() => { this.peels.sheet({ root: w, n, len, layer, tint: (side > 0 ? el.tint : el.tint2) ?? 0xffffff }); for (let y = 0.2; y < len * 1.1; y += 0.3) v.volume.burn([rest[0], rest[1] - y, rest[2]], 0.42, 0.75, 1); }); // под полосой голая стена
         }
       }
     }
@@ -557,7 +566,7 @@ class Game {
   relief() {
     const e = this.gov.ease, d = DEBRIS[this.settings.v.debris], k = [1, 0.7, 0.5, 0.35][e];
     LIMITS.awake = Math.round(d.awake * k); LIMITS.bodies = Math.round(d.bodies * [1, 0.9, 0.8, 0.7][e]); this.rubble.maxLive = Math.round(d.live * k);
-    this.fx.mult = this.fx.base * [1, 0.85, 0.7, 0.5][e]; this.budget = [3, 2.4, 1.9, 1.4][e]; this.lag = [0, 0, 1, 2][e];
+    this.fx.mult = this.fx.base * [1, 0.85, 0.7, 0.5][e]; this.fx.fill = this.fx.fill0 * [1, 0.85, 0.7, 0.55][e] * (this.gov.step > 2 ? 0.75 : 1); this.budget = [3, 2.4, 1.9, 1.4][e]; this.lag = [0, 0, 1, 2][e];
   }
 
   /** Плотность картинки внутри и на самом экране: внутренняя плавает, экранная постоянна. */
@@ -608,7 +617,7 @@ class Game {
     this.acc += dt;
     const min = this.timeScale < 0.9 ? 0.0005 : 1 / 90;
     if (this.acc < min) return;
-    const n = this.cost.phys > 9 ? 1 : clamp(Math.ceil(this.acc / (1 / 48)), 1, 2), h = Math.min(this.acc / n, 1 / 45);
+    const n = this.cost.phys > 6 ? 1 : clamp(Math.ceil(this.acc / (1 / 48)), 1, 2), h = Math.min(this.acc / n, 1 / 45);
     this.acc = 0;
     this.world.timestep = h;
     for (let i = 0; i < n; i++) { this.world.step(); this.D.afterStep(h); }
@@ -632,7 +641,7 @@ class Game {
       const was = this.was ??= new THREE.Vector3(), up = 1.2; P.update(dt); this.simulate(sim); this.trickle(sim);
       if (was.distanceToSquared(P.pos) > 1e-5) { if (was.distanceToSquared(P.pos) < 4) this.throughGlass({ x: was.x, y: was.y + up, z: was.z }, { x: P.pos.x, y: P.pos.y + up, z: P.pos.z }, 0.2); was.copy(P.pos); }
     }
-    for (const t = performance.now(); this.chores.length && performance.now() - t < 2.5;) this.chores.shift()(); // мелкие последствия взрыва разносим по кадрам
+    for (const t = performance.now(); this.chores.length && performance.now() - t < (this.chores.length > 60 ? 3.5 : 2);) this.chores.shift()(); // мелкие последствия взрыва разносим по кадрам
     if (sim > 0) { this.after.update(sim); this.storm *= Math.exp(-sim * 3); if (this.env.land.update()) this.shadowDirty = true; }
     this.drone.update(dt, sim); this.strike.update(sim, this.playing && rpg.tool === 'laser'); this.charges.update(sim); this.guns.update(sim); this.peels.update(sim); this.wells.update(sim); this.strands.update(this.D.hangs);
     if (this.intro && !this.demo) this.fly(now);

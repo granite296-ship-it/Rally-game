@@ -141,11 +141,11 @@ export class Fire {
     const near = (x, y, z, ex, ez, ey) => { const dx = Math.max(0, Math.abs(x - n.x) - ex - n.ex), dz = Math.max(0, Math.abs(z - n.z) - ez - n.ez), dy = y - n.y, v = dy > 0 ? Math.max(0, dy - ey - n.ey) * 0.55 : Math.max(0, -dy - ey - n.ey) * 1.6; return Math.hypot(dx, dz, v); };
     const clear = (x, y, z) => !D.blocked([n.x, n.y + n.ey * 0.5, n.z], [x, y, z], Math.hypot(x - n.x, y - n.y - n.ey * 0.5, z - n.z));
     for (const p of D.props) {
-      if (!p.fuel || p.fire) continue; const t = p.body.translation(); if (Math.abs(t.x - n.x) > 3.4 || Math.abs(t.z - n.z) > 3.4 || Math.abs(t.y - n.y) > 3) continue;
+      if (!p.fuel || p.fire) continue; const t = p.dormant ? (p.at ??= p.body.translation()) : p.body.translation(); if (Math.abs(t.x - n.x) > 3.4 || Math.abs(t.z - n.z) > 3.4 || Math.abs(t.y - n.y) > 3) continue;
       const d = near(t.x, t.y + p.size[1] / 2, t.z, p.size[0] / 2, p.size[2] / 2, p.size[1] / 2); if (d < 1.1 && R1() < 0.16 * k * (1.2 - d) && clear(t.x, t.y + p.size[1] / 2, t.z)) this.prop(p);
     }
     for (const q of this.decor) {
-      const { d } = q; if (d.gone || d.fire) continue; const B = bounds(d), w = (d.host || q.b).toWorld(B.c);
+      const { d } = q; if (d.gone || d.fire) continue; const B = bounds(d), w = d.host ? d.host.toWorld(B.c) : (q.w ??= q.b.toWorld(B.c));
       if (Math.abs(w[0] - n.x) > 3 || Math.abs(w[2] - n.z) > 3) continue;
       const up = w[1] - n.y, e = near(w[0], w[1], w[2], 0.4, 0.4, B.size[1] / 2);
       if (e < 1 && R1() < (d.kind === 'cloth' ? 0.4 : 0.13) * k * (1.1 - e) && clear(...w)) this.frame(q);
@@ -188,7 +188,7 @@ export class Fire {
     let m = 0, total = 0;
     for (const n of N) total += n.heat * (1 + n.ex + n.ez);
     const smokeK = fx.mult * Math.min(1, 15 / Math.max(1, total));
-    this.power = 0; this.hurt = 0;
+    this.power = 0; this.hurt = 0; let think = 2 + Math.ceil(N.length * dt * 4);
     for (let i = N.length - 1; i >= 0 && dt > 0; i--) {
       const n = N[i];
       n.t += dt; n.next -= dt;
@@ -197,7 +197,7 @@ export class Fire {
       const want = n.fuel > 0 ? 1 : 0, tail = clamp(n.fuel / (n.max * 0.3), 0, 1);
       n.heat = clamp(n.heat + (want ? n.grow * (0.25 + n.heat) : -0.6) * dt, 0, 0.25 + 0.75 * tail);
       if (!alive || n.fuel <= 0) { if (alive) this.finish(n); else n.host.ref.fire = null; N[i] = N[N.length - 1]; N.pop(); continue; }
-      if (n.next <= 0) { n.next = 0.3; this.think(n, 0.3); }
+      if (n.next <= 0 && think-- > 0) { const late = Math.min(0.9, 0.3 - n.next); n.next = rr(0.27, 0.33); this.think(n, late); } // думают по очереди: большой пожар не должен дёргать кадр
       const d = Math.hypot(n.x - cp.x, n.y - cp.y, n.z - cp.z), size = n.heat * (0.6 + n.ex + n.ez);
       this.power += size / (1 + d * d * 0.02);
       if (d < 1.3) this.hurt = Math.max(this.hurt, n.heat * (1.3 - d));

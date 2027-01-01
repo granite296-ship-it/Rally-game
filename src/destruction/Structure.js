@@ -148,7 +148,7 @@ export class Building {
       seen.add(a);
       for (const b of all) {
         if (seen.has(b)) continue;
-        if (Math.hypot(a.cx - b.cx, a.cy - b.cy) > a.rad + b.rad + 1e-3) continue;
+        const qx = a.cx - b.cx, qy = a.cy - b.cy, qr = a.rad + b.rad + 1e-3; if (qx * qx + qy * qy > qr * qr) continue;
         const pa = a.poly, pb = b.poly;
         for (let i = 0; i < pa.length; i += 2) {
           const i2 = (i + 2) % pa.length;
@@ -298,6 +298,32 @@ export class Building {
     return [...out.values()];
   }
 
+  /**
+   * Что в доме ни на чём не держится: список групп ячеек. То же, что components(standing, true) без опёртых групп,
+   * но целая панель — одно число, а не десятки ячеек, поэтому считается в разы быстрее.
+   */
+  loose() {
+    const par = [0], who = [null], find = (a) => { while (par[a] !== a) a = par[a] = par[par[a]]; return a; };
+    const uni = (a, b) => { a = find(a); b = find(b); if (a < b) par[b] = a; else if (b < a) par[a] = b; }, add = (o) => { par.push(par.length); who.push(o); return par.length - 1; };
+    for (const el of this.elements) {
+      if (el.pristine) { const c = el.cells.values().next().value; el._i = c && !c.cluster ? add(el) : 0; } else { el._i = 0; for (const c of el.cells) c._i = c.cluster ? 0 : add(c); }
+    }
+    for (const el of this.elements) if (!el.pristine) for (const c of el.cells) if (c._i) for (const b of c.nb) if (b.a === c && !b.broken && b.b._i) uni(c._i, b.b._i);
+    const at = (c) => (c.dead ? 0 : c.el.pristine ? c.el._i : c._i || 0), soft = [];
+    for (const J of this.joints) {
+      if (J.a.soft) { soft.push(J); continue; }
+      const whole = J.a.pristine && (!J.b || J.b.pristine);
+      for (const w of J.pts) { if (!w.ok) continue; const i = at(w.ca); if (!i) continue; if (J.b) { const j = at(w.cb); if (!j) continue; uni(i, j); } else uni(i, 0); if (whole) break; }
+    }
+    const host = new Map(); // перегородка едет с той плитой, на которой стоит, но сама ничего не держит
+    for (const J of soft) for (const w of J.pts) { if (!w.ok) continue; const i = at(w.ca), j = J.b ? at(w.cb) : 0; if (!i || (J.b && !j)) continue; const a = find(i), h = J.b ? find(j) : 0; if (!host.has(a) || h === 0) host.set(a, h); }
+    for (const [a, h] of host) uni(a, h);
+    const out = new Map();
+    for (let i = 1; i < par.length; i++) { const r = find(i); if (!r) continue; let g = out.get(r); if (!g) out.set(r, g = []); const o = who[i]; if (o.cells) g.push(...o.cells); else g.push(o); }
+    for (const el of this.elements) if (!el.pristine) for (const c of el.cells) c._i = 0;
+    return [...out.values()];
+  }
+
   /** Граф для прочностного расчёта стоящей части здания. */
   graph() { const g = this.graphSteps(); for (;;) { const s = g.next(); if (s.done) return s.value; } }
   /** То же порциями: между yield можно показать кадр. Если дом за это время изменился, начинать надо заново. */
@@ -383,8 +409,17 @@ export class Building {
    * Вернёт { fresh, hole } — новые ячейки и те из них, что попали в пробоину.
    */
   fracture(el, cells, x, y, { hole = 0, reach = 2, fine = 0.3, coarse = 1.3, rng = this.rng }) {
-    const hit = cells.filter((c) => distToPoly(c.poly, x, y) < reach);
-    if (!hit.length) return { fresh: [], hole: [], hit };
+    const spacing = (px, py) => {
+      const d = Math.hypot(px - x, py - y);
+      if (d < hole * 1.15) return fine;
+      return lerp(fine * 1.25, coarse, smoothstep(hole, reach * 1.25, d));
+    };
+    // что уже раздроблено до нужного размера, заново не режем: иначе от каждого попадания кусков становится вдвое больше
+    const inReach = cells.filter((c) => { const d = Math.hypot(c.cx - x, c.cy - y); return d - c.rad < reach && (d < reach || distToPoly(c.poly, x, y) < reach); }), keep = [], hit = [];
+    for (const c of inReach) { const s = spacing(c.cx, c.cy); (c.area < s * s * 1.05 && c.rad < s * 1.3 ? keep : hit).push(c); }
+    const holeOf = (list, out) => { for (const c of list) { const d = Math.hypot(c.cx - x, c.cy - y); if (d < hole * (0.86 + 0.26 * rng())) out.push(c); else for (const b of c.nb) b.health = Math.min(b.health, 0.3 + 0.7 * smoothstep(hole, reach, Math.hypot(b.x - x, b.y - y))); } return out; };
+    for (const c of keep) c.crack = Math.max(c.crack, 1 - smoothstep(hole + (reach - hole) * 0.35, reach * 1.15, Math.hypot(c.cx - x, c.cy - y)));
+    if (!hit.length) return { fresh: [], hole: holeOf(keep, []), hit };
     let x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (const c of hit) for (let i = 0; i < c.poly.length; i += 2) {
       x0 = Math.min(x0, c.poly[i]); x1 = Math.max(x1, c.poly[i]);
@@ -392,11 +427,6 @@ export class Building {
     }
     // точки Вороного: густо у эпицентра, редко на периферии
     const sites = [];
-    const spacing = (px, py) => {
-      const d = Math.hypot(px - x, py - y);
-      if (d < hole * 1.15) return fine;
-      return lerp(fine * 1.25, coarse, smoothstep(hole, reach * 1.25, d));
-    };
     const tryAdd = (px, py) => {
       const s = spacing(px, py);
       for (const q of sites) if ((q[0] - px) ** 2 + (q[1] - py) ** 2 < s * s * 0.62) return;
@@ -413,7 +443,7 @@ export class Building {
 
     const fresh = [];
     for (const c of hit) {
-      const parts = c.area < fine * fine * 0.6 ? [c.poly] : voronoiSplit(c.poly, sites);
+      const parts = voronoiSplit(c.poly, sites);
       for (const p of parts) {
         if (Math.abs(polyArea(p)) < 0.0025) continue;
         const n = new Cell(el, p);
@@ -432,7 +462,7 @@ export class Building {
     const same = fresh.length ? [...el.cells].filter((c) => c.cluster === fresh[0].cluster) : [];
     this.link(fresh, same);
     // переназначить точки швов и крепления декора новым ячейкам
-    const pick = (l) => fresh.find((c) => pointInPoly(c.poly, l[0], l[1], 4e-3));
+    const pick = (l) => fresh.find((c) => { const dx = c.cx - l[0], dy = c.cy - l[1]; return dx * dx + dy * dy < (c.rad + 5e-3) ** 2 && pointInPoly(c.poly, l[0], l[1], 4e-3); });
     for (const J of el.joints) for (const w of J.pts) {
       if (!w.ok) continue;
       const ka = J.a === el && w.ca.dead, kb = J.b === el && w.cb.dead;
@@ -443,16 +473,7 @@ export class Building {
     }
     for (const d of el.decor) d.cells = d.cells.map((c, i) => (c && c.dead ? pick(d.anchors[i]) || null : c));
 
-    const holeCells = [];
-    for (const c of fresh) {
-      const d = Math.hypot(c.cx - x, c.cy - y);
-      if (d < hole * (0.86 + 0.26 * rng())) holeCells.push(c);
-      else for (const b of c.nb) {
-        const db = Math.hypot(b.x - x, b.y - y);
-        b.health = Math.min(b.health, 0.3 + 0.7 * smoothstep(hole, reach, db));
-      }
-    }
-    return { fresh, hole: holeCells, hit };
+    return { fresh, hole: holeOf(keep, holeOf(fresh, [])), hit };
   }
 
   /** Полностью убрать ячейки (стали пылью/щебнем). */
