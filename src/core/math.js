@@ -72,3 +72,6 @@ export function quatFromBasis(u, v, n) {
   }
   return { x, y, z, w };
 }
+
+/** Функция «точка предмета → мир» для тела с положением t и поворотом q. */
+export function rigidAt(t, q) { return (p, out) => { quatRotate(q, p[0], p[1], p[2], out); out[0] += t.x; out[1] += t.y; out[2] += t.z; return out; }; }

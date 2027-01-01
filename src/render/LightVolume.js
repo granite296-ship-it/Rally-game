@@ -8,9 +8,9 @@ import { hash } from '../core/math.js';
 
 const H = 0.5, SH = 0.25, BOUNCE = 0.78;
 
-function vol(data, x, y, z) {
+function vol(data, x, y, z, format = THREE.RedFormat) {
   const t = new THREE.Data3DTexture(data, x, y, z);
-  t.format = THREE.RedFormat; t.type = THREE.UnsignedByteType;
+  t.format = format; t.type = THREE.UnsignedByteType;
   t.minFilter = t.magFilter = THREE.LinearFilter; t.unpackAlignment = 1;
   t.wrapS = t.wrapT = t.wrapR = THREE.ClampToEdgeWrapping;
   t.needsUpdate = true;
@@ -38,8 +38,8 @@ export class LightVolume {
     this.write();
 
     this.sn = [Math.ceil((s.len + 4) / SH), Math.ceil((s.height + 2) / SH), Math.ceil((s.depth * 2 + 4) / SH)];
-    this.soot = new Uint8Array(this.sn[0] * this.sn[1] * this.sn[2]);
-    this.sootTex = vol(this.soot, ...this.sn);
+    this.soot = new Uint8Array(this.sn[0] * this.sn[1] * this.sn[2] * 2); // R — копоть, G — сколы отделки
+    this.sootTex = vol(this.soot, ...this.sn, THREE.RGFormat); this.sootWait = 0;
   }
 
   each(fn) {
@@ -99,6 +99,8 @@ export class LightVolume {
   changed(el) { this.dirty.add(el); }
 
   update(dt) {
+    this.sootWait -= dt;
+    if (this.sootDirty && this.sootWait <= 0) { this.sootDirty = false; this.sootWait = 0.12; this.sootTex.needsUpdate = true; }
     this.wait -= dt;
     if (this.dirty.size && this.wait <= 0) {
       for (const el of this.dirty) this.mark(el);
@@ -126,16 +128,17 @@ export class LightVolume {
     return this.out[(q[2] * this.n[1] + q[1]) * this.n[0] + q[0]] / 255;
   }
 
-  /** Закоптить область вокруг точки взрыва. */
-  burn(p, r) {
-    const [nx, ny, nz] = this.sn, R = Math.ceil(r / SH) + 1, c = p.map((v, k) => (v - this.min[k]) / SH - 0.5);
-    for (let z = Math.max(0, Math.floor(c[2] - R)); z <= Math.min(nz - 1, c[2] + R); z++) for (let y = Math.max(0, Math.floor(c[1] - R)); y <= Math.min(ny - 1, c[1] + R); y++) for (let x = Math.max(0, Math.floor(c[0] - R)); x <= Math.min(nx - 1, c[0] + R); x++) {
-      const d = Math.hypot(x - c[0], y - c[1], z - c[2]) * SH / r;
-      if (d >= 1) continue;
-      const i = (z * ny + y) * nx + x, k = (1 - d * d) * (0.55 + 0.75 * hash(x, y, z));
-      this.soot[i] = Math.min(255, this.soot[i] + k * 210);
+  /** Закоптить (ch 0) или отбить отделку (ch 1) вокруг точки p (координаты здания), r — радиус, k — сила. */
+  burn(p, r, k = 1, ch = 0) {
+    const [nx, ny, nz] = this.sn, R = Math.ceil(r / SH) + 1, c = p.map((v, q) => (v - this.min[q]) / SH - 0.5), S = this.soot, A = k * 210;
+    const x0 = Math.max(0, Math.floor(c[0] - R)), x1 = Math.min(nx - 1, c[0] + R), y0 = Math.max(0, Math.floor(c[1] - R)), y1 = Math.min(ny - 1, c[1] + R), z0 = Math.max(0, Math.floor(c[2] - R)), z1 = Math.min(nz - 1, c[2] + R);
+    for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) for (let x = x0; x <= x1; x++) {
+      const d2 = ((x - c[0]) ** 2 + (y - c[1]) ** 2 + (z - c[2]) ** 2) * SH * SH / (r * r);
+      if (d2 >= 1) continue;
+      const i = ((z * ny + y) * nx + x) * 2 + ch;
+      S[i] = Math.min(255, S[i] + (1 - d2) * (0.55 + 0.75 * hash(x, y, z)) * A);
     }
-    this.sootTex.needsUpdate = true;
+    this.sootDirty = true;
   }
 
   uniforms() {

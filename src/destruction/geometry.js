@@ -4,28 +4,27 @@ import { exposedSpans, edgeOf } from './Structure.js';
 import { noise2, hash, smoothstep, lerp } from '../core/math.js';
 import { L } from '../world/layers.js';
 
-export const STRIDE = { position: 3, normal: 3, uv: 2, aData: 4 };
-
+/** Вершина занимает 32 байта: положение, нормаль (int8), uv, поверхность (цвет + слой), кромка (расстояние + вид). */
 class Writer {
   constructor(cap = 60000) { this.alloc(cap); this.n = 0; }
   alloc(cap) {
     const old = this.cap ? this : null;
-    const mk = (k) => { const a = new Float32Array(cap * k); return a; };
-    const p = mk(3), n = mk(3), u = mk(2), d = mk(4);
-    if (old) { p.set(this.p); n.set(this.nr); u.set(this.u); d.set(this.d); }
-    this.p = p; this.nr = n; this.u = u; this.d = d; this.cap = cap;
+    const p = new Float32Array(cap * 3), n = new Int8Array(cap * 4), u = new Float32Array(cap * 2), s = new Uint8Array(cap * 4), e = new Uint16Array(cap * 2);
+    if (old) { p.set(this.p); n.set(this.nr); u.set(this.u); s.set(this.s); e.set(this.e); }
+    this.p = p; this.nr = n; this.u = u; this.s = s; this.e = e; this.cap = cap;
   }
   v(x, y, z, nx, ny, nz, u, v, layer, dist, kind, tint) {
     if (this.n >= this.cap) this.alloc(this.cap * 2);
     const i = this.n++, a = i * 3, b = i * 2, c = i * 4;
     this.p[a] = x; this.p[a + 1] = y; this.p[a + 2] = z;
-    this.nr[a] = nx; this.nr[a + 1] = ny; this.nr[a + 2] = nz;
+    this.nr[c] = nx * 127; this.nr[c + 1] = ny * 127; this.nr[c + 2] = nz * 127;
     this.u[b] = u; this.u[b + 1] = v;
-    this.d[c] = layer; this.d[c + 1] = dist; this.d[c + 2] = kind; this.d[c + 3] = tint;
+    this.s[c] = tint >> 16; this.s[c + 1] = (tint >> 8) & 255; this.s[c + 2] = tint & 255; this.s[c + 3] = layer;
+    this.e[b] = dist >= 2 ? 65535 : dist * 32767; this.e[b + 1] = kind * 16383;
   }
   take() {
     const n = this.n; this.n = 0;
-    return { count: n, position: this.p.slice(0, n * 3), normal: this.nr.slice(0, n * 3), uv: this.u.slice(0, n * 2), aData: this.d.slice(0, n * 4) };
+    return { count: n, position: this.p.slice(0, n * 3), normal: this.nr.slice(0, n * 4), uv: this.u.slice(0, n * 2), aSurf: this.s.slice(0, n * 4), aEdge: this.e.slice(0, n * 2) };
   }
 }
 const W = new Writer();

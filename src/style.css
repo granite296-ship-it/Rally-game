@@ -67,6 +67,13 @@ dt { font-weight: 700; } dd { margin: 0; color: var(--dim); }
 #ammo svg { width: 120px; fill: var(--ink); filter: drop-shadow(0 1px 2px rgba(0, 0, 0, .7)); transition: opacity .2s; }
 #ammo b { display: block; font-size: 24px; line-height: 1; } #ammo span { color: var(--dim); }
 #bar { grid-column: 1 / -1; height: 3px; background: rgba(241, 236, 224, .25); } #bar i { display: block; height: 100%; background: var(--accent); transform-origin: 0 50%; }
+#rounds { position: fixed; z-index: 2; right: calc(26px + var(--sr)); bottom: calc(96px + var(--sb)); display: flex; gap: 4px; pointer-events: none; }
+#rounds button { display: grid; justify-items: center; align-content: center; gap: 3px; min-width: 76px; min-height: 48px; padding: 4px 8px; font-size: 15px; line-height: 1; opacity: .72; background: rgba(20, 19, 15, .55); touch-action: none; }
+#rounds svg { width: 52px; fill: currentColor; }
+#rounds button[aria-pressed=true] { opacity: 1; background: var(--ink); color: #1a1814; font-weight: 700; }
+body.touch #rounds { pointer-events: auto; right: auto; bottom: auto; left: calc(14px + var(--sl)); top: calc(68px + var(--st)); }
+body:not(.touch) #rounds button::after { content: attr(data-key); position: absolute; left: 6px; top: 4px; font-size: 13px; opacity: .6; }
+body:not(.touch) #rounds button { position: relative; }
 #hint { position: absolute; left: 50%; bottom: 13%; width: max-content; max-width: 88%; transform: translateX(-50%); font-size: 22px; text-align: center; opacity: 0; transition: opacity .5s; }
 #mode { position: absolute; left: calc(26px + var(--sl)); bottom: calc(22px + var(--sb)); font-size: 20px; }
 #perf { position: absolute; left: calc(16px + var(--sl)); top: calc(12px + var(--st)); margin: 0; font: 13px/1.45 ui-monospace, Menlo, Consolas, monospace; }
@@ -95,7 +102,7 @@ dt { font-weight: 700; } dd { margin: 0; color: var(--dim); }
 body.touch #ammo { right: auto; left: calc(18px + var(--sl)); bottom: auto; top: calc(14px + var(--st)); gap: 3px 10px; } body.touch #ammo svg { width: 84px; } body.touch #ammo b { font-size: 19px; } body.touch #ammo span { font-size: 15px; }
 body.touch #mode { display: none; }
 body.touch #hint { bottom: auto; top: 22%; font-size: 20px; }
-body.touch #perf { top: calc(70px + var(--st)); font-size: 11px; }
+body.touch #perf { top: calc(122px + var(--st)); font-size: 11px; }
 
 @media (max-height: 520px) {
   .sheet:not(.panel) { padding-block: 12px; }
@@ -113,7 +120,7 @@ body.touch #perf { top: calc(70px + var(--st)); font-size: 11px; }
   .row.range { grid-template-columns: 1fr 62px; } .row.range .lab { grid-column: 1 / -1; }
   #tabs button { padding: 0 10px; font-size: 19px; } .back { margin-right: 4px; }
   #tTop { left: 14px; right: 14px; top: calc(66px + var(--st)); justify-content: flex-end; }
-  body.touch #perf { top: calc(118px + var(--st)); }
+  body.touch #rounds { top: calc(118px + var(--st)); } body.touch #perf { top: calc(174px + var(--st)); }
   #tFire { bottom: calc(60px + 30px * var(--k) + var(--sb)); } #tAim { bottom: calc(74px + 112px * var(--k) + var(--sb)); } #tJump { bottom: calc(60px + 48px * var(--k) + var(--sb)); } #tCrouch { bottom: calc(54px + var(--sb)); right: calc(28px + 158px * var(--k) + var(--sr)); }
   #stick { left: calc(86px + var(--sl)); top: calc(100% - 200px - var(--sb)); }
   dl div { grid-template-columns: 104px 1fr; }

@@ -1,34 +1,49 @@
-// Отрисовка здания и его обломков одним BatchedMesh, плюс остекление.
+// Отрисовка здания и его обломков (BatchedMesh постранично) плюс остекление.
 
 import * as THREE from 'three';
 import { elementMesh, clusterMesh, boxesMesh } from '../destruction/geometry.js';
 import { LightVolume } from './LightVolume.js';
+import { Batch } from './batch.js';
+import { hash } from '../core/math.js';
 
 const PARS = /* glsl */`
-flat varying vec3 vTint; flat varying float vLayer; flat varying float vKind;
+flat varying vec3 vTint; flat varying float vLayer; flat varying float vKind; flat varying float vChar;
 varying float vEdge; varying vec2 vTuv; varying vec3 vRest; varying vec3 vVisP; varying vec3 vWN;
 `;
 const FPARS = /* glsl */`
 uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform vec2 uScale[20];
-uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv;
-vec3 gNrm; float gVis;
+uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick;
+vec3 gNrm; float gVis; float gPit; vec3 gGlow;
+float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
+// сколы: отбитые пятна отделки и выбоины от осколков. >0 — внутри, величина растёт от кромки вглубь
+float chips(vec2 u, float a){
+  float f=n2(u*1.5)*.60+n2(u*4.7+7.)*.27+n2(u*19.+3.)*.13;
+  float q=(a*1.22-.13-f)*.6, m=9.;
+  if(a<.3) q=-1.;
+  vec2 g=u*6.5, c0=floor(g);
+  for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ vec2 c=c0+vec2(i,j); float k=h2(c+11.7); if(k>a*1.5) continue;
+    vec2 o=c+.2+.6*vec2(h2(c+1.3),h2(c+4.1)), d=g-o; float r=.07+.30*pow(h2(c+2.7),3.); float w=atan(d.y,d.x);
+    m=min(m, length(d)-r*(1.+.28*sin(w*3.+k*40.)+.18*sin(w*7.+k*90.))); }
+  return max(q, -m*.42);
+}
 `;
 
-/** Общий материал здания: слой текстуры, трещины, копоть и затенение берутся из атрибутов и объёмов. */
-export function makeBuildingMaterial(tex, volume, invMatrix) {
+/** Общий материал здания: слой текстуры, трещины, сколы, копоть и затенение берутся из атрибутов и объёмов. */
+export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, ...volume.uniforms() };
+  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, ...volume.uniforms() };
   mat.userData.uniforms = uni;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uni);
     sh.vertexShader = sh.vertexShader
-      .replace('#include <common>', `#include <common>\nattribute vec4 aData; uniform mat4 uInvB;${PARS}`)
+      .replace('#include <common>', `#include <common>\nattribute vec4 aSurf; attribute vec2 aEdge; uniform mat4 uInvB;${PARS}`)
       .replace('#include <project_vertex>', /* glsl */`#include <project_vertex>
-        vLayer = aData.x; vEdge = aData.y; vKind = aData.z; vTuv = uv;
-        float tp = aData.w; vTint = vec3(floor(tp/65536.), floor(mod(tp,65536.)/256.), mod(tp,256.))/255.; vTint *= vTint;
+        vLayer = floor(aSurf.w*255.+.5); vEdge = aEdge.x*2.; vKind = aEdge.y*4.; vTuv = uv; vChar = 0.;
+        vTint = aSurf.rgb*aSurf.rgb;
         vRest = position;
         #ifdef USE_BATCHING_COLOR
-          vRest += vColor.rgb;
+          vRest += vColor.rgb; vChar = 1. - vColor.a;
         #endif
         mat4 mm = modelMatrix;
         #ifdef USE_BATCHING
@@ -40,20 +55,44 @@ export function makeBuildingMaterial(tex, volume, invMatrix) {
       .replace('#include <common>', `#include <common>\n${PARS}${FPARS}`)
       .replace('#include <color_fragment>', '')
       .replace('#include <map_fragment>', /* glsl */`
-        float lay = vLayer; int li = int(lay + .5);
+        float lay = vLayer; int li = int(lay + .5); gPit = 0.; gGlow = vec3(0.);
         vec3 macro = texture(uAlbedo, vec3(vRest.xy*.083 + vRest.z*.061, 0.)).rgb;
         float mac = macro.g;                                        // крупная неоднородность ~0.55..0.8
         float fine = texture(uAlbedo, vec3(vTuv*1.7, 1.)).g;        // мелкий шум из текстуры скола
+        vec2 dmg = texture(uSoot, (vRest - uVolMin)*uSootInv).rg;   // копоть и сколы
+        vec3 tint = vTint; float lip = 1., raw = 0.;
+        bool inner = li >= 5 && li <= 8, outer = li == 2 || li == 3 || li == 0, wood = li == 12 || li == 9;
         // у кромки излома отделка отбита — видно тело стены
-        if (vKind > 2.5 && vEdge < .012 + .10*max(0., fine - .42)) { lay = 1.; li = 1; }
+        if (vKind > 2.5 && vEdge < .012 + .10*max(0., fine - .42)) { lay = uBrick > .5 && li != 0 ? 19. : 1.; li = int(lay); tint = vec3(1.); }
+        else if (dmg.g > .015 && (inner || outer || wood || li == 10 || li == 4)) {
+          float q = chips(vTuv, dmg.g), fq = fwidth(q) + 1e-5;
+          raw = smoothstep(-fq, fq, q);
+          if (raw > .0) {
+            lip = mix(1., mix(.50, 1., smoothstep(0., .035, q)), raw);
+            gPit = -raw*.022*smoothstep(0., .05, q);
+            if (raw > .5) {
+              if (wood) tint *= vec3(1.9,1.7,1.4);
+              else if (inner) { // под обоями штукатурка, под ней кирпич или бетон
+                float deep = step(.085 + .05*(fine-.5), q);
+                if (deep > .5) { lay = uBrick > .5 ? 4. : 1.; tint = uBrick > .5 ? vec3(.95,.88,.82) : vec3(1.); } else { lay = 0.; tint = vec3(1.10,1.04,.93); }
+                lip *= mix(.6, 1., smoothstep(.0, .012, abs(q - .085 - .05*(fine-.5))));
+              } else { lay = li == 3 || li == 4 ? 19. : li == 0 ? 1. : q < .06 ? 0. : 1.; tint = li == 3 ? vec3(1.1,.92,.80) : vec3(1.); }
+              li = int(lay);
+            }
+          } else lip = 1. + .28*(1. - smoothstep(0., .03, -q))*float(inner); // рваный светлый край обоев
+        }
         vec2 tuv = vTuv * uScale[li];
         vec4 ta = texture(uAlbedo, vec3(tuv, lay)); ta.rgb *= ta.rgb;
         vec4 tn = texture(uNormal, vec3(tuv, lay));
-        vec3 col = ta.rgb; if (li != 1) col *= vTint;
-        float rgh = ta.a;
+        vec3 col = ta.rgb; if (li != 1) col *= tint;
+        if (li == 2 && raw < .5) { // выпавшие плитки: случайные по всему фасаду, а не повтор текстуры
+          vec2 tq = vTuv*20., tf = abs(fract(tq) - .5); float patchy = n2(vTuv*.9);
+          float gone = step(.9975 - .03*smoothstep(.62, .9, patchy), h2(floor(tq) + 3.)) * step(max(tf.x, tf.y), .47) * (1. - smoothstep(.5, 1.1, max(fwidth(tq.x), fwidth(tq.y))));
+          col = mix(col, vec3(.21,.20,.185)*mix(.8,1.2,fine), gone); }
+        col *= lip;
+        float rgh = mix(ta.a, .95, raw);
         col *= mix(.90, 1.10, smoothstep(.45, .61, mac));
-        bool facade = li == 2 || li == 3 || li == 0;
-        if (facade) { // потёки и грязь
+        if (outer) { // потёки и грязь
           float s = texture(uAlbedo, vec3(vRest.x*.55 + vRest.z*.55, vRest.y*.035, 0.)).g;
           col *= mix(.87, 1.05, smoothstep(.45, .58, s));
           col *= mix(.62, 1., smoothstep(-.1, 1.5, vRest.y + s));
@@ -68,9 +107,12 @@ export function makeBuildingMaterial(tex, volume, invMatrix) {
           float k = (1. - smoothstep(w, w + max(fw, .002), vEdge)) * min(1., (w + .003)/fw);
           col *= 1. - .88*k;
         }
-        float soot = texture(uSoot, (vRest - uVolMin)*uSootInv).r;
-        soot = smoothstep(.10, .85, soot*1.15 + (fine - .5)*.55*step(.02, soot));
+        float ch = vChar*1.25 - (1. - vChar)*.35*fine*step(.01, vChar);
+        float soot = dmg.r;
+        soot = max(smoothstep(.10, .85, soot*1.15 + (fine - .5)*.55*step(.02, soot)), clamp(ch, 0., 1.));
         col = mix(col, vec3(.018,.016,.015), soot*.93); rgh = mix(rgh, .97, soot);
+        // тлеющие угли, пока вещь ещё горит
+        if (vChar > .2 && vChar < .99) { float e = smoothstep(.60, .72, n2(vTuv*21.)*.6 + n2(vTuv*55.)*.4 + (vChar-.6)*.35); gGlow = vec3(1.,.20,.03)*e*3.2; }
         gVis = texture(uVis, (vVisP - uVolMin)*uVisInv).r;
         gVis *= mix(.72, 1., tn.b);
         diffuseColor.rgb = col;`)
@@ -78,14 +120,34 @@ export function makeBuildingMaterial(tex, volume, invMatrix) {
       .replace('#include <normal_fragment_maps>', /* glsl */`
         { vec3 q0 = dFdx(-vViewPosition), q1 = dFdy(-vViewPosition); vec2 s0 = dFdx(vTuv), s1 = dFdy(vTuv);
           vec3 q1p = cross(q1, normal), q0p = cross(normal, q0);
+          if (raw > 0. || gPit != 0.) { // рельеф скола
+            float hx = dFdx(gPit), hy = dFdy(gPit), dd = dot(q0, q1p); vec3 g = sign(dd)*(hx*q1p + hy*q0p)*faceDirection;
+            normal = normalize(mix(normal, normalize(abs(dd)*normal - g), .8)); }
           vec3 T = q1p*s0.x + q0p*s1.x, B = q1p*s0.y + q0p*s1.y; float det = max(dot(T,T), dot(B,B)); float sc = det == 0. ? 0. : inversesqrt(det)*faceDirection;
           vec2 nn = (tn.xy*2. - 1.)*1.15; nn *= 1. - .75*soot;
           normal = normalize(T*sc*nn.x + B*sc*nn.y + normal*sqrt(max(.05, 1. - dot(nn,nn)))); }`)
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gGlow;')
       .replace('#include <lights_fragment_maps>', /* glsl */`#include <lights_fragment_maps>
         iblIrradiance *= gVis; radiance *= gVis*gVis;
-        iblIrradiance += vec3(.010,.0095,.009)*(1. - gVis);`);
+        iblIrradiance += vec3(.055,.052,.048)*(1. - gVis);`);
   };
   return mat;
+}
+
+/** Солнце в стекле: яркость блика ограничена, иначе свечение раздувает его в шар на пол-окна. */
+export const softSun = (src) => src.replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular = min(reflectedLight.directSpecular, vec3(9., 8.2, 7.));');
+
+const TEETH = 5;
+/** Осколки, оставшиеся в раме: зубья по контуру с рваной дырой посередине. */
+function teeth(seed) {
+  const pos = [], n = 18, at = (i) => { const t = (i / n) * 4, s = Math.floor(t) % 4, f = (t % 1) - 0.5; return [[f, -0.5], [0.5, f], [-f, 0.5], [-0.5, -f]][s]; };
+  for (let i = 0; i < n; i++) {
+    const a = at(i), b = at(i + 1), k = hash(i, seed, 3), d = hash(i, seed, 9);
+    if (k < 0.3) continue;
+    const c = 0.10 + 0.62 * d * d, m = [(a[0] + b[0]) / 2 + (hash(i, seed, 5) - 0.5) * 0.12, (a[1] + b[1]) / 2 + (hash(i, seed, 6) - 0.5) * 0.12];
+    pos.push(a[0], a[1], 0, b[0], b[1], 0, m[0] * (1 - c), m[1] * (1 - c), 0);
+  }
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); return g;
 }
 
 export class BuildingView {
@@ -93,44 +155,23 @@ export class BuildingView {
     this.b = building;
     this.volume = new LightVolume(building);
     this.matrix = new THREE.Matrix4().makeRotationY(building.yaw).setPosition(...building.pos);
-    this.material = makeBuildingMaterial(tex, this.volume, this.matrix.clone().invert());
-    this.mesh = new THREE.BatchedMesh(2048, 700000, 0, this.material);
-    this.mesh.castShadow = this.mesh.receiveShadow = true;
-    this.mesh.frustumCulled = false;
-    this.mesh.sortObjects = true;
-    scene.add(this.mesh);
-    this.geo = new THREE.BufferGeometry();
-    this.color = new THREE.Vector4();
+    this.material = makeBuildingMaterial(tex, this.volume, this.matrix.clone().invert(), building.brick);
+    const first = building.elements.map((el) => [el, elementMesh(el)]);
+    this.batch = new Batch(scene, this.material, Math.round(first.reduce((s, [, d]) => s + d.count, 0) * 1.35 + building.props.length * 400));
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.one = new THREE.Vector3(1, 1, 1);
     this.elIds = new Map(); this.bodyIds = new Map();
-    for (const el of building.elements) this.element(el);
+    for (const [el, d] of first) this.element(el, d);
     this.buildGlass(scene);
   }
 
-  upload(data, prev, origin) {
-    if (prev != null) this.drop(prev);
-    if (!data.count) return null;
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.BufferAttribute(data.position, 3));
-    g.setAttribute('normal', new THREE.BufferAttribute(data.normal, 3));
-    g.setAttribute('uv', new THREE.BufferAttribute(data.uv, 2));
-    g.setAttribute('aData', new THREE.BufferAttribute(data.aData, 4));
-    const M = this.mesh;
-    if (M.unusedVertexCount < data.count) {
-      M.optimize();
-      if (M.unusedVertexCount < data.count + 40000) M.setGeometrySize(Math.ceil(M._maxVertexCount * 1.5) + data.count, 0);
-    }
-    const gid = M.addGeometry(g), id = M.addInstance(gid);
-    M.setColorAt(id, this.color.set(origin[0], origin[1], origin[2], 1));
-    g.dispose();
-    return { gid, id };
+  upload(data, prev, origin, char) {
+    if (prev != null) this.batch.drop(prev);
+    return data.count ? this.batch.add(data, origin, char) : null;
   }
 
-  drop(h) { this.mesh.deleteGeometry(h.gid); }
-
-  element(el) {
-    const h = this.upload(elementMesh(el), this.elIds.get(el), [0, 0, 0]);
-    if (h) { this.mesh.setMatrixAt(h.id, this.matrix); this.elIds.set(el, h); } else this.elIds.delete(el);
+  element(el, data = elementMesh(el)) {
+    const h = this.upload(data, this.elIds.get(el), [0, 0, 0]);
+    if (h) { this.batch.matrix(h, this.matrix); this.elIds.set(el, h); } else this.elIds.delete(el);
     this.volume.changed(el);
   }
 
@@ -140,28 +181,30 @@ export class BuildingView {
   }
 
   prop(p) {
-    const h = this.upload(boxesMesh(p.boxes), null, [-50, 0, 0]);
+    const h = this.upload(boxesMesh(p.boxes), this.bodyIds.get(p), [-50, 0, 0], p.char || 0);
     this.bodyIds.set(p, h);
     this.place(p, h);
   }
 
+  /** Обуглить предмет: 0 — цел, 0..1 — горит и тлеет, 1 — потух. */
+  char(p, k) { const h = this.bodyIds.get(p); p.char = k; if (h) this.batch.char(h, k); }
+
   place(obj, h) {
     const t = obj.body.translation(), q = obj.body.rotation();
     this.m4.compose(this.v.set(t.x, t.y, t.z), this.q.set(q.x, q.y, q.z, q.w), this.one);
-    this.mesh.setMatrixAt(h.id, this.m4);
-    obj._px = t.x + t.y * 3 + t.z * 7 + q.x * 11 + q.y * 13 + q.z * 17;
+    this.batch.matrix(h, this.m4);
   }
 
   remove(obj) {
     const h = this.bodyIds.get(obj);
-    if (h) { this.drop(h); this.bodyIds.delete(obj); }
+    if (h) { this.batch.drop(h); this.bodyIds.delete(obj); }
   }
 
   /** Обновить матрицы движущихся тел. Возвращает true, если что-то сдвинулось. */
   sync() {
     let moved = false;
     for (const [o, h] of this.bodyIds) {
-      if (o.frozen || o.dormant || o.body.isSleeping()) { if (o._still) continue; o._still = true; } else o._still = false;
+      if (o.ghost || o.frozen || o.dormant || o.body.isSleeping()) { if (o._still || o.ghost) continue; o._still = true; } else o._still = false;
       this.place(o, h);
       moved = true;
     }
@@ -176,12 +219,13 @@ export class BuildingView {
     const mat = new THREE.MeshPhysicalMaterial({ color: 0x0d1412, roughness: 0.03, metalness: 0, ior: 2.1, transparent: true, envMapIntensity: 1.1, side: THREE.DoubleSide, depthWrite: false,
       blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor });
     mat.onBeforeCompile = (sh) => {
-      sh.fragmentShader = sh.fragmentShader.replace('#include <opaque_fragment>', `
+      sh.fragmentShader = softSun(sh.fragmentShader).replace('#include <opaque_fragment>', `
         float fr = pow(1. - abs(dot(normal, normalize(vViewPosition))), 3.);
         diffuseColor.a = mix(.28, .95, fr);
         #include <opaque_fragment>`);
     };
     const mesh = this.glass = new THREE.InstancedMesh(new THREE.PlaneGeometry(1, 1), mat, Math.max(1, panes.length));
+    this.teeth = Array.from({ length: TEETH }, (_, i) => { const t = new THREE.InstancedMesh(teeth(i * 7 + 1), mat, Math.max(1, Math.ceil(panes.length / 2))); t.count = 0; t.slots = []; return t; });
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), e = new THREE.Euler();
     panes.forEach((g, i) => {
       g.index = i;
@@ -190,18 +234,27 @@ export class BuildingView {
       m.compose(new THREE.Vector3(...g.c), q.setFromEuler(e), new THREE.Vector3(g.w, g.h, 1));
       mesh.setMatrixAt(i, m.premultiply(this.matrix));
     });
-    mesh.frustumCulled = false; mesh.renderOrder = 2;
-    scene.add(mesh);
+    for (const o of [mesh, ...this.teeth]) { o.frustumCulled = false; o.renderOrder = 2; scene.add(o); }
   }
 
-  breakGlass(g) {
-    this.glass.setMatrixAt(g.index, this.m4.makeScale(0, 0, 0));
-    this.glass.instanceMatrix.needsUpdate = true;
+  /** Разбить стекло. jag — оставить в раме зубья. */
+  breakGlass(g, jag) {
+    const M = this.glass;
+    if (jag) {
+      const T = this.teeth[g.index % TEETH], i = T.slots.pop() ?? (T.count < T.instanceMatrix.count ? T.count++ : -1);
+      if (i >= 0) { M.getMatrixAt(g.index, this.m4); T.setMatrixAt(i, this.m4); T.instanceMatrix.needsUpdate = true; g.tooth = [T, i]; }
+    }
+    M.setMatrixAt(g.index, this.m4.makeScale(0, 0, 0)); M.instanceMatrix.needsUpdate = true;
+  }
+  dropTeeth(g) {
+    if (!g.tooth) return; const [T, i] = g.tooth; g.tooth = null;
+    T.setMatrixAt(i, this.m4.makeScale(0, 0, 0)); T.instanceMatrix.needsUpdate = true; T.slots.push(i);
   }
 
   dispose(scene) {
-    scene.remove(this.mesh, this.glass);
-    this.mesh.dispose(); this.glass.dispose(); this.material.dispose(); this.glass.material.dispose(); this.glass.geometry.dispose();
+    this.batch.dispose(); this.material.dispose();
+    for (const o of [this.glass, ...this.teeth]) { scene.remove(o); o.geometry.dispose(); o.dispose(); }
+    this.glass.material.dispose();
     this.volume.tex.dispose(); this.volume.sootTex.dispose();
   }
 }

@@ -42,8 +42,7 @@ M core(vec2 u){ M m; vec2 w=u+.02*vec2(vn(u*14.,vec2(14)),vn(u*14.+7.,vec2(14)))
   m.h=n*.02+sa*(.45-a.x)*.035+sb*(.4-b.x)*.012+g*.003; m.c*=mix(1.,.72,cav); m.r=mix(.95,.72,sa); return m; }
 
 M mosaic(vec2 u){ M m; float N=24.; vec2 p=u*N, i=floor(p), f=fract(p)-.5; vec3 id=h32(mod(i,N)); float n=fbm(u*4.,vec2(4),6);
-  float e=max(abs(f.x),abs(f.y)), t=smoothstep(.465,.43,e); float gone=step(.985,id.x)*smoothstep(.3,.5,n);
-  t*=1.-gone; vec3 tile=mix(S(.80,.775,.71),S(.87,.85,.80),id.y); tile=mix(tile,S(.62,.70,.72),step(.9,id.z)*.75); tile=mix(tile,S(.74,.64,.50),step(.94,id.x)*.6);
+  float e=max(abs(f.x),abs(f.y)), t=smoothstep(.465,.43,e); vec3 tile=mix(S(.80,.775,.71),S(.87,.85,.80),id.y); tile=mix(tile,S(.62,.70,.72),step(.9,id.z)*.75); tile=mix(tile,S(.74,.64,.50),step(.94,id.x)*.6);
   float g=vn(u*200.,vec2(200)); vec3 grout=mix(S(.42,.41,.39),S(.56,.54,.51),g);
   float dirt=smoothstep(.35,.8,fbm(u*vec2(7,3),vec2(7,3),6));
   m.c=mix(grout,tile,t)*mix(1.,.80,dirt); m.h=t*.0022*(.8+.4*id.y)+g*.0005; m.r=mix(.92,mix(.34,.55,dirt),t); return m; }

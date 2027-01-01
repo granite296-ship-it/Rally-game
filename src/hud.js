@@ -4,7 +4,7 @@ const $ = (id) => document.getElementById(id);
 
 export class Hud {
   constructor() {
-    this.el = { hud: $('hud'), cross: $('cross'), scope: $('scope'), state: $('ammoState'), bar: $('bar').firstElementChild, ico: document.querySelector('#ammo svg'), hint: $('hint'), mode: $('mode'), perf: $('perf') };
+    this.el = { hud: $('hud'), cross: $('cross'), scope: $('scope'), state: $('ammoState'), bar: $('bar').firstElementChild, ico: document.querySelector('#ammo svg'), name: $('ammoName'), kind: $('ammoKind'), rounds: [...$('rounds').children], hint: $('hint'), mode: $('mode'), perf: $('perf') };
     this.drawScope();
     this.perf = false;
   }
@@ -27,13 +27,17 @@ export class Hud {
     this.el.scope.innerHTML = s.join('');
   }
 
-  show(on) { this.el.hud.hidden = !on; }
+  show(on) { this.el.hud.hidden = !on; $('rounds').hidden = !on; }
+  round(i, r) {
+    const e = this.el; e.name.textContent = r.name; e.kind.textContent = r.kind; e.ico.innerHTML = e.rounds[i].querySelector('svg').innerHTML;
+    e.rounds.forEach((b, k) => b.setAttribute('aria-pressed', k === i));
+  }
   hint(text, sec = 4) { const h = this.el.hint; h.textContent = text; h.style.opacity = 1; clearTimeout(this.ht); this.ht = setTimeout(() => (h.style.opacity = 0), sec * 1000); }
 
   update({ ready, aim, slow, fly, perf }) {
     const e = this.el, full = ready >= 1;
     if (this._r !== ready) {
-      this._r = ready; e.state.textContent = full ? 'готов' : 'заряжаю'; e.bar.style.transform = `scaleX(${ready})`; e.ico.style.opacity = full ? 1 : 0.35;
+      this._r = ready; e.bar.style.transform = `scaleX(${ready})`; e.ico.style.opacity = full ? 1 : 0.35;
     }
     const a = aim > 0.85 ? 1 : 0;
     if (this._a !== a) { this._a = a; e.scope.style.opacity = a; e.cross.style.opacity = a ? 0 : 0.85; }

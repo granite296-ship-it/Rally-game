@@ -1,11 +1,10 @@
 // Двор: земля со сплат-картой, трава, деревья, фонари, лавки, машины, дальние дома.
 
 import * as THREE from 'three';
-import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { makeRng, lerp, clamp, hash } from '../core/math.js';
+import { makeRng, lerp, hash } from '../core/math.js';
 import { LAYERS, L } from './layers.js';
-import { boxesMesh } from '../destruction/geometry.js';
-import { carGeometry, carPaint } from './car.js';
+import { Street } from './street.js';
+import { Vehicles } from './vehicles.js';
 
 const SPAN = 180; // размер карты двора, м
 
@@ -14,12 +13,11 @@ export class Environment {
     this.mirror = mirror;
     this.scene = scene; this.R = RAPIER; this.world = world; this.tex = tex;
     this.rng = makeRng(77);
-    this.cars = [];
+    this.street = new Street({ scene, world, RAPIER, tex }); this.cars = new Vehicles({ scene, world, RAPIER, tex });
     this.time = { value: 0 };
     this.paint();
     this.ground();
     this.trees();
-    this.street();
     this.backdrop();
   }
 
@@ -101,7 +99,7 @@ export class Environment {
           float pu = texture(uAlbedo, vec3(vW*.047+.13,0.)).g; // редкие лужи в просадках асфальта
           gWet = smoothstep(wetT.x, wetT.y, pu + (m2-.54)*.35)*as;
           vec2 mk = texture(uMarks, su).rg; float so = smoothstep(.08,.8,mk.r+(nz-.6)*.5*step(.02,mk.r)), du = smoothstep(.05,.9,mk.g+(nz-.6)*.6*step(.02,mk.g));
-          gA.rgb = mix(gA.rgb, vec3(.40,.385,.355)*mix(.8,1.1,nz), du*.8); gWet *= 1.-du;
+          gA.rgb = mix(gA.rgb, vec3(.27,.258,.235)*mix(.6,1.15,nz), du*.55); gWet *= 1.-du;
           gA.rgb = mix(gA.rgb, vec3(.020,.018,.016), so*.9);
           gA.rgb *= mix(1.,.42,smoothstep(.0,.5,gWet));
           diffuseColor.rgb = gA.rgb;`)
@@ -143,8 +141,9 @@ export class Environment {
       const m = new THREE.Matrix4();
       at.forEach(([x, z], i) => {
         const s = R.range(0.85, 1.2);
-        im.setMatrixAt(i, m.makeRotationY(R() * 6.28).scale(new THREE.Vector3(s, s * R.range(0.92, 1.1), s)).setPosition(x, 0, z));
-        this.world.createCollider(this.R.ColliderDesc.cylinder(3, 0.16).setTranslation(x, 3, z));
+        const yaw = R() * 6.28, scale = new THREE.Vector3(s, s * R.range(0.92, 1.1), s);
+        im.setMatrixAt(i, m.makeRotationY(yaw).scale(scale).setPosition(x, 0, z));
+        this.street.tree({ im, i, x, z, scale, m4: m.clone(), q0: { x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) } });
       });
       im.castShadow = im.receiveShadow = true;
       this.scene.add(im);
@@ -235,90 +234,6 @@ export class Environment {
 
   inHouse(x, z) { return (x > -17 && x < 16 && z > -25 && z < -10.5) || (x > 20 && x < 34 && z > -18 && z < 20); }
 
-  // ------------------------------------------------------------ фонари, лавки, урны, машины
-  street() {
-    const std = (c, r, m = 0) => new THREE.MeshStandardMaterial({ color: c, roughness: r, metalness: m });
-    // дерево, бетон, металл: слой общей текстуры, натянутый по главной оси нормали
-    const clad = (layer, tint, k = 1, metal = 0) => {
-      const m = new THREE.MeshStandardMaterial({ color: tint, metalness: metal }), [, su, sv] = LAYERS[L[layer]], id = L[layer];
-      m.onBeforeCompile = (sh) => {
-        sh.uniforms.uAlbedo = { value: this.tex.albedo }; sh.uniforms.uNormal = { value: this.tex.normal };
-        sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vO, vON;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvO=position; vON=normal;');
-        sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vO, vON; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; vec4 gT, gTN; float gR;')
-          .replace('#include <map_fragment>', `vec3 an=abs(vON); vec2 cu=(an.y>an.x&&an.y>an.z?vO.zx:an.x>an.z?vO.zy:vO.xy)*${k.toFixed(2)}; vec3 tc=vec3(cu*vec2(${(1 / su).toFixed(3)},${(1 / sv).toFixed(3)}),${id}.);
-            gT=texture(uAlbedo,tc); gTN=texture(uNormal,tc); float mc=texture(uAlbedo,vec3(cu*.21,0.)).g; diffuseColor.rgb*=gT.rgb*gT.rgb*mix(.7,1.25,smoothstep(.44,.62,mc))*gTN.b;`)
-          .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gT.a;')
-          .replace('#include <normal_fragment_maps>', '{ vec3 q0=dFdx(-vViewPosition), q1=dFdy(-vViewPosition); vec2 s0=dFdx(tc.xy), s1=dFdy(tc.xy); vec3 a=cross(q1,normal), b=cross(normal,q0); vec3 T=a*s0.x+b*s1.x, B=a*s0.y+b*s1.y; float dt=max(dot(T,T),dot(B,B)); float sc=dt==0.?0.:inversesqrt(dt); vec2 nn=gTN.xy*2.-1.; normal=normalize(T*sc*nn.x+B*sc*nn.y+normal); }');
-      };
-      return m;
-    };
-    const geo = (boxes) => boxesMesh(boxes);
-    const solid = (mesh, hx, hy, hz, x, y, z, yaw = 0) => {
-      mesh.position.set(x, 0, z); mesh.rotation.y = yaw; mesh.castShadow = mesh.receiveShadow = true; this.scene.add(mesh);
-      this.world.createCollider(this.R.ColliderDesc.cuboid(hx, hy, hz).setTranslation(x, y, z).setRotation({ x: 0, y: Math.sin(yaw / 2), z: 0, w: Math.cos(yaw / 2) }));
-    };
-    const toGeo = (d) => { const g = new THREE.BufferGeometry(); for (const [k, n] of [['position', 3], ['normal', 3]]) g.setAttribute(k, new THREE.BufferAttribute(d[k], n)); return g; };
-    // лавки
-    const slats = toGeo(geo([[0, 0.45, 0.02, 1.8, 0.04, 0.11, 0, 0], [0, 0.45, 0.155, 1.8, 0.04, 0.11, 0, 0], [0, 0.45, -0.115, 1.8, 0.04, 0.11, 0, 0], [0, 0.68, -0.235, 1.8, 0.11, 0.035, 0, 0], [0, 0.86, -0.275, 1.8, 0.11, 0.035, 0, 0]]));
-    const legs = toGeo(geo([-0.68, 0.68].flatMap((x) => [[x, 0.21, 0.13, 0.09, 0.42, 0.09, 0, 0], [x, 0.21, -0.13, 0.09, 0.42, 0.09, 0, 0], [x, 0.40, 0.02, 0.09, 0.06, 0.40, 0, 0], [x, 0.66, -0.275, 0.06, 0.55, 0.04, 0, 0]])));
-    const wood = clad('WOOD', 0x7f9478, 1.4), cast = clad('CONCRETE', 0xb9b6ad, 1.6);
-    for (const [x, z, a] of [[-9.9, -9.0, Math.PI / 2], [-5.9, -9.0, -Math.PI / 2], [5.5, -9.0, Math.PI / 2], [9.5, -9.0, -Math.PI / 2], [18.6, -8, 0], [18.6, 12.4, Math.PI], [-10, 15, 1.2]]) { const g = new THREE.Mesh(slats, wood), l = new THREE.Mesh(legs, cast); l.castShadow = l.receiveShadow = true; g.add(l); solid(g, 0.9, 0.3, 0.25, x, 0.3, z, a); }
-    // фонарные столбы
-    const pole = mergeGeometries([new THREE.CylinderGeometry(0.06, 0.1, 7, 8).translate(0, 3.5, 0), new THREE.CylinderGeometry(0.035, 0.035, 1.5, 6).rotateZ(0.15 - Math.PI / 2).translate(0.72, 7.08, 0), new THREE.BoxGeometry(0.55, 0.1, 0.2).translate(1.6, 7.18, 0)]);
-    const pm = clad('CONCRETE', 0xa9a79f, 1.3);
-    for (const [x, z, a] of [[-17.5, -1.6, 1.6], [0, -1.6, 1.6], [11.3, 14, 0], [-17.8, 29, 0.2], [11.2, 29, 0]]) solid(new THREE.Mesh(pole, pm), 0.09, 3.5, 0.09, x, 3.5, z, a);
-    // мусорные контейнеры
-    const bin = toGeo(geo([[0, 0.62, 0, 1.2, 1.0, 0.85, 0, 0], [0, 1.14, 0, 1.28, 0.05, 0.92, 0, 0], [0, 0.09, 0, 1.0, 0.1, 0.7, 0, 0]]));
-    for (let i = 0; i < 3; i++) solid(new THREE.Mesh(bin, clad('METAL', [0x6f9a76, 0x7390b0, 0x6f9a76][i], 1)), 0.6, 0.6, 0.45, -27.5, 0.6, 12 + i * 1.5, Math.PI / 2 + 0.06 * (i - 1));
-    // турник для ковров
-    const rack = mergeGeometries([new THREE.CylinderGeometry(0.035, 0.035, 2, 8).translate(-1.3, 1, 0), new THREE.CylinderGeometry(0.035, 0.035, 2, 8).translate(1.3, 1, 0), new THREE.CylinderGeometry(0.03, 0.03, 2.6, 8).rotateZ(Math.PI / 2).translate(0, 2, 0), new THREE.CylinderGeometry(0.03, 0.03, 2.6, 8).rotateZ(Math.PI / 2).translate(0, 1.2, 0)]);
-    solid(new THREE.Mesh(rack, clad('METAL', 0x86a9c4, 2)), 1.3, 1, 0.04, -2, 1, 18, 0.5);
-    this.makeCars(std);
-  }
-
-  makeCars(std) {
-    const G = this.carGeo ??= carGeometry();
-    const M = {
-      chrome: std(0xb4b7b8, 0.22, 1), black: std(0x141416, 0.88), steel: std(0x8f9294, 0.45, 0.7), red: std(0x7d0f0c, 0.18), amber: std(0xb35a12, 0.2), plate: std(0xd8d8d0, 0.5),
-      lamp: new THREE.MeshPhysicalMaterial({ color: 0xcfd2cf, roughness: 0.08, metalness: 0.35, clearcoat: 1, clearcoatRoughness: 0.03 }),
-      glass: new THREE.MeshPhysicalMaterial({ color: 0x07090a, roughness: 0.04, ior: 2.0, envMapIntensity: 1.1 }),
-    };
-    const { R, world } = this;
-    for (const [x, z, a, c] of [[-13.5, -4.1, 0.03, 0x8c2f22], [-1.0, -3.9, Math.PI - 0.04, 0xc9c3ad], [14.9, 3.5, Math.PI / 2 + 0.05, 0x2f5d6e], [14.0, 20, -Math.PI / 2 + 0.04, 0x6d7a4c], [-21.5, 8, Math.PI / 2 - 0.05, 0xb9b9b4]]) {
-      const grp = new THREE.Group(), paint = carPaint(c, this.tex, x * 0.37 + z);
-      for (const k of Object.keys(G)) { const q = new THREE.Mesh(G[k], k === 'paint' ? paint : M[k]); q.castShadow = true; q.receiveShadow = true; q.position.y = -0.55; grp.add(q); }
-      const rb = world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(x, 0.56, z).setRotation({ x: 0, y: Math.sin(a / 2), z: 0, w: Math.cos(a / 2) }).setAngularDamping(0.4).setSleeping(true));
-      world.createCollider(R.ColliderDesc.roundCuboid(1.9, 0.26, 0.68, 0.08).setTranslation(0, 0.05, 0).setMass(880).setFriction(0.6), rb);
-      world.createCollider(R.ColliderDesc.cuboid(0.75, 0.22, 0.58).setTranslation(-0.25, 0.6, 0).setMass(60), rb);
-      world.createCollider(R.ColliderDesc.cuboid(1.55, 0.1, 0.7).setTranslation(0, -0.45, 0).setMass(120).setFriction(0.9), rb);
-      this.scene.add(grp);
-      this.cars.push({ grp, rb, paint, burn: 0, color: c, home: { ...rb.translation(), a } });
-    }
-    this.syncCars(true);
-  }
-
-  /** Вернуть машины на места целыми. */
-  resetCars() {
-    for (const c of this.cars) {
-      const h = c.home, { rb } = c;
-      rb.setTranslation({ x: h.x, y: h.y, z: h.z }, true); rb.setRotation({ x: 0, y: Math.sin(h.a / 2), z: 0, w: Math.cos(h.a / 2) }, true);
-      rb.setLinvel({ x: 0, y: 0, z: 0 }, true); rb.setAngvel({ x: 0, y: 0, z: 0 }, true); rb.sleep();
-      c.burn = 0; c.paint.color.set(c.color); c.paint.clearcoat = 0.75; c.paint.roughness = 0.42;
-    }
-    this.syncCars(true);
-  }
-
-  syncCars(force) {
-    let moved = false;
-    for (const c of this.cars) {
-      if (!force && c.rb.isSleeping()) continue;
-      const t = c.rb.translation(), q = c.rb.rotation();
-      c.grp.position.set(t.x, t.y, t.z); c.grp.quaternion.set(q.x, q.y, q.z, q.w);
-      moved = true;
-    }
-    return moved;
-  }
-
   backdrop() {
     const cv = document.createElement('canvas'); cv.width = 1024; cv.height = 512;
     const g = cv.getContext('2d'), R = this.rng;
@@ -347,20 +262,15 @@ export class Environment {
     band.position.y = 6; band.renderOrder = -1; this.scene.add(band);
   }
 
-  /** Ударная волна по машинам. */
-  explode(p) {
-    for (const c of this.cars) {
-      const t = c.rb.translation(), dx = t.x - p.x, dy = t.y - p.y, dz = t.z - p.z, d = Math.max(0.8, Math.hypot(dx, dy, dz));
-      if (d > 9) continue;
-      const k = 1060 * 9 * (1 - d / 9) ** 1.5;
-      c.rb.applyImpulseAtPoint({ x: (dx / d) * k * 0.7, y: k * 0.75, z: (dz / d) * k * 0.7 }, { x: lerp(t.x, p.x, 0.25), y: t.y - 0.2, z: lerp(t.z, p.z, 0.25) }, true);
-      c.burn = clamp(c.burn + (1 - d / 5) * 1.2, 0, 1);
-      if (c.burn > 0) { c.paint.color.lerp(new THREE.Color(0x14110f), c.burn * 0.9); c.paint.clearcoat *= 1 - c.burn; c.paint.roughness = lerp(0.42, 0.95, c.burn); }
-    }
-  }
+  /** Ударная волна по двору. k — масштаб боеприпаса. */
+  blast(p, k, skip) { this.cars.blast(p, k, skip); this.street.blast(p, k); }
+  /** На что-то во дворе упал обломок. */
+  struck(handle, J, p) { return this.cars.struck(handle, J, p) || this.street.struck(handle, J, p); }
+  reset() { this.marks.fill(0); this.markDirty = true; this.cars.reset(); this.street.reset(); }
+  sync() { const a = this.cars.sync(), b = this.street.sync(); return a || b; }
 
   update(dt) {
-    this.time.value += dt;
+    this.time.value += dt; this.cars.update(dt);
     if (this.markDirty) { this.markDirty = false; this.markTex.needsUpdate = true; }
   }
 }

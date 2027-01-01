@@ -13,9 +13,10 @@ export const RES_MAX = dpr < 1.6 ? 150 : 100;
 const res = (px) => Math.min(RES_MAX, Math.max(25, Math.round((Math.min(px, dpr) / dpr) * 20) * 5));
 
 // Что стоит за каждым уровнем
-export const SHADOW = [{ res: 1024, half: 34 }, { res: 2048, half: 42 }, { res: 4096, half: 52 }, { res: 6144, half: 62 }];
-export const SMOKE = [{ limit: 800, mult: 0.6, puff: 512 }, { limit: 2000, mult: 1, puff: 1024 }, { limit: 3600, mult: 1.35, puff: 2048 }, { limit: 6000, mult: 1.8, puff: 2048 }];
-export const DEBRIS = [{ rubble: 700, bodies: 260, awake: 150 }, { rubble: 1600, bodies: 420, awake: 240 }, { rubble: 3000, bodies: 600, awake: 320 }, { rubble: 5000, bodies: 900, awake: 420 }];
+export const SHADOW = [{ res: 1024, half: 34 }, { res: 2048, half: 42 }, { res: 3072, half: 46 }, { res: 4096, half: 52 }];
+export const SMOKE = [{ limit: 800, mult: 0.6, puff: 512 }, { limit: 2000, mult: 1, puff: 1024 }, { limit: 3600, mult: 1.3, puff: 1024 }, { limit: 6000, mult: 1.7, puff: 2048 }];
+export const DEBRIS = [{ rubble: 600, live: 500, bodies: 260, awake: 150 }, { rubble: 1600, live: 900, bodies: 420, awake: 240 }, { rubble: 3200, live: 1300, bodies: 600, awake: 320 }, { rubble: 5500, live: 1800, bodies: 900, awake: 420 }];
+export const DUST = [0.06, 0.3, 0.7, 1.3];
 export const GRASS = [0, 16000, 42000, 90000];
 export const TEX = [256, 512, 1024];
 export const REFLECT = [0, 0.35, 0.65];
@@ -33,6 +34,18 @@ const pct = (v) => `${Math.round(v)} %`;
 
 /** Описание экрана настроек: из него строится меню. only: 'touch' | 'desktop' */
 export const SCHEMA = [
+  { id: 'rpg', title: 'РПГ', items: [
+    { k: 'round', label: 'Снаряд', hint: 'В игре меняется кнопками под названием снаряда', type: 'seg', wide: true, opts: [{ v: 0, t: 'Фугасный' }, { v: 1, t: 'Кумулятивный' }, { v: 2, t: 'Термобарический' }] },
+    { k: 'power', label: 'Мощность взрыва', type: 'range', min: 50, max: 300, step: 10, fmt: pct },
+    { k: 'salvo', label: 'Гранат за выстрел', type: 'seg', opts: [1, 3, 5].map((v) => ({ v, t: `${v}` })) },
+    { k: 'reload', label: 'Перезарядка', type: 'range', min: 0, max: 4, step: 0.1, fmt: (v) => (v ? `${v.toFixed(1).replace('.', ',')} с` : 'нет') },
+    { k: 'auto', label: 'Стрелять, пока держишь', type: 'switch' },
+    { k: 'flames', label: 'Пожары', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редко' }, { v: 2, t: 'Обычно' }, { v: 3, t: 'Ад' }] },
+    { k: 'rspeed', label: 'Скорость гранаты', type: 'range', min: 30, max: 200, step: 10, fmt: pct },
+    { k: 'spread', label: 'Разброс', type: 'range', min: 0, max: 300, step: 10, fmt: pct },
+    { k: 'drop', label: 'Граната падает по дуге', type: 'switch' },
+    { k: 'recoil', label: 'Отдача', type: 'range', min: 0, max: 200, step: 10, fmt: pct },
+  ] },
   { id: 'gfx', title: 'Графика', items: [
     { k: 'preset', label: 'Качество', type: 'seg', wide: true, opts: [{ v: 'low', t: 'Низкое' }, { v: 'mid', t: 'Среднее' }, { v: 'high', t: 'Высокое' }, { v: 'ultra', t: 'Ультра' }] },
     { k: 'res', label: 'Разрешение', type: 'range', min: 25, max: RES_MAX, step: 5, note: 'px' },
@@ -41,7 +54,8 @@ export const SCHEMA = [
     { k: 'ao', label: 'Затенение в углах', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Лёгкое' }, { v: 2, t: 'Полное' }] },
     { k: 'mirror', label: 'Отражения в лужах', type: 'seg', opts: [{ v: 0, t: 'Небо' }, { v: 1, t: 'Двор' }, { v: 2, t: 'Двор, чётко' }] },
     { k: 'tex', label: 'Текстуры', type: 'seg', opts: [{ v: 0, t: 'Низко' }, { v: 1, t: 'Средне' }, { v: 2, t: 'Высоко' }] },
-    { k: 'smoke', label: 'Дым и пыль', type: 'seg', opts: LVL },
+    { k: 'smoke', label: 'Качество дыма', type: 'seg', opts: LVL },
+    { k: 'dust', label: 'Пыль', hint: 'Сколько пыли поднимают обломки', type: 'seg', opts: [{ v: 0, t: 'Почти нет' }, { v: 1, t: 'Мало' }, { v: 2, t: 'Средне' }, { v: 3, t: 'Много' }] },
     { k: 'debris', label: 'Обломки', hint: 'Сколько кусков остаётся лежать и двигаться', type: 'seg', opts: LVL },
     { k: 'grass', label: 'Трава', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редкая' }, { v: 2, t: 'Густая' }, { v: 3, t: 'Ультра' }] },
     { k: 'smaa', label: 'Сглаживание', type: 'switch' },
@@ -73,7 +87,8 @@ export const SCHEMA = [
 const COMMON = {
   autoRes: isTouch ? 45 : 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
-  vol: 85, amb: 60,
+  vol: 85, amb: 60, dust: 1,
+  round: 0, power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
 };
 
 /** Какой пресет потянет устройство. gl нужен, чтобы узнать видеочип. */
@@ -91,6 +106,12 @@ export function detectPreset(gl) {
   if (/Intel/i.test(gpu)) return 'mid';
   return 'high';
 }
+
+/** Флажок «идёт игра»: остался поднятым — значит, страница умерла, а не закрылась. */
+export const alive = {
+  get dead() { try { const t = +localStorage.getItem('khr.run'); return t > 0 && Date.now() - t < 36e5; } catch { return false; } },
+  set(on) { try { if (on) localStorage.setItem('khr.run', Date.now()); else localStorage.removeItem('khr.run'); } catch { /* без хранилища */ } },
+};
 
 export class Settings {
   constructor(gl, forced) {
@@ -113,6 +134,13 @@ export class Settings {
     }
     store.set(this.v);
     for (const f of this.subs) f(ch);
+  }
+  /** Прошлый запуск оборвался посреди игры (телефону не хватило памяти): сбавить то, что ест больше всего. */
+  lighten() {
+    const v = this.v, was = `${v.shadow}${v.tex}${v.smoke}${v.debris}${v.mirror}`;
+    v.shadow = Math.max(0, v.shadow - 1); v.tex = Math.max(0, v.tex - 1); v.smoke = Math.max(0, v.smoke - 1); v.debris = Math.max(0, v.debris - 1); v.mirror = Math.max(0, v.mirror - 1);
+    v.preset = Object.keys(PRESETS).find((p) => PRESET_KEYS.every((q) => PRESETS[p][q] === v[q])) || 'custom'; store.set(v);
+    return was !== `${v.shadow}${v.tex}${v.smoke}${v.debris}${v.mirror}`;
   }
   reset() {
     Object.assign(this.v, COMMON, PRESETS[this.auto], { preset: this.auto });

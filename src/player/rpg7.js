@@ -1,4 +1,4 @@
-// РПГ-7: модель гранатомёта и выстрела ПГ-7В, перезарядка, полёт гранаты.
+// РПГ-7: модель гранатомёта и трёх выстрелов к нему, перезарядка, залп, полёт гранаты.
 
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
@@ -27,7 +27,7 @@ function materials() {
     bake: new THREE.MeshStandardMaterial({ color: 0x2b1610, roughness: 0.45 }),
     green: new THREE.MeshStandardMaterial({ color: 0x39452a, roughness: 0.58, metalness: 0.15 }),
     alu: new THREE.MeshStandardMaterial({ color: 0x8c8f8e, roughness: 0.35, metalness: 0.9 }),
-    band: new THREE.MeshStandardMaterial({ color: 0x0d0e0d, roughness: 0.6 }),
+    band: new THREE.MeshStandardMaterial({ color: 0x0d0e0d, roughness: 0.6 }), yellow: new THREE.MeshStandardMaterial({ color: 0xa88420, roughness: 0.6 }), red: new THREE.MeshStandardMaterial({ color: 0x8e2a18, roughness: 0.6 }), olive: new THREE.MeshStandardMaterial({ color: 0x4d5233, roughness: 0.55 }),
     lens: new THREE.MeshStandardMaterial({ color: 0x1a1030, roughness: 0.05, metalness: 0.6 }),
   };
 }
@@ -57,72 +57,113 @@ function launcher(M) {
   return group([[tube, M.steel], [guard, M.wood], [straps, M.dark], [grip, M.bake], [grip2, M.wood], [metal, M.dark], [sight, M.dark], [lens, M.lens]]);
 }
 
-// ноль — дульный срез, граната выступает вперёд (-Z)
-function rocketHead(M) {
-  const body = lathe([[0.02, 0.019], [-0.075, 0.019], [-0.085, 0.022], [-0.135, 0.0415], [-0.15, 0.0425], [-0.20, 0.0425], [-0.215, 0.0405], [-0.27, 0.031], [-0.335, 0.0185], [-0.35, 0.0165]]);
-  const band = merge([lathe([[-0.148, 0.0426], [-0.148, 0.0432], [-0.156, 0.0432], [-0.156, 0.0426]]), lathe([[-0.196, 0.0426], [-0.196, 0.0432], [-0.202, 0.0432], [-0.202, 0.0426]])]);
-  const fuze = lathe([[-0.348, 0.0166], [-0.352, 0.0145], [-0.372, 0.0125], [-0.376, 0.0095], [-0.392, 0.0088], [-0.397, 0.005], [-0.398, 0]]);
-  return group([[body, M.green], [band, M.band], [fuze, M.alu]]);
-}
-function rocketFlying(M) {
-  const g = rocketHead(M);
+// ноль — дульный срез, граната выступает вперёд (-Z). [z, радиус] профиля, пояски, взрыватель
+const ring = (z, r, w = 0.008) => lathe([[z, r + 0.0001], [z, r + 0.0007], [z - w, r + 0.0007], [z - w, r + 0.0001]]);
+const HEADS = {
+  // осколочно-фугасный: тонкий цилиндр калибра 40 мм
+  frag: (M) => group([
+    [lathe([[0.02, 0.019], [-0.05, 0.019], [-0.055, 0.0205], [-0.245, 0.0205], [-0.275, 0.0175], [-0.300, 0.0125]]), M.green],
+    [merge([ring(-0.075, 0.0205), ring(-0.225, 0.0205, 0.012)]), M.band], [merge([ring(-0.10, 0.0206, 0.03)]), M.yellow],
+    [lathe([[-0.298, 0.0128], [-0.305, 0.0118], [-0.328, 0.0105], [-0.333, 0.0075], [-0.345, 0.0068], [-0.349, 0]]), M.alu]]),
+  // кумулятивный: калибр 93 мм, длинный обтекатель и пьезовзрыватель на носу
+  heat: (M) => group([
+    [lathe([[0.02, 0.019], [-0.075, 0.019], [-0.085, 0.022], [-0.140, 0.0450], [-0.155, 0.0465], [-0.205, 0.0465], [-0.222, 0.0440], [-0.290, 0.0315], [-0.365, 0.0185], [-0.385, 0.0160]]), M.green],
+    [merge([ring(-0.152, 0.0465), ring(-0.198, 0.0465, 0.006)]), M.band],
+    [lathe([[-0.383, 0.0162], [-0.388, 0.0140], [-0.410, 0.0122], [-0.415, 0.0092], [-0.434, 0.0085], [-0.439, 0.005], [-0.440, 0]]), M.alu]]),
+  // термобарический: толстый цилиндр калибра 105 мм
+  tbg: (M) => group([
+    [lathe([[0.02, 0.019], [-0.060, 0.019], [-0.070, 0.024], [-0.100, 0.0500], [-0.112, 0.0525], [-0.330, 0.0525], [-0.345, 0.0500], [-0.385, 0.0360], [-0.405, 0.0235], [-0.412, 0.0180]]), M.olive],
+    [merge([ring(-0.125, 0.0525, 0.010), ring(-0.318, 0.0525, 0.010)]), M.band], [merge([ring(-0.20, 0.0526, 0.022)]), M.red],
+    [lathe([[-0.410, 0.0182], [-0.416, 0.0155], [-0.440, 0.0140], [-0.446, 0.0100], [-0.466, 0.0092], [-0.471, 0]]), M.alu]]),
+};
+function rocketFlying(M, kind) {
+  const g = HEADS[kind](M);
   const tail = lathe([[0.0, 0.0195], [0.30, 0.0195], [0.31, 0.012], [0.52, 0.008], [0.55, 0.016], [0.57, 0.016], [0.57, 0]]);
   const fins = merge([0, 1, 2, 3].map((i) => box(0, 0.075, 0.42, 0.0025, 0.12, 0.05, -0.5).rotateZ((i * Math.PI) / 2)));
   g.add(new THREE.Mesh(tail, M.dark), new THREE.Mesh(fins, M.alu));
   return g;
 }
 
-const V0 = 115, VMAX = 295, RELOAD = 2.1;
+/** Выстрелы. v0/vmax — скорость на срезе и на марше, м/с. */
+export const ROUNDS = [
+  { id: 'frag', name: 'ОГ-7В', kind: 'фугасный', v0: 120, vmax: 265 },
+  { id: 'heat', name: 'ПГ-7ВЛ', kind: 'кумулятивный', v0: 112, vmax: 295 },
+  { id: 'tbg', name: 'ТБГ-7В', kind: 'термобарический', v0: 90, vmax: 205 },
+];
 
 export class RPG7 {
   constructor({ scene, camera, physics, player, fx, audio, onHit }) {
     Object.assign(this, { scene, camera, physics, player, fx, audio, onHit });
     const M = this.M = materials();
-    this.view = new THREE.Group(); this.gun = launcher(M); this.head = rocketHead(M);
+    this.view = new THREE.Group(); this.gun = launcher(M); this.head = new THREE.Group();
+    this.heads = ROUNDS.map((r) => { const h = HEADS[r.id](M); h.visible = false; this.head.add(h); return h; });
     this.head.position.z = -0.43; this.view.add(this.gun, this.head);
     // модель уменьшена и придвинута к камере — так она не протыкает стены
     this.K = 0.42; this.view.scale.setScalar(this.K);
     camera.add(this.view);
+    this.cfg = { power: 1, speed: 1, reload: 2.1, spread: 1, drop: true, salvo: 1, recoil: 1 }; this.salvo = 0; this.salvoT = 0; this.T = 2.1;
     this.loaded = true; this.t = 0; this.kick = 0; this.aim = 0; this.swayX = this.swayY = 0; this.lx = this.ly = null; this.bob = 0;
-    this.rockets = []; this.proto = rocketFlying(M);
+    this.rockets = []; this.protos = ROUNDS.map((r) => rocketFlying(M, r.id)); this.select(0, true);
     this.motor = new THREE.PointLight(0xffa050, 0, 14, 1.8); scene.add(this.motor);
     this.ray = new physics.R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 });
     this.v = new THREE.Vector3(); this.tmp = new THREE.Vector3();
   }
 
-  get status() { return this.loaded ? 1 : clamp(1 - this.t / RELOAD, 0, 1); }
+  get status() { return this.loaded ? 1 : clamp(1 - this.t / this.T, 0, 1); }
+
+  /** Сменить выстрел: прежний вынимаем, новый вставляем. */
+  select(i, now = false) {
+    if (i === this.round) return false;
+    this.round = i; if (now) { this.shown = i; this.heads.forEach((h, k) => (h.visible = k === i)); return true; }
+    this.T = Math.min(this.cfg.reload, 1.1); this.t = this.T; this.loaded = this.T <= 0; this.clicked = false; this.swap = true; if (this.loaded) this.show();
+    return true;
+  }
+  show() { this.shown = this.round; this.swap = false; this.heads.forEach((h, k) => (h.visible = k === this.round)); }
 
   fire() {
-    if (!this.loaded) return false;
-    this.loaded = false; this.t = RELOAD; this.kick = 1; this.clicked = false;
+    if (!this.loaded || this.salvo > 0) return false;
+    this.salvo = this.cfg.salvo; this.salvoT = 0; this.salvoN = 0;
+    this.shoot();
+    return true;
+  }
+
+  /** Одна граната. В залпе следующие уходят веером с промежутком в десятую секунды. */
+  shoot() {
+    const C = this.cfg, kind = ROUNDS[this.round], n = this.salvoN++;
+    this.salvo--; this.salvoT = 0.1;
+    if (this.salvo <= 0) { this.T = Math.max(0.12, C.reload); this.t = this.T; this.loaded = false; this.clicked = C.reload < 0.5; }
+    this.kick = 1;
     const cam = this.camera, dir = cam.getWorldDirection(new THREE.Vector3());
     const aim = this.aim > 0.6, eye = cam.getWorldPosition(new THREE.Vector3());
     const right = this.tmp.set(1, 0, 0).applyQuaternion(cam.quaternion);
     // ствол правее глаза, но траектория сводится к перекрестию на 60 м
     const from = eye.clone().addScaledVector(right, aim ? 0.05 : 0.12).addScaledVector(dir, 0.45); from.y -= 0.05;
-    const spread = (aim ? 0.0012 : 0.004) + Math.min(0.012, this.player.speed * 0.0016);
-    const to = eye.clone().addScaledVector(dir, 60); to.y += 0.45; // поправка на снижение
+    const spread = ((aim ? 0.0012 : 0.004) + Math.min(0.012, this.player.speed * 0.0016)) * C.spread;
+    const fan = C.salvo > 1 ? [0, -1, 1, -2, 2][n % 5] * 0.030 : 0, to = eye.clone().addScaledVector(dir, 60).addScaledVector(right, fan * 60);
+    if (C.drop) to.y += 0.45 * (115 / (kind.v0 * C.speed)) ** 2; // поправка на снижение
     to.x += (Math.random() - 0.5) * spread * 120; to.y += (Math.random() - 0.5) * spread * 120; to.z += (Math.random() - 0.5) * spread * 120;
     const d = to.sub(from).normalize();
-    const mesh = this.proto.clone(); mesh.position.copy(from); mesh.lookAt(this.v.copy(from).sub(d)); this.scene.add(mesh);
-    this.rockets.push({ mesh, p: from.clone(), v: d.clone().multiplyScalar(V0), age: 0, trail: 0 });
+    const mesh = this.protos[this.round].clone(); mesh.position.copy(from); mesh.lookAt(this.v.copy(from).sub(d)); this.scene.add(mesh);
+    this.rockets.push({ mesh, p: from.clone(), v: d.clone().multiplyScalar(kind.v0 * C.speed), vmax: kind.vmax * C.speed, drop: C.drop ? 9.81 : 0, age: 0, trail: 0, round: kind.id });
+    if (this.rockets.length > 24) { const R = this.rockets.shift(); this.scene.remove(R.mesh); }
     this.fx.backblast(eye.clone().addScaledVector(right, 0.14).addScaledVector(dir, -0.6), dir);
     this.audio.launch();
-    this.player.shake(0.5); this.player.recoil(0.028, (Math.random() - 0.5) * 0.02);
-    return true;
+    this.player.shake(0.5 * C.recoil); this.player.recoil(0.028 * C.recoil, (Math.random() - 0.5) * 0.02 * C.recoil);
   }
 
   update(dt, sim) {
     const { camera: cam, view } = this;
+    if (this.salvo > 0 && (this.salvoT -= sim) <= 0 && sim > 0) this.shoot();
     // перезарядка
     if (!this.loaded) {
       this.t -= sim;
-      if (this.t < RELOAD * 0.34 && !this.clicked) { this.clicked = true; this.audio.reload(); }
+      if (this.t < this.T * 0.34 && !this.clicked) { this.clicked = true; this.audio.reload(); }
       if (this.t <= 0) this.loaded = true;
     }
-    const r = this.loaded ? 0 : 1 - this.t / RELOAD; // 0..1
+    const r = this.loaded ? 0 : 1 - this.t / this.T; // 0..1
+    if (this.shown !== this.round && (!this.swap || this.loaded || r > 0.36)) this.show();
     const down = this.loaded ? 0 : smoothstep(0.1, 0.32, r) * (1 - smoothstep(0.78, 1, r));
-    const put = this.loaded ? 1 : smoothstep(0.42, 0.7, r);
+    const put = this.loaded ? 1 : this.swap ? 1 - smoothstep(0.1, 0.34, r) : smoothstep(0.42, 0.7, r);
     this.head.visible = put > 0; this.head.position.z = -0.43 - (1 - put) * 0.34; this.head.rotation.z = (1 - put) * 1.6;
     // раскачка от мыши и ходьбы
     const e = this.player;
@@ -141,14 +182,17 @@ export class RPG7 {
     this.fly(sim);
   }
 
+  /** Убрать всё, что в воздухе. */
+  clear() { for (const R of this.rockets) this.scene.remove(R.mesh); this.rockets.length = 0; this.salvo = 0; }
+
   fly(dt) {
     let lit = false;
     for (let i = this.rockets.length - 1; i >= 0; i--) {
       const R = this.rockets[i];
       R.age += dt;
       const sp = R.v.length(), boost = R.age > 0.09 && R.age < 0.55;
-      if (boost && sp < VMAX) R.v.multiplyScalar(Math.min(VMAX, sp + 560 * dt) / sp);
-      R.v.y -= 9.81 * dt;
+      if (boost && sp < R.vmax) R.v.multiplyScalar(Math.min(R.vmax, sp + 560 * dt) / sp);
+      R.v.y -= R.drop * dt;
       const d = R.v.length(), step = d * dt, ray = this.ray;
       Object.assign(ray.origin, { x: R.p.x, y: R.p.y, z: R.p.z }); Object.assign(ray.dir, { x: R.v.x / d, y: R.v.y / d, z: R.v.z / d });
       const hit = step > 0 && this.physics.world.castRayAndGetNormal(ray, step + 0.05, true, undefined, undefined, undefined, this.player.body);
@@ -156,12 +200,13 @@ export class RPG7 {
       // шлейф
       R.trail += go;
       while (R.trail > 0.55) { R.trail -= 0.55; const q = R.trail / d; this.fx.trail(R.p.x + R.v.x * (go / d - q), R.p.y + R.v.y * (go / d - q), R.p.z + R.v.z * (go / d - q), R.v.x * 0.03, R.v.y * 0.03, R.v.z * 0.03, boost); }
+      if (go > 0) this.onPass?.(R.p, this.v.copy(R.p).addScaledVector(R.v, go / d));
       R.p.addScaledVector(R.v, go / d);
       R.mesh.position.copy(R.p); R.mesh.lookAt(this.v.copy(R.p).sub(R.v)); R.mesh.rotateZ(R.age * 9);
       if (boost) { this.motor.position.copy(R.p).addScaledVector(R.v, -0.6 / d); this.motor.intensity = 60; lit = true; }
       if (hit || R.age > 4.5 || R.p.y < -5) {
         this.scene.remove(R.mesh); this.rockets.splice(i, 1);
-        this.onHit({ p: R.p.clone(), dir: R.v.clone().normalize(), n: hit ? hit.normal : { x: 0, y: 1, z: 0 }, collider: hit ? hit.collider : null });
+        this.onHit({ p: R.p.clone(), dir: R.v.clone().normalize(), n: hit ? hit.normal : { x: 0, y: 1, z: 0 }, collider: hit ? hit.collider : null, round: R.round, air: !hit });
       }
     }
     if (!lit) this.motor.intensity = 0;

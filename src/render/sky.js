@@ -29,7 +29,8 @@ void main(){
   gl_FragColor=vec4(c,1.);
 }`;
 
-export function createSky(renderer, scene, size = 1024) {
+/** Запечь небо. Повторно — после потери графического контекста. */
+export function bakeSky(renderer, scene, size = 1024) {
   const mat = new THREE.ShaderMaterial({
     side: THREE.BackSide, depthWrite: false, depthTest: false, toneMapped: false,
     uniforms: { uSun: { value: SUN_DIR }, uDisc: { value: 0 } },
@@ -54,7 +55,10 @@ export function createSky(renderer, scene, size = 1024) {
   scene.environmentIntensity = 0.95;
   scene.fog = new THREE.FogExp2(FOG_COLOR, 0.0042);
   mat.dispose(); box.geometry.dispose();
+}
 
+export function createSky(renderer, scene, size) {
+  bakeSky(renderer, scene, size);
   const sun = new THREE.DirectionalLight(SUN_COLOR, 5.2);
   sun.castShadow = true;
   sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.035;
@@ -64,13 +68,18 @@ export function createSky(renderer, scene, size = 1024) {
 }
 
 /** Держать теневую область вокруг игрока, с привязкой к сетке текселей (чтобы тени не мерцали). */
-export function fitSun(sun, focus, half, res) {
+export function fitSun(sun, focus, half, res, renderer) {
   const cam = sun.shadow.camera;
   if (sun.shadow.mapSize.x !== res || cam.right !== half) {
     sun.shadow.mapSize.set(res, res);
     cam.left = cam.bottom = -half; cam.right = cam.top = half; cam.near = 1; cam.far = 260;
     cam.updateProjectionMatrix();
-    sun.shadow.map?.dispose(); sun.shadow.map = null;
+    sun.shadow.map?.dispose();
+    // своя карта: цвет не нужен, поэтому он однобайтный — втрое меньше памяти
+    const map = sun.shadow.map = new THREE.WebGLRenderTarget(res, res, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+    const d = map.depthTexture = new THREE.DepthTexture(res, res, THREE.UnsignedIntType);
+    d.name = 'sun.shadowMap'; d.format = THREE.DepthFormat; d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter;
+    renderer.initRenderTarget(map);
   }
   const step = (half * 2) / res * 64;
   const x = Math.round(focus.x / step) * step, z = Math.round(focus.z / step) * step;

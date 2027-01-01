@@ -23,7 +23,7 @@ export class Audio {
     this.verb = c.createConvolver(); this.verb.buffer = ir; const vg = c.createGain(); vg.gain.value = 0.5; this.verb.connect(vg); vg.connect(this.master);
     // ветер и гул обвала
     const loop = (buf, type, freq, gain) => { const s = c.createBufferSource(); s.buffer = buf; s.loop = true; const f = c.createBiquadFilter(); f.type = type; f.frequency.value = freq; const g = c.createGain(); g.gain.value = gain; s.connect(f); f.connect(g); g.connect(this.master); s.start(); return { g, f }; };
-    this.wind = loop(this.brown, 'bandpass', 320, this.amb * 0.27); this.rumble = loop(this.brown, 'lowpass', 150, 0);
+    this.wind = loop(this.brown, 'bandpass', 320, this.amb * 0.27); this.rumble = loop(this.brown, 'lowpass', 150, 0); this.roar = loop(this.brown, 'bandpass', 420, 0); this.blaze = 0;
     const lfo = c.createOscillator(), lg = c.createGain(); lfo.frequency.value = 0.09; lg.gain.value = 0.07; lfo.connect(lg); lg.connect(this.wind.g.gain); lfo.start();
   }
 
@@ -65,8 +65,8 @@ export class Audio {
     this.noise(t + 0.09, { type: 'bandpass', f0: 2600, f1: 500, q: 1.2, a: 0.05, d: 0.9, g: 0.42, wet: 0.6 });
   }
 
-  explosion(p) {
-    if (!this.ctx) return; const { d, t, pan, att } = this.at(p), far = clamp(d / 70, 0, 1), A = Math.min(1, att * 1.9);
+  explosion(p, k = 1) {
+    if (!this.ctx) return; const { d, t, pan, att } = this.at(p), far = clamp(d / 70, 0, 1), A = Math.min(1.25, att * 1.9 * clamp(k, 0.6, 1.5));
     this.noise(t, { type: 'highpass', f0: 2400, f1: 700, d: 0.07, g: 1.1 * A * (1 - far * 0.8), pan });
     this.noise(t, { f0: lerp(7000, 1300, far), f1: 90, d: 1.5, g: 1.5 * A, pan, wet: 0.9 });
     this.noise(t + 0.02, { buf: this.brown, f0: 420, f1: 45, d: 2.6, g: 1.9 * A, pan, wet: 0.6 });
@@ -99,12 +99,22 @@ export class Audio {
     if (k > 0.5) this.tone(t, { f0: 95, f1: 40, d: 0.25, g: 0.4 * att, pan });
   }
 
+  /** Удар по железу. */
+  clang(p, k) {
+    if (!this.ctx || !this.gate('clang', 0.06)) return; const { t, pan, att } = this.at(p), b = 160 + Math.random() * 90;
+    for (const m of [1, 2.76, 5.4, 8.9]) this.tone(t, { f0: b * m, f1: b * m * 0.97, d: 0.5 / Math.sqrt(m), g: 0.22 * k * att / Math.sqrt(m), pan });
+    this.noise(t, { type: 'bandpass', f0: 1900, f1: 500, q: 1.1, d: 0.16, g: 0.5 * k * att, pan });
+  }
+  zap(p) { if (!this.ctx || !this.gate('zap', 0.07)) return; const { t, pan, att } = this.at(p); this.noise(t, { type: 'highpass', f0: 3200, f1: 5200, d: 0.05 + Math.random() * 0.07, g: 0.13 * att, pan, wet: 0.1 }); }
+
   reload() { if (!this.ctx) return; const t = this.ctx.currentTime; for (const [dt, f, g] of [[0, 900, 0.16], [0.12, 1700, 0.2], [0.34, 2600, 0.22], [0.36, 700, 0.24]]) this.noise(t + dt, { type: 'bandpass', f0: f, q: 3, d: 0.05, g, wet: 0.1 }); }
   step(k) { if (!this.ctx) return; this.noise(this.ctx.currentTime, { type: 'bandpass', f0: 380 + Math.random() * 240, f1: 170, q: 0.8, a: 0.008, d: 0.09, g: 0.12 * k, wet: 0.05 }); }
 
-  update(cam, energy) {
+  update(cam, energy, blaze = 0) {
     if (!this.ctx) return;
     const e = cam.matrixWorld.elements; this.pos = { x: e[12], y: e[13], z: e[14] }; this.right = { x: e[0], z: e[2] };
+    this.blaze = lerp(this.blaze, Math.min(1, blaze * 0.12), 0.05); this.roar.g.gain.setTargetAtTime(this.blaze * 0.75, this.ctx.currentTime, 0.1);
+    if (this.blaze > 0.02 && Math.random() < 0.05 + this.blaze * 0.3 && this.voices < 40) this.noise(this.ctx.currentTime, { type: 'bandpass', f0: 900 + Math.random() * 2800, q: 3, a: 0.001, d: 0.012 + Math.random() * 0.04, g: (0.05 + 0.25 * Math.random()) * Math.sqrt(this.blaze), pan: Math.random() - 0.5, wet: 0.15 });
     this.rum = lerp(this.rum, energy, 0.08); this.rumble.g.gain.setTargetAtTime(Math.min(1.1, this.rum), this.ctx.currentTime, 0.08);
   }
 }
