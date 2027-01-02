@@ -83,7 +83,7 @@ export class City {
       if (!K.shell) { const v = g.views.get(b); K.shell = new Shell(g.tex, v, spin(carve(b), 1e9).value); for (const q of K.sites) { q.stand = K.shell.spawn(g.scene, q.pos, q.yaw); q.hull = this.hull(q, b.size); } if (K.sites.length > 1) K.shell.crowd(g.scene, K.sites.map((q) => q.stand)); }
       const near = K.sites.filter((q) => !q.b).sort((p, q) => this.gap(p, ...SPAWN) - this.gap(q, ...SPAWN))[0]; if (!b.site && near) for (const _ of this.move(b, near, 1e9));
     }
-    this.index();
+    this.index(); if (!this.tabs) this.plates();
   }
 
   /** Простая коробка вместо спящего дома: в неё попадают, на ней лежат обломки. */
@@ -141,7 +141,7 @@ export class City {
     const { g } = this, c = g.camera.position;
     if ((this.t -= dt) <= 0) {
       for (const b of this.signed()) { const S = this.g.views.get(b)?.signs; if (S && b.scarred) for (const m of S) if (m.visible && (m.userData.d.gone || m.userData.d.host)) m.visible = false; }
-      this.t = 0.12; const h = aiming ? this.ray(c) : null;
+      this.tabsAt(); this.t = 0.12; const h = aiming ? this.ray(c) : null;
       for (const q of this.sites) { q.d = this.gap(q, c.x, c.y, c.z); if (q.b) this.face(q); else q.stand.look(q.d * Math.min(1, g.camera.fov / 60)); q.aim = h === q ? q.aim + 0.12 : Math.max(0, q.aim - 0.06); q.need = q.b ? 0 : Math.max(q.calls.length ? 1000 : q.want, q.d < WAKE ? 300 - q.d : 0, q.aim > 0.2 ? 200 : 0); if (q.want && q.want < 1000) q.want = Math.max(0, q.want - 20); if (q.b) q.want = 0; }
       if (!this.job) { const q = this.sites.reduce((m, s) => (s.need > (m?.need || 0) ? s : m), null); if (q) { const b = this.pick(q); if (b) this.job = { q, run: this.move(b, q, q.need >= 400 ? 900 : 320) }; else if (!q.kind.making) q.kind.making = this.make(q.kind); } }
     }
@@ -179,6 +179,20 @@ export class City {
   label(b) {
     const Q = this.g.env.quarter, v = this.g.views.get(b); if (!b.signs.length) return;
     v.signs = b.signs.map((s) => { const m = new THREE.Mesh(s.plate ??= Q.plate(s.text, s.bg, s.w, s.h), Q.signMat); m.position.set(...b.toWorld(s.c)); m.quaternion.copy(b.quat); m.userData.d = s.d; m.updateMatrixWorld(); this.g.scene.add(m); return m; });
+  }
+
+  /** Вывески под жилыми домами: все одним куском, у каждого участка свои слова. */
+  plates() {
+    const Q = this.g.env.quarter, P = [], N = [], U = [], I = []; this.tabs = []; const v = [0, 0, 0];
+    for (const K of this.kinds.values()) { if (K.own) continue; const S = K.copies[0]?.signs || []; K.sites.forEach((q, k) => { const inv = { ...q.quat, y: -q.quat.y }; S.forEach((s, i) => {
+      const [text, bg] = s.alts[(k * 5 + i * 3 + Math.abs(Math.round(q.pos[0]))) % s.alts.length], g = Q.plate(text, bg, s.w, s.h), p = g.attributes.position, uv = g.attributes.uv, n0 = P.length / 3; quatRotate(inv, 0, 0, 1, v); const nn = [...v];
+      for (let j = 0; j < 4; j++) { quatRotate(inv, s.c[0] + p.getX(j), s.c[1] + p.getY(j), s.c[2], v); P.push(v[0] + q.pos[0], v[1] + q.pos[1], v[2] + q.pos[2]); N.push(...nn); U.push(uv.getX(j), uv.getY(j)); } I.push(n0, n0 + 2, n0 + 1, n0 + 2, n0 + 3, n0 + 1); this.tabs.push({ q, i, n: n0, off: false });
+    }); }); }
+    if (!P.length) return; const G = new THREE.BufferGeometry(); G.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); G.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); G.setAttribute('uv', new THREE.Float32BufferAttribute(U, 2)); G.setIndex(I); this.tabP = Float32Array.from(P); this.tabG = G; this.g.scene.add(new THREE.Mesh(G, Q.signMat));
+  }
+  /** Короб сорвало — надписи на нём тоже нет; дом отстроили — вернулась. */
+  tabsAt() {
+    let hit = false; for (const t of this.tabs || []) { const d = t.q.b?.scarred && t.q.b.signs[t.i].d, off = !!(d && (d.gone || d.host)); if (off === t.off) continue; t.off = off; hit = true; const A = this.tabG.attributes.position.array; for (let j = t.n * 3; j < t.n * 3 + 12; j++) A[j] = off ? 0 : this.tabP[j]; } if (hit) this.tabG.attributes.position.needsUpdate = true;
   }
 
   get busy() { return !!this.job || this.sites.some((q) => !q.b && q.calls.length); }

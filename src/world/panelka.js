@@ -4,6 +4,7 @@
 
 import { Building } from '../destruction/Structure.js';
 import { L } from './layers.js';
+import { UNITS, MIX } from './units.js';
 import { furnish } from './flats.js';
 import { hangDoor } from './doorkit.js';
 
@@ -39,7 +40,9 @@ export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
   const near = (i) => (isStair(i) ? i : i - (i % 5) + (i % 5 < 2 ? 0 : 3)); // окна по фасаду, за которыми одна комната: зал занимает два
   const cookAt = (i, f) => (hue(secOf(i), 9, f) & 64 ? 0 : 1); // кухня левой квартиры: в углу или у санузла
   const isKitchen = (i, f) => role(i) === 4 || role(i) === cookAt(i, f);
+  const unitOf = (i) => { const r = i % 5, k = role(i); if (r === 2) return null; const h = hue(secOf(i) * 5 + (k < 2 ? 0 : 3), 33, 0); return h % 9 < 5 ? MIX[(h >>> 5) % MIX.length] : null; }; // заведение на первом этаже вместо зала
   const paper = (i, side, f) => {                     // отделка комнаты
+    if (side > 0 && !f && unitOf(i)) return [L.WHITEWASH, UNITS[unitOf(i)].wall];
     if (side > 0 && isStair(i)) return [L.PODEZD, i < 5 ? 0xd2f0e0 : 0xd0e4f6];
     const h = hue(side > 0 ? near(i) : i, side, f);
     if (side < 0 && isKitchen(i, f)) return [L.WHITEWASH, [0xd6e4cc, 0xefe0b4, 0xcbdde6, 0xeed3c2, 0xe8e4da][(h >>> 3) % 5]];
@@ -47,7 +50,7 @@ export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
     return [h & 1 ? L.WALLPAPER_A : L.WALLPAPER_B, tints[(h >>> 3) % tints.length]];
   };
 
-  const rooms = [];
+  const rooms = []; B.signs = []; B.doorway = {};
   // --- помощники: стена вдоль x, вдоль z и плита ---------------------------------------------------
   /** Фасад/перегородка в плоскости XY. face=+1 — лицом к +z. */
   const wallX = (x0, x1, y0, y1, z, t, face, o) => B.add({
@@ -129,6 +132,34 @@ export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
     const q = (px, py) => { const l = el.toLocal([px, py, zc]); return [l[0], l[1]]; }; el.decor.push({ boxes: g, anchors: [q(x0 - 0.08, y0 + 0.2), q(x0 + w + 0.08, y0 + 0.2), q(x0 - 0.08, y0 + h - 0.2), q(x0 + w + 0.08, y0 + h - 0.2)], need: 2, kind: 'rail', name: 'grille' });
   };
 
+  // --- заведения на первом этаже -----------------------------------------------------------------------
+  /** Витрина: рама из металла, n стёкол. */
+  const showcase = (el, x0, y0, w, h, z, n, c) => { const f = 0.07, g = []; for (let k = 0; k <= n; k++) g.push([x0 + f / 2 + ((w - f) * k) / n, y0 + h / 2, z, f, h, 0.09, L.METAL, c]); for (const y of [y0 + f / 2, y0 + h - f / 2]) g.push([x0 + w / 2, y, z, w, f, 0.09, L.METAL, c]); g.push([x0 + w / 2, y0 - 0.01, z + TE * 0.36, w + 0.08, 0.025, TE * 0.6, L.METAL, 0xb8bcc0]);
+    const q = (a, b) => { const l = el.toLocal([a, b, z]); return [l[0], l[1]]; }, d = { boxes: g, anchors: [q(x0 - 0.06, y0 + h * 0.4), q(x0 + w + 0.06, y0 + h * 0.4), q(x0 + w * 0.4, y0 - 0.06), q(x0 + w * 0.6, y0 + h + 0.06)], need: 2, kind: 'window' }; el.decor.push(d); for (let k = 0; k < n; k++) el.glass.push({ c: [x0 + f / 2 + ((w - f) * (k + 0.5)) / n, y0 + h / 2, z], w: (w - f) / n - f, h: h - 2 * f, axis: 'z', decor: d }); };
+  const TONE = (c) => 0xffffff & ((((c >> 16) + 255) >> 1 << 16) | ((((c >> 8) & 255) + 255) >> 1 << 8) | (((c & 255) + 255) >> 1));
+  /** Фасад заведения: в крайнем пролёте витрина, в ближнем к подъезду — дверь с крыльцом и узкое окно. */
+  const frontage = (i, k, xl, xr, yp0, yp1, y0, z) => {
+    const U = UNITS[unitOf(i)], cx = (X[i] + X[i + 1]) / 2, c = rng.pick([0xe4e6e6, 0x3a4044, 0x8a5a3a]), o = { front: L.WHITEWASH, tint: TONE(U.skin), back: L.WHITEWASH, tint2: U.wall, seam: panel }; B.frame ??= c;
+    if (k === 0 || k === 4) { const w = Math.min(2.5, X[i + 1] - X[i] - 0.7); showcase(wallX(xl + gap, xr - gap, yp0 + gap, yp1 - gap, z, TE, 1, { ...o, holes: [{ x: cx - w / 2, y: y0 + 0.38, w, h: 1.8 }] }), cx - w / 2, y0 + 0.38, w, 1.8, z, 3, c); return; }
+    const s = secOf(i), out = (k === 1 ? -1 : 1) * (s & 1 ? -1 : 1), d0 = cx - out * 0.62 - 0.48, d1 = d0 + 0.96, wx = cx + out * 0.66 - 0.55; // out — куда от подъезда: туда же спускаются ступеньки
+    const el = wallX(xl + gap, xr - gap, yp0 + gap, yp1 - gap, z, TE, 1, { ...o, holes: [{ x: d0, y: y0, w: 0.96, h: 2.1 }, { x: wx, y: y0 + 0.38, w: 1.1, h: 1.8 }] }); showcase(el, wx, y0 + 0.38, 1.1, 1.8, z, 1, c); hung(el, 'x', d0, d1, z, y0, TE, -1, out > 0 ? -1 : 1, { kind: 'glass', tint: 0xe6e8e8, trim: c, h: 2.08, ...(rng() < 0.4 ? { open: 0 } : {}) });
+    B.doorway[`${s}:${k === 1 ? 0 : 3}`] = [d0, d1];
+    // крыльцо: площадка и ступеньки вдоль стены
+    const zi = D + TE, zo = zi + 1.3, pa = Math.min(d0 - 0.25, d1 + 0.25), pb = Math.max(d0 - 0.25, d1 + 0.25), top = y0 - 0.02, edge = out > 0 ? pb : pa, rise = top, steps = 6, run = 0.29, polys = [], stone = { front: L.CONCRETE, back: L.CONCRETE, side: L.CONCRETE, core: L.CORE, dens: 2300, tint: 0xb8b2a6, tint2: 0xb8b2a6 };
+    slab(pa, pb, zi, zo, top, 0.14, { ...stone, jointK: 9, kind: 'balcony' }); wallX(pa, pb, 0, top - 0.14, zo - 0.06, 0.12, 1, stone); wallZ(zi, zo - 0.12, 0, top - 0.14, out > 0 ? pa + 0.06 : pb - 0.06, 0.12, out > 0 ? -1 : 1, stone);
+    for (let n = 0; n < steps; n++) { const u0 = n * run, t = rise * (1 - (n + 1) / (steps + 1)); polys.push([u0, 0, u0 + run, 0, u0 + run, t, u0, t]); } const u = out; B.add({ kind: 'flight', o: [edge, 0, (zi + zo) / 2], u: [u, 0, 0], v: [0, 1, 0], n: [0, 0, u], t: zo - zi - 0.02, w: 0, h: 0, polys, ...stone, jointK: 2 });
+    const r = [], m = (x, y, sx, sy, zz = zo - 0.05, sz = 0.035, tilt = 0) => r.push([x, y, zz, sx, sy, sz, L.METAL, 0x50585a, 0, 0, 0, tilt]), l = steps * run, a = Math.atan2(rise * 0.86, l); for (const x of [pa + 0.04, (pa + pb) / 2, pb - 0.04]) m(x, top + 0.48, 0.035, 0.96); m((pa + pb) / 2, top + 0.96, pb - pa, 0.04); m((pa + pb) / 2, top + 0.5, pb - pa, 0.025); const fx = out > 0 ? pa + 0.04 : pb - 0.04; m(fx, top + 0.96, 0.04, 0.04, (zi + zo) / 2, zo - zi - 0.08); m(fx, top + 0.5, 0.025, 0.025, (zi + zo) / 2, zo - zi - 0.08);
+    m(edge + u * l / 2, top / 2 + 0.98, Math.hypot(l, rise * 0.86), 0.04, zo - 0.05, 0.035, [2, -u * a]); m(edge + u * (l - 0.04), 0.62, 0.035, 0.98); const q = el.toLocal([cx, y0 + 0.2, z]); el.decor.push({ boxes: r, anchors: [[q[0], q[1]]], need: 1, kind: 'rail' });
+    const h = el.toLocal([cx, y0 + 2.3, z]); el.decor.push({ boxes: [[cx - out * 0.2, y0 + 2.34, zi + 0.62, 2.3, 0.07, 1.25, L.METAL, parseInt(U.text[0][1].slice(1), 16), 0, 0, 0, [0, 0.09]], [cx - out * 0.2 - 1.05, y0 + 2.36, zi + 0.6, 0.03, 0.03, 1.2, L.METAL, 0x555a5c], [cx - out * 0.2 + 1.05, y0 + 2.36, zi + 0.6, 0.03, 0.03, 1.2, L.METAL, 0x555a5c]], anchors: [[h[0], h[1]]], need: 1, kind: 'rail' });
+  };
+  /** Вывеска: короб над козырьком, висит на стене второго этажа. */
+  const plateOn = (el, id, cx, y, z) => { const zf = z + TE / 2, q = (x) => { const l = el.toLocal([x, y + 0.14, z]); return [l[0], l[1]]; }, w = Math.min(2.7, 2.6), d = { boxes: [[cx, y + 0.1, zf + 0.06, w + 0.08, 0.62, 0.12, L.METAL, 0x4a4d50]], anchors: [q(cx - 0.8), q(cx + 0.8)], need: 1, kind: 'rail', name: 'sign' }; el.decor.push(d); B.signs.push({ alts: UNITS[id].text, c: [cx, y + 0.1, zf + 0.126], w, h: 0.54, d }); };
+  /** Вход в подвал с задней стороны: кирпичный тамбур с железной дверью и скатом из профнастила. */
+  const cellar = (i) => {
+    const c = X[i], zi = -D - TE, zo = zi - 1.9, w = 0.72, br = { front: L.REDBRICK, back: L.REDBRICK, side: L.REDBRICK, core: L.BRICKCORE, reinf: false, dens: 1800, tint: 0xf0e0d8, tint2: 0xd8c8c0, jointK: 3 };
+    for (const k of [-1, 1]) wallZ(zo + 0.14, zi, 0, 1.95, c + k * (w - 0.07), 0.14, k, br); const f = wallX(c - w, c + w, 0, 2.02, zo + 0.07, 0.14, -1, { ...br, holes: [{ x: c - 0.42, y: 0.04, w: 0.84, h: 1.82 }] }); hung(f, 'x', c - 0.42, c + 0.42, zo + 0.07, 0.04, 0.14, -1, 1, { kind: 'iron', h: 1.8, ...(rng() < 0.5 ? { open: 0, lock: true } : {}) });
+    slab(c - w - 0.1, c + w + 0.1, zo - 0.2, zi, 2.1, 0.08, { front: L.SHEET, back: L.METAL, side: L.METAL, core: L.METAL, dens: 900, tint: 0x8a9094, jointK: 4, kind: 'balcony' });
+  };
   // --- балкон ----------------------------------------------------------------------------------------
   const balcony = (i, f, face) => {
     const x0 = X[i] + 0.12, x1 = X[i + 1] - 0.12, top = yF(f) - 0.04, zi = face * (D + TE), zo = face * (D + TE + 0.85);
@@ -237,8 +268,10 @@ export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
         const holes = bal
           ? [{ x: cx - 1.05, y: y0 + 0.06, w: 0.75, h: 2.14 }, { x: cx - 0.3, y: y0 + 0.85, w: 1.35, h: 1.35 }]
           : [{ x: cx - (st ? 0.6 : 0.8), y: y0 + 0.8, w: st ? 1.2 : 1.6, h: 1.45 }];
+        if (face > 0 && !f && unitOf(i)) { frontage(i, k, xl, xr, yp0, yp1, y0, z); continue; }
         const R = paper(i, face, f);
         const el = wallX(xl + gap, xr - gap, yp0 + gap, yp1 - gap, z, TE, face, { front: EXT, back: R[0], tint: bal && !panel ? accent : wallTint, tint2: R[1], holes, seam: panel });
+        if (face > 0 && f === 1 && unitOf(i) && (k === 1 || k === 3)) plateOn(el, unitOf(i), cx, y0 - 0.02, z);
         const kind = rng() < 0.45 ? 'pvc' : 'wood';
         if (bal) {
           windowAt(el, holes[0].x, holes[0].y, 0.75, 2.14, z, face, 'door');
@@ -257,7 +290,7 @@ export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
       if (st) { ref[`f${f}:${i}:-1`] = slab(X[i], X[i + 1], -D, -PIT, y0, TS, {}); const [a, b] = span(s, SHAFT, 9.2); slab(a, b, -PIT, 0, y0, TS, {}); }
       else {
         ref[`f${f}:${i}:-1`] = slab(X[i], X[i + 1], -D, 0, y0, TS, k === 4 || (k === 1 && !cookAt(i, f)) ? {} : k === 1 ? { front: L.MOSAIC, tint: TILE[hue(i, 4, f) % TILE.length] } : {});
-        if (i % 5 === 0 || i % 5 === 3) ref[`f${f}:${i}:1`] = ref[`f${f}:${i + 1}:1`] = slab(X[i], X[i + 2], 0, D, y0, TS, {}); // над залом плита во всю квартиру: ложится на торец и стену подъезда
+        if (i % 5 === 0 || i % 5 === 3) ref[`f${f}:${i}:1`] = ref[`f${f}:${i + 1}:1`] = slab(X[i], X[i + 2], 0, D, y0, TS, !f && unitOf(i) ? { front: UNITS[unitOf(i)].floor[0], tint: UNITS[unitOf(i)].floor[1] } : {}); // над залом плита во всю квартиру: ложится на торец и стену подъезда
       }
 
       // --- перегородки, санузлы, шахта ---
@@ -288,6 +321,7 @@ export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
       if (k === 0) { const hx = at(s, 3.4) - flip * TI / 2, ck = cookAt(i, f) === 0; add(ck ? 'kitchen' : 'bed', k, -1, [xa, xb], [-D, -TI / 2], { w: wl, e: wr, s: mid }, { keep: [[Math.min(hx, hx - flip * 0.95), Math.max(hx, hx - flip * 0.95), -1.55, -0.55]], sw: [s & 1 ? 'w' : 'e', -1.66] }); }
       if (k === 0 || k === 3) { // прихожая во всю квартиру, за ней зал: стеклянная дверь, широкая арка или вовсе без перегородки
         const a = Math.min(at(s, k ? 9.2 : 0), at(s, k ? 15.4 : 6.2)) + TI / 2, b = Math.max(at(s, k ? 9.2 : 0), at(s, k ? 15.4 : 6.2)) - TI / 2, sty = H0 % 8, op = sty < 2, arch = !op && sty < 5, dr = k ? span(s, arch ? 11.2 : 12.0, arch ? 12.8 : 12.9) : span(s, arch ? 2.6 : 2.5, arch ? 4.2 : 3.4), lo = Math.min(near(i), near(i)), l = s * 5 + (s & 1 ? 4 - (k ? 4 : 1) : k ? 3 : 0);
+        if (!f && unitOf(i)) { const gt = k ? span(s, 10.88, 11.78) : span(s, 3.62, 4.52), ex = at(s, k ? 9.2 : 6.2), e = ex < (a + b) / 2; rooms.push({ kind: 'unit', gate: `${s}:${k}`, key: key(k ? 3 : 0, 1), x0: a, x1: b, z0: TI / 2, z1: D, y: y0, top: y1, out: 1, W: { w: ref[`w0:${l}:1`], e: ref[`w0:${l + 2}:1`], n: ref[`m0:${i}`], s: null }, ceil: `f1:${i}:1`, keep: [fr(gt, 0, 0.8), [e ? a : b - 0.9, e ? a + 0.9 : b, 0.3, 1.5]], sw: [e ? 'w' : 'e', 1.62], fit: UNITS[unitOf(i)].fit, ex }); continue; }
         const el = op ? null : P(a, b, WET, [dr], { front: A[0], tint: A[1], back: A[0], tint2: A[1] }); if (el && !arch) door(el, dr, { z: WET, inw: 1, hinge: 1, kind: 'glass' });
         const wa = ref[`w${f}:${l}:1`], wb = ref[`w${f}:${l + 2}:1`], gt = k ? span(s, 10.88, 11.78) : span(s, 3.62, 4.52), ex = at(s, k ? 9.2 : 6.2), side = ex < (a + b) / 2 ? [a, a + 1.0] : [b - 1.0, b], M2 = ref[`m${f}:${i}`];
         add('hall', k ? 3 : 0, 1, [a, b], [op ? 1.1 : WET + 0.04, D], { w: wa, e: wb, n: el }, { keep: op ? [[a, b, 0, 1.15]] : [fr(dr, WET, arch ? 0.5 : 1.0)], sw: el ? ['n', dr[1] + 0.14] : [ex < (a + b) / 2 ? 'w' : 'e', 1.5] });
@@ -304,6 +338,7 @@ export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
       }
     }
   }
+  for (let s = 0; s < sections; s++) if (hue(s, 41, 0) % 3) cellar(s * 5 + (hue(s, 42, 0) & 1 ? 1 : 4));
   // --- лестничные клетки -------------------------------------------------------------------------------
   const Z0 = 1.9, Z1 = 4.3;
   const flight = (x0, x1, y0, rise, steps, up) => { // up=+1: поднимается к фасаду (+z)
@@ -395,7 +430,7 @@ export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
   }
   for (const i of [0, NB]) for (const s of [1, -1]) wallZ(s > 0 ? 0 : -D, s > 0 ? D : 0, yr - TS + gap, yr + 0.45, X[i] + (i ? TE / 2 : -TE / 2), TE, i ? 1 : -1, { front: EXT, back: L.CONCRETE, side: L.METAL, tint: wallTint, seam: panel });
 
-  for (const [n, r] of rooms.entries()) { if (n % 10 === 0) yield; furnish(B, rng, { ...r, ceil: r.ceil && ref[r.ceil] }); }
+  for (const [n, r] of rooms.entries()) { if (n % 10 === 0) yield; furnish(B, rng, { ...r, ...(r.gate ? { keep: [[B.doorway[r.gate][0] - 0.1, B.doorway[r.gate][1] + 0.1, D - 1.5, D], ...r.keep] } : {}), ceil: r.ceil && ref[r.ceil] }); }
 
   B.seams = []; for (let s = 1; s < sections; s++) B.seams.push(s * SEC);
   B.brick = !panel; B.kind = `${type}:${sections}:${floors}`;

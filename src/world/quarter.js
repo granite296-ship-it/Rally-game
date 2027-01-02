@@ -220,14 +220,14 @@ export class Quarter {
 
   // ---------------------------------------------------------------- вывески: все на одной картинке, ночью светятся
   signs() {
-    const cv = this.signCv = document.createElement('canvas'); cv.width = 1024; cv.height = 1024; this.slots = 0; const t = this.signTex = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
+    const cv = this.signCv = document.createElement('canvas'); cv.width = 1024; cv.height = 2048; this.slots = 0; const t = this.signTex = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4;
     this.signMat = new THREE.MeshStandardMaterial({ map: t, roughness: 0.5, emissive: 0xffffff, emissiveMap: t, emissiveIntensity: 0.12 });
   }
   /** Плоскость с надписью w на h метров. */
   plate(text, bg, w, h) {
     const key = `${text}${bg}${w}${h}`, old = (this.plates ??= new Map()).get(key); if (old) return old; this.signTex.needsUpdate = true;
     const n = this.slots++, x = (n % 2) * 512, y = (n >> 1) * 80, g = this.signCv.getContext('2d'); g.save(); g.translate(x, y); g.fillStyle = bg; g.fillRect(0, 0, 512, 80); g.strokeStyle = 'rgba(255,255,255,.28)'; g.lineWidth = 3; g.strokeRect(5, 5, 502, 70); g.fillStyle = '#f8f1e2'; g.font = '700 56px "PT Sans Narrow", sans-serif'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.translate(256, 43); g.scale(((512 / 80) * h) / w, 1); g.fillText(text, 0, 0, 480 * (w / h) / 6.4); g.restore(); this.signTex.needsUpdate = true;
-    const q = new THREE.PlaneGeometry(w, h), U = q.attributes.uv; for (let i = 0; i < 4; i++) U.setXY(i, (x + 2 + U.getX(i) * 508) / 1024, 1 - (y + 2 + (1 - U.getY(i)) * 76) / 1024); this.plates.set(key, q); return q;
+    const q = new THREE.PlaneGeometry(w, h), U = q.attributes.uv; for (let i = 0; i < 4; i++) U.setXY(i, (x + 2 + U.getX(i) * 508) / 1024, 1 - (y + 2 + (1 - U.getY(i)) * 76) / 2048); this.plates.set(key, q); return q;
   }
   board(a, b, bg) { const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const g = cv.getContext('2d'), q = g.createLinearGradient(0, 0, 512, 256); q.addColorStop(0, bg); q.addColorStop(1, '#14181c'); g.fillStyle = q; g.fillRect(0, 0, 512, 256); g.fillStyle = 'rgba(255,255,255,.08)'; for (let i = 0; i < 6; i++) g.fillRect(300 + i * 36, 250 - i * 34, 30, 200); g.fillStyle = '#f6efe0'; g.textAlign = 'left'; g.font = '700 76px "PT Sans Narrow", sans-serif'; g.fillText(a, 28, 120, 460); g.font = '400 40px "PT Sans Narrow", sans-serif'; g.fillStyle = '#e8c86a'; g.fillText(b, 30, 184, 460); const t = new THREE.CanvasTexture(cv); t.colorSpace = THREE.SRGBColorSpace; t.anisotropy = 4; return new THREE.MeshStandardMaterial({ map: t, roughness: 0.6 }); }
 

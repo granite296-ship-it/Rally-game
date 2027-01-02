@@ -85,7 +85,7 @@ const WOOD = [0x5b3a26, 0x7a5030, 0x8c6239, 0x6a3b2a, 0xb08a5a, 0xd9d0c0], CLOTH
  * Обставить комнату. r: kind — hall (зал), bed, kids, kitchen, bath, lobby (прихожая); x0…x1, z0…z1 — чистый пол; y — верх плиты; out — куда окно (±1 по z, 0 — окна нет);
  * keep — места у дверей, которые нельзя загораживать; W — стены { w, e, n, s } (элементы: x0, x1, z0, z1); ceil — плита над комнатой; key — чья проводка; sw — [сторона, координата вдоль стены] выключателя.
  */
-export function furnish(B, rng, { kind, x0, x1, z0, z1, y, out, keep = [], W, ceil, key, sw, top }) {
+export function furnish(B, rng, { kind, x0, x1, z0, z1, y, out, keep = [], W, ceil, key, sw, top, fit, ex }) {
   const busy = keep.map((k) => [...k]), cx = (x0 + x1) / 2, cz = (z0 + z1) / 2, w = x1 - x0, d = z1 - z0, wood = rng.pick(WOOD), cloth = () => rng.pick(CLOTH);
   const drop = (it, x, z, yaw) => B.props.push({ ...it, pos: [x, y + 0.004, z], yaw });
   const hit = (a, b0, c, e) => a < x0 - 0.01 || b0 > x1 + 0.01 || c < z0 - 0.01 || e > z1 + 0.01 || busy.some((q) => a < q[1] && b0 > q[0] && c < q[3] && e > q[2]);
@@ -108,7 +108,9 @@ export function furnish(B, rng, { kind, x0, x1, z0, z1, y, out, keep = [], W, ce
   const opp = { w: 'e', e: 'w', n: 's', s: 'n' }, pic = (side, u, h = 1.55) => hang(side, u, [[0, h, 0.012, 0.56, 0.42, 0.022, L.WOOD, rng.pick([0x7a5a34, 0x2b2622, 0xd8d2c4])], [0, h, 0.026, 0.48, 0.34, 0.005, L.WHITEWASH, rng.pick([0x9fb4a0, 0xa9b9c6, 0xc2a98a, 0xb98d7a]), 'z+']], { kind: 'cloth', name: 'picture' });
   const rug = (x, z, sx, sz, c = 0xffffff) => B.props.push({ name: 'rug', fuel: 9, size: [sx, 0.02, sz], m: 6, flat: true, boxes: [[0, 0.008, 0, sx, 0.014, sz, L.CARPET, c, 1, 'y+']], pos: [x, y + 0.004, z], yaw: 0 }); // ковёр лежит на полу
 
-  if (kind === 'bath') {
+  if (kind === 'unit') {
+    fit({ put, free, hang, rng, x0, x1, z0, z1, ex, W });
+  } else if (kind === 'bath') {
     const far = rng() < 0.5 && !keep.some((k) => k[1] > x1 - 0.5) ? 'e' : keep.some((k) => k[0] < x0 + 0.5) ? 'e' : 'w'; put(F.tub(), far, 1) || put(F.tub(), 'n', 0.5); put(F.toilet(), 's', far === 'e' ? 0 : 1) || put(F.toilet(), opp[far]) || put(F.toilet(), 'n');
     const s = put(F.basin(), 'n', far === 'e' ? 0.1 : 0.9) || put(F.basin(), opp[far]); if (s) hang(s.side, s.u, [[0, 1.5, 0.01, 0.46, 0.6, 0.014, L.METAL, 0xd6e0e4, 'z+']], { kind: 'cloth', name: 'mirror' }); if (w > 1.7) put(F.washer(), opp[far]) || put(F.washer(), 's');
   } else if (kind === 'lobby') {
