@@ -73,7 +73,7 @@ export class Audio {
   /** Выстрел из рук: сухой хлопок у уха и эхо от домов. */
   shot(key, rate = 1, loud = 1) {
     if (!this.ctx) return; const t = this.ctx.currentTime; if (key === 'launch') { this.launch(); return; }
-    this.play(key, t, { g: 0.85 * loud, rate, wet: 0.55 }); if (key !== 'thump' && this.gate('echo', 0.16)) this.play('far', t + 0.14, { g: 0.20 * loud, rate: 1.5, wet: 0.9, cut: 2600, pan: Math.random() - 0.5 });
+    this.play(key, t, { g: 0.85 * loud, rate, wet: 0.55 }); if (key !== 'thump' && key !== 'ignite' && this.gate('echo', 0.16)) this.play('far', t + 0.14, { g: 0.20 * loud, rate: 1.5, wet: 0.9, cut: 2600, pan: Math.random() - 0.5 });
   }
   /** Батарея вдали: сначала слышно сам выстрел. jet — реактивная установка. */
   battery(p, jet) { if (!this.ctx || !this.gate('bat', 0.05)) return; const t = this.ctx.currentTime, pan = clamp(this.at([p.x, p.y, p.z]).pan * -0.6, -0.7, 0.7); this.play('far', t, { g: 0.34, rate: jet ? 1.25 : 0.95, wet: 0.9, cut: 900, pan }); if (jet) this.play('ignite', t, { g: 0.10, rate: 0.8, wet: 0.9, cut: 1200, pan }); }

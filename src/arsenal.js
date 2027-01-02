@@ -7,7 +7,9 @@
 //         fuse: set — взрыватель из настроек, now — сразу, in — внутри дома, deep — в подвале
 //   far   сколько метров советуем отойти
 
-export const GROUPS = [['gun', 'Стрелковое'], ['rpg', 'Гранатомёты и ПТРК'], ['hand', 'Гранаты и заряды'], ['art', 'Артиллерия и РСЗО'], ['bomb', 'Бомбы'], ['fly', 'Ракеты, дроны и авиация']];
+import { MORE } from './armory.js';
+
+export const GROUPS = [['gun', 'Стрелковое'], ['rpg', 'Гранатомёты и ПТРК'], ['hand', 'Гранаты и заряды'], ['art', 'Артиллерия и РСЗО'], ['bomb', 'Бомбы'], ['fly', 'Ракеты, дроны и авиация'], ['tool', 'Инструменты']];
 // Чем можно стрелять из пушек и установок
 export const SHELLS = ['фугас', 'кассета', 'зажигат.', 'дым'];
 
@@ -21,7 +23,7 @@ const KAB = p('M6 20l5-4h6v8h-6zM19 15h8c4-2 8-2 12-2h44l12 3v8l-12 3H39c-4 0-8 
 const ISK = p('M4 20c12-4 28-7 46-8h50l10 3v10l-10 3H50C32 27 16 24 4 20z') + p('M94 12l10-7h8l-2 10zM94 28l10 7h8l-2-10z');
 const dots = (x0, x1, n) => Array.from({ length: n }, (_, i) => { const q = (i * 0.618) % 1, x = x0 + (x1 - x0) * ((i + 0.5) / n), y = 6 + q * 28; return `<circle cx="${x.toFixed(1)}" cy="${y.toFixed(1)}" r="2.400"/>`; }).join('');
 
-export const ARSENAL = [
+const BASE = [
   { id: 'ak74', group: 'gun', name: 'АК-74М', kind: 'автомат, очередь 30 патронов', hand: 'gun', hold: 'ak74', gun: { rpm: 650, auto: true, mag: 30, reload: 2.3, spread: 0.010, dmg: 1, kick: 0.010, snd: 'rifle', zoom: 40 }, icon: at(1, p('M2 18h18v-2h6v2h6l3-4h34l6 2h4l2 3 33-4v13l-30-5-4 1-3 8h-8l3-9h-8l-5 14-9-3 4-12H32l-3-2H20v-1H2z')) },
   { id: 'pkm', group: 'gun', name: 'ПКМ', kind: 'пулемёт, лента на 100, грызёт кирпич', hand: 'gun', hold: 'pkm', gun: { rpm: 720, auto: true, mag: 100, reload: 4.6, spread: 0.014, dmg: 1.9, kick: 0.009, snd: 'mg', rate: 0.86, zoom: 42 }, icon: at(1, p('M1 17h24v-2h22l3-3h28l5 4h8l26-3v13h-6l-8-6-14 1-3 9h-7l3-9H68v10H48V21H25v-1H1z') + line('M14 20l-5 14M17 20l6 14')) },
   { id: 'svd', group: 'gun', name: 'СВД', kind: 'снайперская, оптика ПСО-1', hand: 'gun', hold: 'svd', gun: { rpm: 210, mag: 10, reload: 2.5, spread: 0.008, dmg: 3, pierce: 2, kick: 0.030, snd: 'sniper', zoom: 9, sight: 'pso' }, icon: at(1, p('M1 18h32v-2h34l5-1h9l3 3 32-3v14l-9 1-4-8-13 1-6 5-4-1 2-5h-9l-2 9h-9l2-9H33v-2H1z') + p('M54 8h26v5H54zM62 13h4v3h-4z')) },
@@ -50,7 +52,7 @@ export const ARSENAL = [
   { id: 'fab250', group: 'bomb', name: 'ФАБ-250', kind: 'с УМПК, проламывает пару этажей', hand: 'laser', far: 30, drop: { kg: 100, way: 'glide', v: 200, eta: 4.4, size: 0.8, model: 'fab', scale: 0.8, blast: 'b250', fuse: 'set' }, icon: at(0.72, FAB) },
   { id: 'fab500', group: 'bomb', name: 'ФАБ-500', kind: 'с УМПК, складывает подъезд', hand: 'laser', far: 40, drop: { kg: 200, way: 'glide', v: 200, eta: 4.6, size: 1.02, model: 'fab', scale: 1, blast: 'b500', fuse: 'set' }, icon: at(0.86, FAB) },
   { id: 'fab1500', group: 'bomb', name: 'ФАБ-1500', kind: 'с УМПК, сносит полдома', hand: 'laser', far: 60, drop: { kg: 676, way: 'glide', v: 195, eta: 4.8, size: 1.4, model: 'fab', scale: 1.4, blast: 'b1500', fuse: 'set' }, icon: at(1, FAB) },
-  { id: 'fab3000', group: 'bomb', name: 'ФАБ-3000', kind: 'с УМПК, сносит весь дом', hand: 'laser', far: 90, drop: { kg: 1400, way: 'glide', v: 190, eta: 5.2, size: 1, model: 'fab', scale: 1.75, blast: 'b3000', fuse: 'set' }, icon: at(1, p('M4 20c5-8 14-11 26-11h50l16 5v12l-16 5H30C18 31 9 28 4 20z') + p('M94 13l8-9h8v32h-8l-8-9z') + p('M44 9L60 0h10L62 9zM44 31L60 40h10L62 31z')) },
+  { id: 'fab3000', group: 'bomb', name: 'ФАБ-3000', kind: 'с УМПК, сносит четыре подъезда', hand: 'laser', far: 90, drop: { kg: 1400, way: 'glide', v: 190, eta: 5.2, size: 1, model: 'fab', scale: 1.75, blast: 'b3000', fuse: 'set' }, icon: at(1, p('M4 20c5-8 14-11 26-11h50l16 5v12l-16 5H30C18 31 9 28 4 20z') + p('M94 13l8-9h8v32h-8l-8-9z') + p('M44 9L60 0h10L62 9zM44 31L60 40h10L62 31z')) },
   { id: 'kab500', group: 'bomb', name: 'КАБ-500', kind: 'лазерная, точно в точку', hand: 'laser', far: 40, drop: { kg: 195, way: 'steep', v: 215, eta: 4.6, size: 1, model: 'kab', scale: 1, blast: 'b500', fuse: 'set' }, icon: at(0.86, KAB) },
   { id: 'kab1500', group: 'bomb', name: 'КАБ-1500', kind: 'лазерная, тяжёлая', hand: 'laser', far: 60, drop: { kg: 440, way: 'steep', v: 215, eta: 4.8, size: 1.4, model: 'kab', scale: 1.4, blast: 'b1000', fuse: 'set' }, icon: at(1, KAB) },
   { id: 'betab', group: 'bomb', name: 'БетАБ-500', kind: 'пробивает дом до подвала', hand: 'laser', far: 45, drop: { kg: 76, way: 'steep', v: 290, eta: 4.4, size: 1, model: 'betab', scale: 1, blast: 'deep', fuse: 'deep' }, icon: at(0.94, p('M3 20l16-5h66l10 2v6l-10 2H19z') + p('M30 13h4v14h-4z') + p('M90 16l9-10h9v28h-9l-9-10z')) },
@@ -72,6 +74,7 @@ export const ARSENAL = [
   { id: 'molotov', group: 'hand', name: 'Бутылка с огнём', kind: 'поджигает всё, куда разольётся', hand: 'toss', hold: 'molotov', icon: at(1, p('M36 12h34c5 0 7 3 10 5h16v7H80c-3 2-5 5-10 5H36c-3 0-4-2-4-4v-9c0-2 1-4 4-4z') + line('M97 20c6-6 9 4 14-4')) },
   { id: 'charge', group: 'hand', name: 'Заряд', kind: 'прилипает, рвётся по кнопке', hand: 'charge', icon: p('M26 15h10v16H26zM40 15h40v16H40zM84 15h10v16H84zM54 9h12v4H54z') + line('M70 11l5-8') },
 ];
+export const ARSENAL = [...BASE, ...MORE];
 export const INDEX = Object.fromEntries(ARSENAL.map((a, i) => [a.id, i]));
 export const SLOTS = 4, KIT = 'ak74,frag,msta,fab500';
 /** Строка из настроек — в список из четырёх разных id; битое заменяем набором по умолчанию. */

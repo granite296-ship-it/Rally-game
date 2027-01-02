@@ -18,7 +18,7 @@ export class Drone {
   /** Конец полёта. bang — взорваться там, где сейчас. */
   stop(bang = true, n = null, hit = false) {
     if (!this.on) return; const { g } = this, P = g.player; this.on = false; P.still = false; g.rpg.aimLock = false; [P.yaw, P.pitch] = this.back; this.lost = bang ? 0.55 : 0; this.osd.hidden = !bang; this.osd.classList.toggle('dead', bang); if (!bang) document.body.classList.remove('fpv'); g.audio.buzz(false);
-    if (bang) g.detonate(this.p.clone(), this.d.clone(), n || { x: 0, y: 1, z: 0 }, 'fpv', { hit });
+    if (bang) g.cause('fpv'), g.detonate(this.p.clone(), this.d.clone(), n || { x: 0, y: 1, z: 0 }, 'fpv', { hit });
   }
 
   update(dt, sim) {

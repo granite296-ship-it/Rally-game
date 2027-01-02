@@ -2,6 +2,7 @@
 
 import * as THREE from 'three';
 import { charge } from './player/tools.js';
+import { HOLD } from './player/arms.js';
 
 const MAX = 16;
 
@@ -9,11 +10,11 @@ export class Charges {
   constructor(game) { this.g = game; this.list = []; this.proto = charge(); this.led = this.proto.userData.led; this.ray = new game.physics.R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 1 }); this.t = 0; this.chain = -1; this.v = new THREE.Vector3(); }
   get count() { return this.list.length; }
 
-  throw() {
+  throw(w) {
     if (this.list.length >= MAX) { this.g.hud.hint(`Больше ${MAX} зарядов не поставить. Пора подрывать`, 2); return false; }
     const { camera: cam, player: P } = this.g, d = cam.getWorldDirection(new THREE.Vector3()), p = cam.getWorldPosition(new THREE.Vector3()).addScaledVector(d, 0.35); p.y -= 0.08;
-    const mesh = this.proto.clone(); mesh.position.copy(p); mesh.quaternion.copy(cam.quaternion); this.g.scene.add(mesh);
-    this.list.push({ mesh, p, v: d.multiplyScalar(13).add(this.v.set(P.vel.x, 1.4, P.vel.z)), n: null, check: 0 }); this.g.audio.toss();
+    const mesh = (w?.bang ? (this.protos ??= {})[w.id] ??= HOLD[w.id].make(this.g.rpg.M) : this.proto).clone(); mesh.visible = true; mesh.position.copy(p); mesh.quaternion.copy(cam.quaternion); this.g.scene.add(mesh);
+    this.list.push({ mesh, p, v: d.multiplyScalar(13).add(this.v.set(P.vel.x, 1.4, P.vel.z)), n: null, check: 0, by: w?.id || 'charge', bang: w?.bang }); this.g.audio.toss();
     if (this.list.length === 1) this.g.hud.hint(this.g.touch ? 'Кнопка «Подрыв» справа' : 'E подрывает все заряды', 3);
     return true;
   }
@@ -32,7 +33,7 @@ export class Charges {
     if (this.chain >= 0 && (this.chain -= dt) <= 0) { const c = this.list.find((q) => q.fuse === undefined); if (c) { c.fuse = 0; this.chain = 0.07; } else this.chain = -1; }
     for (let i = this.list.length - 1; i >= 0; i--) {
       const c = this.list[i];
-      if (c.fuse !== undefined && (c.fuse -= dt) <= 0) { this.list.splice(i, 1); this.g.scene.remove(c.mesh); const n = c.n || new THREE.Vector3(0, 1, 0); this.g.detonate(c.p.clone().addScaledVector(n, 0.06), n.clone().negate(), n, 'charge', { hit: !!c.hit }); continue; }
+      if (c.fuse !== undefined && (c.fuse -= dt) <= 0) { this.list.splice(i, 1); this.g.scene.remove(c.mesh); const n = c.n || new THREE.Vector3(0, 1, 0); this.g.cause(c.by); const [id, size, kg] = c.bang || ['charge', 1]; this.g.detonate(c.p.clone().addScaledVector(n, 0.06), n.clone().negate(), n, id, { hit: !!c.hit, size, ...(kg && { kg }) }); continue; }
       if (c.n) { // держится ли ещё стена, к которой прилип
         if ((c.check -= dt) > 0) continue; c.check = 0.2; const d = this.v.copy(c.n).negate(), h = this.cast(c.p.clone().addScaledVector(c.n, 0.1), d, 0.3); if (h && !h.collider.parent()?.isDynamic()) continue; c.n = null; c.v = new THREE.Vector3(0, -0.5, 0);
       }

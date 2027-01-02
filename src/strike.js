@@ -38,7 +38,7 @@ export class Strike {
   /** Отметить цель: то, что выбрано в инвентаре, уже в пути. */
   call() {
     const a = this.aim(); if (!a) { this.g.hud.hint('Наведи на дом или на землю', 2); return false; }
-    if (this.list.length + this.fire.length >= 8) return false; this.g.city.expect(a.p.x, a.p.z, 12); const w = this.g.rpg.weapon, d = w.drop;
+    if (this.list.length + this.fire.length >= 24) return false; this.g.city.expect(a.p.x, a.p.z, 12); const w = this.g.rpg.weapon, d = w.drop;
     if (d.way === 'arty') return this.battery(w, d, a); if (d.way === 'rods') { this.fire.push({ w, d, p: a.p, t: d.eta, said: 9, n: 0 }); this.g.audio.lock(); return true; }
     if (d.line) { // серия: бомбы ложатся цепочкой по курсу самолёта
       const dir = this.approach(a, d.way), h = new THREE.Vector3(dir.x, 0, dir.z).normalize(), { n, gap, lag } = d.line; this.g.audio.lock(); this.g.audio.jet(a.p, d.eta + 1); this.flyby(a.p, h, d.eta - 1.2);
@@ -66,7 +66,7 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
     const { v } = this.g.settings, A = d.arty, n = Math.min(v.artN, A.max), gap = Math.max(A.min, v.artT), R = v.artR * (A.wide || 1), yaw = Math.atan2(a.d.x, a.d.z) + 0.5, type = A.only || ['he', 'bits', 'burn', 'smoke'][v.artS], W = []; let el = A.el;
     for (const e of [A.el, A.el + 0.25, 1.35]) { el = e; const q = this.v.set(-Math.sin(yaw) * Math.cos(e), Math.sin(e), -Math.cos(yaw) * Math.cos(e)); if (!this.cast(this.w.copy(a.p).addScaledVector(a.n, 0.4), q, 140)) break; } // другой дом не должен стоять на пути
     for (let i = 0; i < n; i++) { const t = R1() * 6.283, q = Math.sqrt(R1()) * R, j = rr(-0.03, 0.03), e = el + rr(-0.02, 0.02); W.push({ t: i * gap * rr(0.85, 1.15), to: a.p.clone().add(this.v.set(Math.cos(t) * q, 0, Math.sin(t) * q)), dir: new THREE.Vector3(Math.sin(yaw + j) * Math.cos(e), -Math.sin(e), Math.cos(yaw + j) * Math.cos(e)) }); }
-    this.fire.push({ w, d, p: a.p, t: d.eta, said: 9, shots: W, A, type, n: 0, all: n, out: 0, gap }); this.g.audio.lock(); this.g.hud.hint(`${w.name}: ${n} ${n % 10 === 1 && n % 100 !== 11 ? 'снаряд' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'снаряда' : 'снарядов'}. Отойди метров на ${Math.round(w.far + v.artR)}`, 2.6); return true;
+    this.fire.push({ w, d, p: a.p, t: d.eta, said: 9, shots: W, A, type, by: w.id, n: 0, all: n, out: 0, gap }); this.g.audio.lock(); this.g.hud.hint(`${w.name}: ${n} ${n % 10 === 1 && n % 100 !== 11 ? 'снаряд' : n % 10 > 1 && n % 10 < 5 && (n % 100 < 10 || n % 100 > 20) ? 'снаряда' : 'снарядов'}. Отойди метров на ${Math.round(w.far + v.artR)}`, 2.6); return true;
   }
 
   /** Залпы в пути: слышно выстрелы вдали, потом свист, потом прилёт. */
@@ -76,12 +76,12 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
       const b = this.fire[i]; b.t -= dt;
       if (b.d.rods) {
         const D = b.d.rods, s = Math.ceil(b.t); if (s < b.said && s > 0) { b.said = s; g.hud.hint(s >= 5 ? `Цель отмечена. Отойди метров на ${b.w.far}` : `${b.w.name}: ${s}`, 1.3); }
-        while (b.n < D.groups && b.t < -b.n * D.gap) { const a = b.n++ * 2.4, r = D.r * Math.sqrt(b.n / D.groups) * 0.8, at = this.v.copy(b.p).add(this.w.set(Math.cos(a) * r, 0, Math.sin(a) * r)).clone(); for (let k = 0; k < D.n; k++) { const q = at.clone().add(this.w.set(rr(-4, 4), 0, rr(-4, 4))), dir = new THREE.Vector3(rr(-0.06, 0.02), -1, rr(-0.03, 0.05)).normalize(); this.shells.push({ kind: 'rod', p: q.addScaledVector(dir, -520 - k * 70), v: dir.multiplyScalar(1500), t: 0 }); } g.audio.tear(at); }
+        while (b.n < D.groups && b.t < -b.n * D.gap) { const a = b.n++ * 2.4, r = D.r * Math.sqrt(b.n / D.groups) * 0.8, at = this.v.copy(b.p).add(this.w.set(Math.cos(a) * r, 0, Math.sin(a) * r)).clone(); for (let k = 0; k < D.n; k++) { const q = at.clone().add(this.w.set(rr(-4, 4), 0, rr(-4, 4))), dir = new THREE.Vector3(rr(-0.06, 0.02), -1, rr(-0.03, 0.05)).normalize(); this.shells.push({ by: b.w.id, kind: 'rod', p: q.addScaledVector(dir, -520 - k * 70), v: dir.multiplyScalar(1500), t: 0 }); } g.audio.tear(at); }
         if (b.n >= D.groups) this.fire.splice(i, 1); continue;
       }
       const A = b.A; while (b.out < b.all && b.t < b.d.eta - 0.2 - b.out * b.gap) { b.out++; g.audio.battery(b.p, A.jet); }
       const fly = Math.min(1.7, 480 / A.v); let left = 0;
-      for (const s of b.shots) { if (s.gone) continue; left++; if (b.t + s.t > fly) continue; s.gone = true; this.shells.push({ kind: A.jet ? 'grad' : 'shell', p: s.to.clone().addScaledVector(s.dir, -A.v * fly), v: s.dir.clone().multiplyScalar(A.v), t: 0, cal: A.cal, kg: A.kg, type: b.type, jet: A.jet, to: s.to }); g.audio.incoming(s.to, fly, A.cal); }
+      for (const s of b.shots) { if (s.gone) continue; left++; if (b.t + s.t > fly) continue; s.gone = true; this.shells.push({ kind: A.jet ? 'grad' : 'shell', p: s.to.clone().addScaledVector(s.dir, -A.v * fly), v: s.dir.clone().multiplyScalar(A.v), t: 0, cal: A.cal, kg: A.kg, type: b.type, jet: A.jet, to: s.to, by: b.by }); g.audio.incoming(s.to, fly, A.cal); }
       if (!left) this.fire.splice(i, 1);
     }
     for (let i = this.jets.length - 1; i >= 0; i--) { const j = this.jets[i]; j.t -= dt; const s = -j.t * PLANE; if (s < -900) continue; if (!j.m) { j.m = this.model('jet').clone(); j.m.scale.setScalar(1.5); g.scene.add(j.m); } j.m.position.copy(j.p).addScaledVector(j.h, s); j.m.position.y = 150 + Math.max(0, s) * 0.12; j.m.lookAt(this.v.copy(j.m.position).sub(j.h)); if (s > 800) { g.scene.remove(j.m); this.jets.splice(i, 1); } }
@@ -100,7 +100,7 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
   /** Кассетный или зажигательный снаряд раскрывается над целью. */
   open(s, dir) {
     const { g } = this, o = s.p, burn = s.type === 'burn', n = Math.round((burn ? 11 : 8) * (0.5 + s.cal) * clamp(g.fx.mult, 0.7, 1)), r = burn ? 7 : 6; g.fx.explosion(o.x, o.y, o.z, 0, 0, 0, 0.5, 0.2); g.audio.explosion([o.x, o.y, o.z], 0.5);
-    for (let i = 0; i < n && this.shells.length < 200; i++) { const a = i * 2.4 + rr(-0.5, 0.5), q = Math.sqrt((i + 0.5) / n) * r; this.shells.push(burn ? { kind: 'star', p: o.clone(), v: new THREE.Vector3(Math.cos(a) * q * 0.55 + dir.x * 2, rr(-9, -5), Math.sin(a) * q * 0.55 + dir.z * 2), t: 0, next: 0 } : { kind: 'bit', p: o.clone(), v: dir.clone().multiplyScalar(120 * rr(0.7, 1.1)).add(this.v.set(Math.cos(a) * q * 2.4, 0, Math.sin(a) * q * 2.4)), t: 0 }); }
+    for (let i = 0; i < n && this.shells.length < 200; i++) { const a = i * 2.4 + rr(-0.5, 0.5), q = Math.sqrt((i + 0.5) / n) * r; this.shells.push(burn ? { by: s.by, kind: 'star', p: o.clone(), v: new THREE.Vector3(Math.cos(a) * q * 0.55 + dir.x * 2, rr(-9, -5), Math.sin(a) * q * 0.55 + dir.z * 2), t: 0, next: 0 } : { by: s.by, kind: 'bit', p: o.clone(), v: dir.clone().multiplyScalar(120 * rr(0.7, 1.1)).add(this.v.set(Math.cos(a) * q * 2.4, 0, Math.sin(a) * q * 2.4)), t: 0 }); }
   }
 
   /** Дымящий кусок по дуге. n — от какой стены он отлетает. */
@@ -148,8 +148,8 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
     if (!b.mesh) { b.mesh = this.model('jet').clone(); g.scene.add(b.mesh); }
     const up = Math.max(0, at + 150), p = b.mesh.position.copy(b.target).addScaledVector(h, at); p.y = b.target.y + alt + up * up * 0.0006; b.mesh.lookAt(p.x - h.x, p.y - Math.min(0.6, up * 0.0012), p.z - h.z); b.mesh.rotateZ(Math.min(0.5, up * 0.001));
     while (b.shot < S.n && b.t <= lead - b.shot * S.gap) {
-      const f = b.shot++ / (S.n - 1) - 0.5, a = R1() * 6.28, r = Math.sqrt(R1()) * S.r, side = new THREE.Vector3(-h.z, 0, h.x), to = b.target.clone().addScaledVector(side, (S.line || 0) * f + Math.cos(a) * r), from = p.clone().addScaledVector(side, S.kind === 's8' ? (b.shot % 2 ? 3.7 : -3.7) : 0); to.y += Math.sin(a) * r * 0.7; from.y -= 1;
-      this.shells.push({ kind: S.kind, p: from, v: to.sub(from).normalize().multiplyScalar(S.v), t: 0 }); if (S.kind === 's8') g.audio.launch(from, 0.5); else if (b.shot % 3 === 1) g.audio.gun(from);
+      const f = b.shot++ / (S.n - 1) - 0.5, a = R1() * 6.28, r = Math.sqrt(R1()) * S.r, side = new THREE.Vector3(-h.z, 0, h.x), to = b.target.clone().addScaledVector(side, (S.line || 0) * f + Math.cos(a) * r), from = p.clone().addScaledVector(side, S.kind !== 'gsh' ? (b.shot % 2 ? 3.7 : -3.7) : 0); to.y += Math.sin(a) * r * 0.7; from.y -= 1;
+      this.shells.push({ by: b.w.id, kind: S.kind, p: from, v: to.sub(from).normalize().multiplyScalar(S.v), t: 0 }); if (S.kind !== 'gsh') g.audio.launch(from, 0.5); else if (b.shot % 3 === 1) g.audio.gun(from);
     }
     return false;
   }
@@ -158,7 +158,7 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
   scatter(b) {
     const { g } = this, { n, r, v } = b.d.cluster, T = b.t * b.d.v / v, o = b.p, N = Math.round(n * clamp(g.fx.mult, 0.7, 1)); g.fx.explosion(o.x, o.y, o.z, 0, -0.3, 0, 0.7, 0.3); g.audio.explosion([o.x, o.y, o.z], 0.6);
     const X = new THREE.Vector3(1, 0, 0), Z = new THREE.Vector3().crossVectors(X, b.dir).normalize(); X.crossVectors(b.dir, Z);
-    for (let i = 0; i < N; i++) { const a = i * 2.4 + rr(-0.5, 0.5), q = Math.sqrt((i + 0.5) / N) * r / T; this.shells.push({ kind: 'bit', p: o.clone(), v: b.dir.clone().multiplyScalar(v * rr(0.62, 1.1)).addScaledVector(X, Math.cos(a) * q).addScaledVector(Z, Math.sin(a) * q), t: 0 }); }
+    for (let i = 0; i < N; i++) { const a = i * 2.4 + rr(-0.5, 0.5), q = Math.sqrt((i + 0.5) / N) * r / T; this.shells.push({ by: b.w.id, next: 0, kind: b.d.cluster.kind || 'bit', p: o.clone(), v: b.dir.clone().multiplyScalar(v * rr(0.62, 1.1)).addScaledVector(X, Math.cos(a) * q).addScaledVector(Z, Math.sin(a) * q), t: 0 }); }
   }
 
   /** Мелкие снаряды в воздухе. Рвутся по одному за кадр, чтобы залп не подвесил телефон. */
@@ -167,15 +167,15 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
     for (let i = N.length - 1; i >= 0; i--) {
       const s = N[i], l = s.v.length(), dir = this.w.copy(s.v).divideScalar(l), step = l * dt, h = this.cast(s.p, dir, step + 0.1); s.t += dt; if (s.kind === 'bit') s.v.y -= 9.81 * dt; if (s.kind === 'star') { s.v.x *= 1 - dt * 0.6; s.v.z *= 1 - dt * 0.6; if ((s.next -= dt) <= 0) { s.next = 0.05; g.fx.add(s.p.x, s.p.y, s.p.z, rr(-0.5, 0.5), rr(0, 1), rr(-0.5, 0.5), { life: rr(0.9, 1.9), s0: 0.16, s1: rr(0.4, 0.8), c: [0.72, 0.71, 0.70], a: 0.3, t: 1.25, cool: 6, drag: 2, lift: 0.5 }); g.fx.sparks(s.p.x, s.p.y, s.p.z, 2, { speed: 2.4, size: 0.02, life: 0.7, temp: 1.2 }); } }
       if (s.type === 'bits' || s.type === 'burn') { if (s.p.y - s.to.y < (s.type === 'burn' ? 26 : 34) || h) { this.open(s, dir.clone()); N[i] = N[N.length - 1]; N.pop(); continue; } }
-      if (h) { s.p.addScaledVector(dir, Math.max(0, h.timeOfImpact - 0.03)); Q.push({ kind: s.kind, cal: s.cal, type: s.type, p: s.p, dir: dir.clone(), n: { x: h.normal.x, y: h.normal.y, z: h.normal.z }, car: g.env.cars.byHandle.get(h.collider.handle), inside: !!g.D.byCollider.get(h.collider.handle) }); }
+      if (h) { s.p.addScaledVector(dir, Math.max(0, h.timeOfImpact - 0.03)); Q.push({ by: s.by, kind: s.kind, cal: s.cal, type: s.type, p: s.p, dir: dir.clone(), n: { x: h.normal.x, y: h.normal.y, z: h.normal.z }, car: g.env.cars.byHandle.get(h.collider.handle), inside: !!g.D.byCollider.get(h.collider.handle) }); }
       if (h || s.t > (s.kind === 'star' ? 9 : 4) || s.p.y < -4) { N[i] = N[N.length - 1]; N.pop(); continue; }
-      if (s.kind === 'grad') g.fx.add(s.p.x, s.p.y, s.p.z, dir.x * 6, dir.y * 6, dir.z * 6, { life: rr(0.5, 1.1), s0: 0.14, s1: 0.6, c: [0.5, 0.49, 0.47], a: 0.2, drag: 2 }); if (s.kind === 'rod') for (let q = 0; q < step; q += 7) g.fx.add(s.p.x + dir.x * q, s.p.y + dir.y * q, s.p.z + dir.z * q, rr(-1, 1), rr(-1, 1), rr(-1, 1), { life: rr(0.5, 1.5), s0: 0.5, s1: rr(1.1, 2.2), c: [0.5, 0.44, 0.40], a: 0.34, t: 1.3, cool: 6, drag: 2, lift: 0.3 }); if (s.kind === 's8') { g.fx.trail(s.p.x, s.p.y, s.p.z, dir.x * 8, dir.y * 8, dir.z * 8, s.t < 0.7); } s.p.addScaledVector(dir, step);
+      if (s.kind === 'grad') g.fx.add(s.p.x, s.p.y, s.p.z, dir.x * 6, dir.y * 6, dir.z * 6, { life: rr(0.5, 1.1), s0: 0.14, s1: 0.6, c: [0.5, 0.49, 0.47], a: 0.2, drag: 2 }); if (s.kind === 'rod') for (let q = 0; q < step; q += 7) g.fx.add(s.p.x + dir.x * q, s.p.y + dir.y * q, s.p.z + dir.z * q, rr(-1, 1), rr(-1, 1), rr(-1, 1), { life: rr(0.5, 1.5), s0: 0.5, s1: rr(1.1, 2.2), c: [0.5, 0.44, 0.40], a: 0.34, t: 1.3, cool: 6, drag: 2, lift: 0.3 }); if (s.kind === 's8' || s.kind === 's13') { g.fx.trail(s.p.x, s.p.y, s.p.z, dir.x * 8, dir.y * 8, dir.z * 8, s.t < 0.7); } s.p.addScaledVector(dir, step);
     }
     for (const s of N) { const I = this.pool(s.kind), i = count[s.kind] = (count[s.kind] ?? -1) + 1; if (i < 64) I.setMatrixAt(i, this.m.lookAt(this.w.set(0, 0, 0), this.v.copy(s.v), UP).setPosition(s.p)); } // lookAt: нос по -Z
     for (const k in this.pools) { const I = this.pools[k]; I.count = Math.min(64, (count[k] ?? -1) + 1); I.instanceMatrix.needsUpdate = true; }
     // залп разносим по кадрам: следующий взрыв ждёт, пока разберётся предыдущий
     for (let left = Q.length > 14 || Q[0]?.kind === 'gsh' ? 2 : 1; left > 0 && Q.length; left--) {
-      const q = Q[0], heavy = q.kind === 'shell' || q.kind === 'grad' || q.kind === 'rod'; if (heavy && (g.D.queue.length > 36 || g.D.dirtyEls.size > 20) && this.pause > -0.9) break; Q.shift(); if (heavy) { this.pause = 0; left = 0; }
+      const q = Q[0], heavy = q.kind === 'shell' || q.kind === 'grad' || q.kind === 'rod'; if (heavy && (g.D.queue.length > 36 || g.D.dirtyEls.size > 20) && this.pause > -0.9) break; Q.shift(); if (q.by) g.cause(q.by); if (heavy) { this.pause = 0; left = 0; }
       if (q.kind === 'star') { if (R1() < 0.8) g.fire.spot(q.p.x, q.p.y + 0.3, q.p.z, rr(0.25, 0.45), rr(9, 20), 0.7, true); g.fire.blast([q.p.x, q.p.y, q.p.z], 2, 0.5); g.fx.sparks(q.p.x, q.p.y, q.p.z, 14, { dir: [0, 0.6, 0], speed: 6, temp: 1.2, life: 0.9 }); }
       else if (q.kind === 'rod') { const P = [q.p.x, q.p.y, q.p.z], path = q.inside ? g.D.pierce(P, [q.dir.x, q.dir.y, q.dir.z], { R: 0.8, reach: 40, layers: 14 }) : [], far = path.at(-1); g.fx.fireball(q.p.x, q.p.y + 0.5, q.p.z, 0.8); this.blow(q.p, q.dir, q.n, 0.42, q.inside, 'kab', true); if (far && far.d > 6) g.after.later(0.12, () => this.blow(new THREE.Vector3(...far.p), q.dir, q.n, 0.5, true, 'deep', true)); }
       else if (q.cal) this.land(q); else g.detonate(q.p, q.dir, q.n, q.kind, { hit: q.inside });
@@ -189,7 +189,7 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
 
   /** Касание. С замедлением бомба прошивает несколько перекрытий и рвётся внутри. */
   hit(b, h) {
-    const { g } = this, D = g.D, cell = D.byCollider.get(h.collider.handle), d = [b.dir.x, b.dir.y, b.dir.z], n = { x: h.normal.x, y: h.normal.y, z: h.normal.z }, { size: k, blast: id } = b.d;
+    const { g } = this, D = g.D; g.cause(b.w.id); const cell = D.byCollider.get(h.collider.handle), d = [b.dir.x, b.dir.y, b.dir.z], n = { x: h.normal.x, y: h.normal.y, z: h.normal.z }, { size: k, blast: id } = b.d;
     if (id === 'odab') { this.cloud(b, n, !!cell?.el); return; }
     if (!b.lag || !cell?.el) { this.blow(b.p, b.dir, n, k, !!cell?.el, id, !!b.line, b.d.kg); return; }
     const deep = b.lag === 2, path = D.pierce([b.p.x, b.p.y, b.p.z], d, { R: deep ? 0.7 : 0.55, reach: deep ? 26 : 9, layers: deep ? 12 : 4 }), goal = deep ? (b.p.y - 0.7) / Math.max(0.2, -d[1]) : 5.2 * k; let q = b.p.clone().addScaledVector(b.dir, goal); const last = path.at(-1);
@@ -202,12 +202,13 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
   /** Объёмный взрыв: бомба распыляет облако, через треть секунды оно вспыхивает целиком. */
   cloud(b, n, inside) {
     const { g } = this, q = b.p.clone().addScaledVector(b.dir, -1.6), k = b.d.size; g.fx.cloud(q.x, q.y, q.z, 3 * k); g.audio.impact([q.x, q.y, q.z], 60000, 'metal'); g.player.shake(0.2);
-    g.after.later(0.34, () => { g.fx.fireball(q.x, q.y + 0.5, q.z, 2.6 * k); g.fx.rise = plume(b.d.kg || 480); g.fx.bomb(q.x, q.y, q.z, 0.75 * girth(b.d.kg || 480), !inside); g.detonate(q, b.dir, n, 'odab', { hit: inside, size: BLAST[id]?.own ? 1 : k, kg: b.d.kg }); if (q.y < 4) for (const [ch, r, a] of [[0, 12, 0.9], [1, 16, 0.35]]) g.env.mark(q.x, q.z, r * k, ch, a); g.hold = 0.5; });
+    g.after.later(0.34, () => { g.fx.fireball(q.x, q.y + 0.5, q.z, 2.6 * k); g.fx.rise = plume(b.d.kg || 480); g.fx.bomb(q.x, q.y, q.z, 0.75 * girth(b.d.kg || 480), !inside); g.detonate(q, b.dir, n, 'odab', { hit: inside, size: k, kg: b.d.kg }); if (q.y < 4) for (const [ch, r, a] of [[0, 12, 0.9], [1, 16, 0.35]]) g.env.mark(q.x, q.z, r * k, ch, a); g.hold = 0.5; });
   }
 
   /** Тяжёлый взрыв. many — один из многих в залпе: без замедления времени и с меньшим количеством мелочи. */
   blow(p, dir, n, k, inside, id = 'kab', many = false, kg = 200 * k ** 3) { // kg — сколько взрывчатки: от неё размер шара, гриба и высота дыма
     const { g } = this, { fx, rubble: Q, env } = g, low = p.y < 2.6;
+    if (!BLAST[id].bomb) { g.detonate(p, dir, n, id, { hit: inside, size: k, kg }); return; } // боевая часть в несколько килограммов: без гриба и воронки на полдвора
     fx.rise = plume(kg); fx.bomb(p.x, p.y, p.z, girth(kg), !inside); const size = k; if (BLAST[id]?.own) k = clamp((kg / 200) ** (1 / 3), 0.6, 2.2);
     g.detonate(p, dir, n, id, { hit: inside, size: BLAST[id]?.own ? 1 : size, kg });
     // воронка: в землю уходит до трёх метров, грунт вылетает столбом

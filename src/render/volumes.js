@@ -204,7 +204,7 @@ export class Volumes {
   // ------------------------------------------------------------ столбы дыма
   /** Столб от бомбы: бьёт вверх за пару секунд, живёт сам по себе t секунд и отрывается от земли. */
   column(x, y, z, r, h, t, tone, k = 1, hot = 0.6, stand = true) {
-    const L = this.stacks; t *= this.linger; let own = null, n = 0; for (const q of L) if (q.self > 0 && !q.cut) { n++; if (!own || q.r * q.k + q.born * 1e-4 < own.r * own.k + own.born * 1e-4) own = q; }
+    const L = this.stacks; if (this.span === 0) return; t = this.span > 0 ? this.span : t * this.linger; let own = null, n = 0; for (const q of L) if (q.self > 0 && !q.cut) { n++; if (!own || q.r * q.k + q.born * 1e-4 < own.r * own.k + own.born * 1e-4) own = q; }
     if (n >= this.stand && own) own.self = 1e-3; // самый жидкий и старый уступает место: отрывается и уплывает
     if (L.length >= PLUMES) { let i = L.findIndex((q) => q.cut); if (i < 0) i = L.findIndex((q) => q.self); if (i < 0) return; L.splice(i, 1); }
     L.push({ stand, born: this.u.uT.value, deep: k, next: 2, key: null, x, y, z, r, k: k * 0.7, want: k, h: 2, cut: 0, max: h, seed: Math.random() * 7, tone, hot, t: 0, self: Math.max(t, 2.5), fat: 0.15 * Math.min(1, (27 / Math.max(1, h)) ** 0.12) });

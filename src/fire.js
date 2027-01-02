@@ -42,9 +42,9 @@ export class Fire {
 
   // ------------------------------------------------------------ поджиг
   add(host, o) {
-    if (!this.level || this.t < (this.calm ?? 0) || host.ref.fire || this.nodes.length >= LIMIT[this.level]) return null;
+    if (!this.level || this.t < (this.calm ?? 0) || host.ref.fire || this.nodes.length >= LIMIT[this.level]) return null; const own = this.span != null && this.t < this.until; if (own && !this.span) return null;
     const n = { host, heat: 0.08, grow: 0.032, fuel: 15, x: 0, y: 0, z: 0, ex: 0.3, ey: 0.3, ez: 0.3, seed: R1(), smoke: R1(), t: 0, top: 1e9, out: null, next: R1(), ...o };
-    n.max = n.fuel *= this.level === 3 ? 1.5 : 1;
+    if (own) n.fuel = this.span * rr(0.8, 1.15), n.heat = Math.max(n.heat, Math.min(0.6, 2 / this.span)); else n.fuel *= this.level === 3 ? 1.5 : 1; n.max = n.fuel;
     host.ref.fire = n;
     if (!this.track(n)) { host.ref.fire = null; return null; }
     this.probe(n); this.nodes.push(n);
@@ -68,6 +68,10 @@ export class Fire {
   }
 
   /** Залило водой. */
+  /** Порошок из огнетушителя: в шаре радиуса r пламя слабеет, k — сколько за один пшик. Сбитое не возвращается сразу. */
+  chill(x, y, z, r, k) { for (const n of this.nodes) if (Math.abs(n.y + n.ey - y) < r + 0.8 && Math.hypot(n.x - x, n.z - z) < r + Math.max(n.ex, n.ez)) { n.heat *= 1 - k; n.fuel *= 1 - k * 0.55; if (n.heat < 0.16) { n.fuel = Math.min(n.fuel, 0.15); n.out3 = true; } } }
+  /** Сколько секунд горит то, что подожгло вот это оружие: null — как обычно, 0 — совсем не горит. Действует на всё, что вспыхнет в ближайшие полторы секунды. */
+  rule(sec) { this.span = sec; this.until = this.t + 1.5; }
   quench(x, y, z, r) { for (const n of this.nodes) if (n.y < y && Math.hypot(n.x - x, n.z - z) < r) { n.fuel = Math.min(n.fuel, 0.4); n.heat *= 0.5; } }
 
   /** Взрыв поджигает всё горючее вокруг: чем ближе, тем вернее. */

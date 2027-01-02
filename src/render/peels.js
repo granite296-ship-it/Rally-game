@@ -71,13 +71,13 @@ export class Peels {
   }
 
   /** Бахрома по краю дыры: сверху свисает, с боков заворачивается в комнату. */
-  fringe({ pos, n, r, layer, tint, side, t, count }) {
+  fringe({ pos, n, r, layer, tint, side, t, count, edge = 0 }) {
     const N = n.map((v) => v * side), h = Math.hypot(N[0], N[2]), ux = h > 0.3 ? [-N[2] / h, 0, N[0] / h] : [1, 0, 0], uy = [N[1] * ux[2] - N[2] * ux[1], N[2] * ux[0] - N[0] * ux[2], N[0] * ux[1] - N[1] * ux[0]], up = uy[1] < 0 ? -1 : 1, c = [((tint >> 16) / 255) ** 2, (((tint >> 8) & 255) / 255) ** 2, ((tint & 255) / 255) ** 2];
-    const felt = layer === L.ROOF; // рубероид задирается длинными языками, обои рвутся коротко
+    const felt = layer === L.ROOF; // рубероид держится там, где крыша цела, длинный язык тянется к дыре и задирается вверх, назад; обои рвутся коротко
     for (let i = 0; i < count; i++) {
-      const a = i < count * 0.6 && !felt ? rr(0.35, 2.8) : rr(0, 6.28), ca = Math.cos(a), sa = Math.sin(a) * up, wd = felt ? rr(0.22, 0.75) : rr(0.10, 0.34), back = felt && R1() < 0.7 ? -1.6 : 1, rad = this.grip(pos, ux, [0, 1, 2].map((k) => uy[k] * up), a, r, N, t, wd), root = pos.map((v, k) => v + (ux[k] * ca + uy[k] * sa) * rad + N[k] * (t / 2 + 0.004));
-      const along = ux.map((v, k) => -(v * ca + uy[k] * sa) * 0.55 * back + (k === 1 ? -1 : 0) * (h > 0.3 ? 0.8 : 0)), len = (felt ? rr(0.45, 1.6) : rr(0.16, 0.5)) * Math.min(felt ? 1.6 : 1.3, 0.5 + r * 0.5), k = rr(0.75, 1);
-      if (rad) this.add({ root, along, n: N, w: wd, len, curl: R4(0.4, 3.4), layer, col: c.map((v) => v * k) });
+      const a = i < count * 0.6 && !felt ? rr(0.35, 2.8) : rr(0, 6.28), ca = Math.cos(a), sa = Math.sin(a) * up, wd = felt ? rr(0.22, 0.75) : rr(0.10, 0.34), len = (felt ? rr(0.6, 1.9) : rr(0.16, 0.5)) * Math.min(felt ? 1.6 : 1.3, 0.5 + r * 0.5), hold = this.grip(pos, ux, [0, 1, 2].map((k) => uy[k] * up), a, r, N, t, wd), rad = hold && felt ? this.grip(pos, ux, [0, 1, 2].map((k) => uy[k] * up), a, Math.max(edge * rr(0.7, 1.1), hold + len * rr(0.5, 0.95)) / 0.55, N, t, wd) : hold, root = pos.map((v, k) => v + (ux[k] * ca + uy[k] * sa) * rad + N[k] * (t / 2 + 0.004));
+      const skew = rr(-0.16, 0.16), along = ux.map((v, k) => -(v * ca + uy[k] * sa) * 0.55 + (felt ? ux[k] * sa - uy[k] * ca : 0) * skew + (k === 1 ? -1 : 0) * (h > 0.3 ? 0.8 : 0)), k = rr(0.75, 1);
+      if (rad) this.add({ root, along, n: N, w: wd, len, curl: felt ? R4(0.9, 3.9) : R4(0.4, 3.4), layer, col: c.map((v) => v * k) });
     }
   }
 

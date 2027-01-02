@@ -32,6 +32,9 @@ export const LITTER = [[3e3, 300, 500], [8e3, 700, 1200], [2e4, 1500, 2600], [4e
 export const DUST = [0.06, 0.3, 0.7, 1.3];
 export const TALLS = [0.3, 0.5, 0.75, 1, 1.5, 2, 3, 4]; // во сколько раз выше обычного поднимается дым
 export const LINGER = [10, 20, 30, 60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600]; // сколько секунд дымится место удара
+/** Свой срок дыма и огня у оружия: null — по общей настройке. В настройках лежит строка «id:дым:огонь;…», числа — номера в этом списке. */
+export const SPANS = [null, 0, 2, 5, 10, 20, 30, 60, 120, 300, 600, 1200, 1800, 3600];
+export const eachOf = (str) => Object.fromEntries(String(str).split(';').map((q) => q.split(':')).filter((q) => q.length === 3 && SPANS[+q[1]] !== undefined && SPANS[+q[2]] !== undefined).map(([id, s, f]) => [id, [+s, +f]]));
 export const VIEWS = [0.4, 0.6, 0.8, 1, 1.5, 2, 3, 5, Infinity]; // во сколько раз дальше обычного рисуется мир
 export const GRASS = [0, 12000, 28000, 80000];
 export const TEX = [256, 512, 1024];
@@ -136,7 +139,7 @@ const COMMON = {
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
   vol: 85, amb: 60, siren: false, crackle: false, dust: 1, linger: 1, tall: 3, view: 3, mini: true,
   artS: 0, artN: 8, artR: 9, artT: 0.5,
-  slots: KIT, slot: 0, fuse: 1, daze: true, season: 0, time: 0, lit: 2, fall: true,
+  slots: KIT, each: '', slot: 0, fuse: 1, daze: true, season: 0, time: 0, lit: 2, fall: true,
   power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, creep: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
 };
 

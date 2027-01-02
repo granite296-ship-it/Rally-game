@@ -105,4 +105,33 @@ export const MODELS = {
     ]));
   },
 };
+/** Ракета по размерам: len и r корпуса, nose — длина обтекателя, w и f — крылья и хвост [z, размах, корень, конец, стреловидность], в n плоскостях. Раскраска — имена материалов. */
+const craft = ({ len, r, nose = len * 0.2, skin = 'pale', w = null, f = null, tip = null, belt = null, under = null, blunt = 0, hot = false, slim = 0.8 }) => () => {
+  mat(); const a = -len / 2, b = len / 2, prof = [[a, blunt ? 0 : 0]]; for (let i = 1; i <= 6; i++) { const t = i / 6; prof.push([a + nose * t ** 1.25, Math.max(blunt * r, r * Math.sqrt(1 - (1 - t) ** 2))]); }
+  const g = [[lathe([...prof, [b - r, r], [b, r * slim], [b, 0]]), M[skin]]], dark = []; const wings = (q) => cross(q.n || 4, q.turn ?? X, q.z, r * 0.9, q.span, q.root, q.tip, q.sweep, q.th || 0.03);
+  if (w) g.push([merge(wings(w)), M[w.skin || skin]]); if (f) dark.push(...wings(f)); if (under) dark.push(box(0, -r - 0.06, under[0], under[1], 0.16, under[2])); if (tip) g.push([lathe([[a - 0.004, 0], [a + 0.02, r * 0.35], [a + tip, r * 0.8], [a + tip, r * 0.6]]), M.dark]); if (dark.length) g.push([merge(dark), M.dark]);
+  if (belt) g.push([merge(belt.map((z) => ring(z, r, 0.05))), M.red]); if (hot) g.push([merge([cyl(0, 0, b + 0.01, r * 0.6, 0.02)]), M.hot]); return done(group(g));
+};
+Object.assign(MODELS, {
+  dumb: craft({ len: 2.5, r: 0.2, nose: 0.55, skin: 'body', belt: [-0.6], f: { z: 0.72, span: 0.16, root: 0.4, tip: 0.34, sweep: 0.08, n: 4 }, slim: 0.45 }),
+  sdb: craft({ len: 1.8, r: 0.095, nose: 0.35, skin: 'pale', w: { z: -0.2, span: 0.85, root: 0.16, tip: 0.1, sweep: 0.3, n: 2, turn: 0 }, f: { z: 0.72, span: 0.14, root: 0.12, tip: 0.1, sweep: 0.05 } }),
+  jdam: craft({ len: 3, r: 0.2, nose: 0.9, skin: 'body', belt: [-0.55], w: { z: -0.55, span: 0.09, root: 0.95, tip: 0.8, sweep: 0.08, skin: 'pale' }, f: { z: 1.1, span: 0.22, root: 0.3, tip: 0.22, sweep: 0.08 }, slim: 0.55 }),
+  moab: craft({ len: 9, r: 0.52, nose: 1.9, skin: 'body', belt: [-2.2], w: { z: -0.8, span: 1.2, root: 1.9, tip: 1.4, sweep: 0.5, n: 2, turn: 0 }, f: { z: 3.9, span: 0.65, root: 0.5, tip: 0.45, sweep: 0.06, turn: 0 }, slim: 0.6 }),
+  mop: craft({ len: 6.2, r: 0.4, nose: 1.9, skin: 'steel', belt: [-1.1], w: { z: 0.2, span: 0.42, root: 0.8, tip: 0.6, sweep: 0.2 }, f: { z: 2.6, span: 0.5, root: 0.35, tip: 0.35, sweep: 0 }, slim: 0.7 }),
+  zircon: craft({ len: 8, r: 0.32, nose: 3, skin: 'dark', w: { z: 1, span: 0.3, root: 1.4, tip: 0.5, sweep: 0.7 }, f: { z: 3, span: 0.5, root: 0.8, tip: 0.35, sweep: 0.35 }, under: [0.2, 0.5, 2.6], hot: true }),
+  kinzhal: craft({ len: 7.4, r: 0.46, nose: 3.6, skin: 'pale', belt: [0.6], f: { z: 2.9, span: 0.5, root: 0.8, tip: 0.4, sweep: 0.35 }, hot: true }),
+  tochka: craft({ len: 6.4, r: 0.32, nose: 2.2, skin: 'camo', w: { z: 0.9, span: 0.55, root: 0.9, tip: 0.5, sweep: 0.3 }, f: { z: 2.7, span: 0.35, root: 0.4, tip: 0.3, sweep: 0.05 }, hot: true }),
+  atacms: craft({ len: 4, r: 0.3, nose: 1.4, skin: 'body', f: { z: 1.4, span: 0.4, root: 0.45, tip: 0.25, sweep: 0.15 }, hot: true }),
+  x59: craft({ len: 5.7, r: 0.19, nose: 0.5, skin: 'pale', tip: 0.1, w: { z: 0.5, span: 1.0, root: 0.9, tip: 0.35, sweep: 0.75, turn: 0, n: 2 }, f: { z: -2.2, span: 0.32, root: 0.4, tip: 0.2, sweep: 0.15 }, under: [0.9, 0.24, 1.5] }),
+  x69: craft({ len: 4.2, r: 0.24, nose: 0.8, skin: 'sky', w: { z: -0.5, span: 1.1, root: 0.45, tip: 0.3, sweep: 0.5, turn: 0, n: 2 }, f: { z: 1.6, span: 0.4, root: 0.4, tip: 0.25, sweep: 0.18 } }),
+  x101: craft({ len: 7.4, r: 0.36, nose: 1.3, skin: 'sky', w: { z: -0.4, span: 1.9, root: 0.6, tip: 0.35, sweep: 0.5, turn: 0, n: 2 }, f: { z: 3, span: 0.55, root: 0.5, tip: 0.3, sweep: 0.2, n: 3, turn: Math.PI / 2 }, under: [2.3, 0.3, 1.2] }),
+  tomahawk: craft({ len: 5.6, r: 0.26, nose: 0.6, skin: 'pale', belt: [-1.6], w: { z: -0.1, span: 1.2, root: 0.42, tip: 0.32, sweep: 0.05, turn: 0, n: 2, skin: 'body' }, f: { z: 2.2, span: 0.42, root: 0.4, tip: 0.3, sweep: 0.1 }, under: [1.4, 0.3, 0.6] }),
+  storm: craft({ len: 5.1, r: 0.3, nose: 0.9, skin: 'camo', w: { z: -0.9, span: 1.3, root: 0.6, tip: 0.35, sweep: 0.6, turn: 0, n: 2 }, f: { z: 2, span: 0.5, root: 0.5, tip: 0.4, sweep: 0.15 } }),
+  x22: craft({ len: 11.4, r: 0.46, nose: 2.6, skin: 'pale', belt: [-3.2], w: { z: -0.8, span: 1.1, root: 3.4, tip: 0.6, sweep: 2.6, turn: 0, n: 2 }, f: { z: 4.3, span: 0.9, root: 1.1, tip: 0.6, sweep: 0.5, turn: 0 }, hot: true }),
+  oniks: craft({ len: 8, r: 0.36, nose: 0.5, blunt: 0.55, skin: 'pale', tip: 0.3, w: { z: 0.4, span: 0.5, root: 1.3, tip: 0.5, sweep: 0.8 }, f: { z: 3, span: 0.4, root: 0.7, tip: 0.35, sweep: 0.3 }, hot: true }),
+  flamingo: craft({ len: 11, r: 0.5, nose: 1.6, skin: 'sky', w: { z: -0.4, span: 2.6, root: 0.9, tip: 0.6, sweep: 0.3, turn: 0, n: 2 }, f: { z: 4.6, span: 0.8, root: 0.7, tip: 0.5, sweep: 0.25, turn: Math.PI / 2, n: 3 }, under: [-9, 0.01, 0.01], hot: true }),
+  lancet: craft({ len: 1.7, r: 0.05, nose: 0.12, skin: 'pale', w: { z: -0.45, span: 0.42, root: 0.13, tip: 0.11, sweep: 0.18, th: 0.012 }, f: { z: 0.35, span: 0.36, root: 0.13, tip: 0.11, sweep: 0.16, th: 0.012 } }),
+  hellfire: craft({ len: 1.63, r: 0.09, nose: 0.16, skin: 'body', tip: 0.04, belt: [-0.3], w: { z: -0.25, span: 0.08, root: 0.14, tip: 0.05, sweep: 0.08, th: 0.01 }, f: { z: 0.45, span: 0.13, root: 0.3, tip: 0.2, sweep: 0.1, th: 0.01 }, hot: true }),
+  s13() { mat(); return merge([lathe([[-1.3, 0], [-1.15, 0.05], [-0.7, 0.1], [1.2, 0.1], [1.2, 0]], 10), ...cross(4, 0, 0.9, 0.08, 0.18, 0.32, 0.26, 0.12, 0.01)]); },
+});
 export const paint = () => mat();

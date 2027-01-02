@@ -109,6 +109,9 @@ const ARMS = {
   },
 };
 
+import { more } from './more.js';
+const MORE = more({ side, grip, guard, trig, tube, horn, optic }); Object.assign(ARMS, MORE.ARMS);
+
 /** Собрать модель. Точки прицела, среза и выброса лежат в userData. */
 export function arm(id, M) { const o = ARMS[id](mats(M)), g = group(o.parts); g.userData = { muzzle: o.muzzle, eye: o.eye, port: o.port, flame: o.flame }; return g; }
 
@@ -120,4 +123,4 @@ export const HOLD = {
   shmel: { hip: [0.215, -0.16, -0.22] }, metis: { hip: [0.27, -0.19, -0.28] }, jav: { hip: [0.27, -0.18, -0.26] },
   f1: { cool: 0.9, hip: [0.17, -0.17, -0.36], ads: [0.10, -0.12, -0.34] }, molotov: { cool: 1.1, hip: [0.18, -0.24, -0.42], ads: [0.12, -0.2, -0.4] }, pult: { cool: 0.8, hip: [0.02, -0.2, -0.36], ads: [0, -0.12, -0.3] },
 };
-for (const k in HOLD) HOLD[k].make ??= (M) => arm(k, M);
+Object.assign(HOLD, MORE.HOLD); for (const k in HOLD) HOLD[k].make ??= (M) => arm(k, M);

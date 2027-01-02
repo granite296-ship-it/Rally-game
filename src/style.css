@@ -207,3 +207,8 @@ body.mini #perf { left: calc(180px + var(--sl)); } body.touch.mini #perf { left:
 #atlas header button { min-width: 46px; min-height: 42px; padding: 2px 14px 4px; background: var(--fill); } #atlas #atlasClose { background: var(--accent); color: #fff; font-weight: 700; }
 #atlasMap { flex: 1; min-height: 0; width: 100%; touch-action: none; cursor: crosshair; }
 @media (max-width: 560px) { body.touch #mini { top: calc(112px + var(--st)); } #atlas header { flex-wrap: wrap; } #atlas header span { order: 9; flex-basis: 100%; padding: 0 0 6px; } #atlas h2 { flex: 1; } }
+
+/* сроки дыма и огня у выбранного оружия */
+.own { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 22px; margin-bottom: 4px; } .own h3 { grid-column: 1 / -1; }
+.own label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 10px; font-size: 16px; } .own input { grid-column: 1 / -1; width: 100%; min-height: 36px; margin: 0; } .own output { color: var(--dim); text-align: right; }
+@media (max-width: 720px) { .own { grid-template-columns: 1fr; } }
