@@ -54,10 +54,10 @@ export function stub(D, b, cells) {
 }
 
 /** Осмотреть стены рядом со взрывом. blow — сила волны 0..1 (0 — только осыпание без опоры). */
-export function ruin(D, b, P, r, blow, late) {
-  const p = b.toRest(P), list = [];
-  if (late) { const F = []; for (const el of b.elements) if ((el.kind === 'wall' || el.kind === 'slab') && !el.soft && !el.spine && el.cells.size) { const d = boxDist(el.lo, el.hi, p); if (d < r) F.push([d, el]); } F.sort((a, c) => a[0] - c[0]); D.enqueue(F.map(([d, el], i) => ({ at: D.time + 0.05 + 0.006 * i, run: () => fray(D, b, el, p, P, r) }))); }
-  for (const el of b.elements) if (el.kind === 'wall' && !el.soft && !el.spine && !up(el) && el.cells.size && boxDist(el.lo, el.hi, p) < r) list.push([boxDist(el.lo, el.hi, p), el]);
+export function ruin(D, b, P, r, blow, late, only = null) { // only — осматривать не всё
+  if (b.razing) return; const p = b.toRest(P), list = [];
+  if (late) { const F = []; for (const el of b.elements) if ((el.kind === 'wall' || el.kind === 'slab') && !el.soft && !el.spine && el.cells.size && (!only || only(el))) { const d = boxDist(el.lo, el.hi, p); if (d < r) F.push([d, el]); } F.sort((a, c) => a[0] - c[0]); D.enqueue(F.map(([d, el], i) => ({ at: D.time + 0.05 + 0.006 * i, run: () => fray(D, b, el, p, P, r) }))); }
+  for (const el of b.elements) if (el.kind === 'wall' && !el.soft && !el.spine && !up(el) && el.cells.size && (!only || only(el)) && boxDist(el.lo, el.hi, p) < r) list.push([boxDist(el.lo, el.hi, p), el]);
   list.sort((a, c) => a[0] - c[0]); D.enqueue(list.map(([d, el], i) => ({ at: D.time + 0.004 * i, run: () => judge(D, b, el, p, P, r, blow) })));
 }
 

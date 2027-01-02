@@ -240,7 +240,7 @@ export class Volumes {
   }
 
   /** Шейдеры собираются на экране загрузки: первый взрыв не должен дёрнуть кадр. */
-  warm(r, cam) { const L = [this.flames, this.balls, this.plumes, this.tongues.mesh, this.fx.mesh, this.fx.front]; for (const m of L) m.geometry.instanceCount = 1; r.compile(this.fx.scene, cam); r.render(this.fx.scene, cam); for (const m of L) m.geometry.instanceCount = 0; }
+  warm(r, cam) { const L = [this.flames, this.balls, this.plumes, this.tongues.mesh, this.fx.mesh, this.fx.front]; for (const m of L) m.geometry.instanceCount = 1; r.compile(this.fx.scene, cam); r.render(this.fx.scene, cam); r.compile(this.fx.sparkScene, cam); for (const m of L) m.geometry.instanceCount = 0; }
   /** Сколько ещё больших шаров можно пустить. */
   get room() { return this.most - this.list.length; }
   /** Пожар потушен: столбы отрываются от земли и расходятся. */

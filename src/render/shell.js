@@ -79,6 +79,14 @@ export class Shell {
     this.at = new THREE.InstancedBufferAttribute(A, 16); this.pane = new THREE.PlaneGeometry(1, 1); this.c = this.panes.map((g) => g.c); this.wh = this.panes.map((g) => [g.w, g.h]); this.make = () => { const m = makeBuildingMaterial(tex, { uniforms: () => U }, new THREE.Matrix4(), b.brick); m.defines = { ...m.defines, SHELL: '' }; return m; }; this.brick = b.brick;
   }
 
+  /** Модель для тени: фасады вместе со стёклами. Пустые проёмы пропускали солнце сквозь весь дом, хотя в жизни его гасят перегородки, мебель и шторы. */
+  solid() {
+    if (this.cast) return this.cast; const F = this.geo.far, p = F.attributes.position, n = p.count, A = this.at.array, N = this.panes.length, P = [], I = F.index ? Array.from(F.index.array) : Array.from({ length: n }, (_, i) => i), m = new THREE.Matrix4(), v = new THREE.Vector3();
+    for (let i = 0; i < N; i++) { if (!A[i * 16 + 15]) continue; m.fromArray(A, i * 16); const k = n + P.length / 3; for (const [x, y] of [[-0.53, -0.53], [0.53, -0.53], [0.53, 0.53], [-0.53, 0.53]]) { v.set(x, y, 0).applyMatrix4(m); P.push(v.x, v.y, v.z); } I.push(k, k + 1, k + 2, k, k + 2, k + 3, k, k + 2, k + 1, k, k + 3, k + 2); }
+    const a = new Float32Array(n * 3 + P.length); for (let i = 0; i < n; i++) { a[i * 3] = p.getX(i); a[i * 3 + 1] = p.getY(i); a[i * 3 + 2] = p.getZ(i); } a.set(P, n * 3);
+    const g = this.cast = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(a, 3)); g.setIndex(I); g.boundingSphere = F.boundingSphere; return g;
+  }
+
   /** Дальние целые дома этого чертежа — одной отрисовкой, стёкла вместе с ними. */
   crowd(scene, stands) {
     const A = this.at.array, N = this.panes.length, P = [], U = [], C = [], O = [], I = [], v = new THREE.Vector3(), m = new THREE.Matrix4(), q = new THREE.Vector3();
@@ -93,7 +101,7 @@ export class Shell {
     const M = new THREE.Matrix4().makeRotationY(yaw).setPosition(...pos), put = (m) => { m.matrixAutoUpdate = false; m.matrix.copy(M); m.matrixWorld.copy(M); m.matrixWorldAutoUpdate = false; scene.add(m); return m; };
     const near = put(new THREE.Mesh(this.geo.near, this.mat)), far = put(new THREE.Mesh(this.geo.far, this.mat)); near.receiveShadow = far.receiveShadow = true;
     // тень всегда от упрощённой модели: она рисуется только в карту теней, в кадре — ничего
-    const sg = share(this.geo.far), dark = put(new THREE.Mesh(sg, SHADE)); dark.castShadow = true; dark.customDepthMaterial = CAST; dark.layers.enable(LIT); dark.onBeforeRender = () => { sg.drawRange.count = 0; }; dark.onBeforeShadow = () => { sg.drawRange.count = Infinity; };
+    const sg = share(this.solid()), dark = put(new THREE.Mesh(sg, SHADE)); dark.castShadow = true; dark.customDepthMaterial = CAST; dark.layers.enable(LIT); dark.onBeforeRender = () => { sg.drawRange.count = 0; }; dark.onBeforeShadow = () => { sg.drawRange.count = Infinity; };
     const g = share(this.pane), br = new THREE.InstancedBufferAttribute(new Float32Array(this.panes.length), 1); g.setAttribute('aBroke', br); const win = new THREE.InstancedMesh(g, this.glass, 0); win.instanceMatrix = this.at; win.count = this.panes.length; put(win);
     return new Stand(near, far, win, br, dark);
   }

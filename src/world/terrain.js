@@ -84,7 +84,7 @@ export class Terrain {
       T.mesh = new THREE.Mesh(g, this.material); T.mesh.receiveShadow = true; T.mesh.layers.enable(3); this.scene.add(T.mesh); this.mask.image.data[k] = 255; this.mask.needsUpdate = true;
     }
     const g = T.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, D = g.attributes.aDirt.array, Q = this.heap?.tiles.size ? this.heap : null, A = g.attributes.aHeap.array, S = n + 2, Y = new Float32Array(S * S); let heaped = false;
-    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const gi = clamp(i0 + i - 1, 0, W - 1), gj = clamp(j0 + j - 1, 0, H - 1), o = gj * W + gi, m = Q ? Q.amount(o) : 0; Y[j * S + i] = Q ? Q.face(o) : h[o]; if (i && j && i <= n && j <= n) { const p = (j - 1) * n + i - 1; A[p * 3] = Math.min(1, m / 0.3); A[p * 3 + 1] = m > 0.006 ? Q.brick(o) : 0; A[p * 3 + 2] = m > 0.006 ? this.hard[o] : 0.5; if (m > 0.2) heaped = true; } }
+    for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const gi = clamp(i0 + i - 1, 0, W - 1), gj = clamp(j0 + j - 1, 0, H - 1), o = gj * W + gi, m = Q ? Q.amount(o) : 0; Y[j * S + i] = Q ? Q.face(o) : h[o]; if (i && j && i <= n && j <= n) { const p = (j - 1) * n + i - 1; A[p * 3] = Math.min(1, m / 0.3); A[p * 3 + 1] = m > 0.006 ? Q.brick(o) : 0; A[p * 3 + 2] = m > 0.006 ? (this.hard[o] && !Q.razed(o) ? 1 : 0) : 0.5; if (m > 0.2) heaped = true; } }
     const at = (i, j) => Y[(j - j0 + 1) * S + i - i0 + 1]; T.mesh.castShadow = heaped;
     for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) {
       const p = j * n + i, gi = i0 + i, gj = j0 + j, y = at(gi, gj), dx = (at(gi + 1, gj) - at(gi - 1, gj)) / (2 * STEP), dz = (at(gi, gj + 1) - at(gi, gj - 1)) / (2 * STEP), l = Math.hypot(dx, 1, dz);

@@ -88,6 +88,9 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         // у кромки излома отделка отбита — видно тело стены
         if (vKind > 3.4 && li != 3 && li != 4 && vEdge < .02 + .34*max(0., n2(pu*3.1)*.6 + n2(pu*11. + 3.)*.4 - .36)) { lay = 4.; li = 4; tint = vec3(.95,.88,.82); grime = 1.; } // под отбитой штукатуркой кладка
         else if (vKind > 2.5 && vKind < 3.4 && vEdge < .012 + .10*max(0., fine - .42)) { lay = 1.; li = 1; tint = vec3(1.); }
+        else if (li == 10 && dmg.g > .02 && dmg.g + (n2(pu*.9 + 4.) - .5)*.34 + (n2(pu*4.7) - .5)*.13 + (n2(pu*23.) - .5)*.035 > .27) { // рубероид сорвало: голая стяжка, край рваный, кое-где остались клочья на мастике
+          float q = dmg.g + (n2(pu*.9 + 4.) - .5)*.34 + (n2(pu*4.7) - .5)*.13 + (n2(pu*23.) - .5)*.035 - .27, pk = pocks(pu, hurt), tar = smoothstep(.60, .70, n2(pu*2.6 + 11.)*.7 + n2(pu*13.)*.3)*(1. - smoothstep(.1, .5, q));
+          raw = .6; lay = pk > .004 ? 1. : 0.; li = int(lay); tint = mix(vec3(.84,.82,.78), vec3(.20,.19,.18), tar*.8); lip = mix(.45, 1., smoothstep(0., .035, q)); grime = .5; if (pk > 0.) gPit = -.02*smoothstep(0., .05, pk); }
         else if ((dmg.g > .015 || hurt.z > .02) && li != 1 && li != 19) {
           float q = skin || cloth || dmg.g < .015 ? -1. : chips(pu, inner ? min(dmg.g, .56) : dmg.g); float pk = pocks(pu, hurt + (skin || cloth ? dmg.g*vec3(0., 3., 22.) : vec3(0.))); q = max(q, pk); float fq = fwidth(q) + 1e-5;
           raw = smoothstep(-fq, fq, q);
@@ -301,6 +304,13 @@ export class BuildingView {
     this.crude.delete(obj); if (h) { this.batch.drop(h); this.bodyIds.delete(obj); this.loose.delete(obj); }
   }
 
+  /** Отдать модель стены или предмета тому, кто будет двигать её сам (falls.js): { h, m — где она сейчас }. */
+  take(o) {
+    const own = this.elIds.has(o), ids = own ? this.elIds : this.bodyIds, h = ids.get(o); if (!h) { if (own || o.cells) this.volume.changed(o); return null; }
+    ids.delete(o); this.crude.delete(o); this.loose.delete(o); if (own) this.volume.changed(o); this.batch.reach(h, 1e9); this.batch.stir(h); const m = own ? this.matrix : new THREE.Matrix4(); if (!own) { const t = o.body.translation(), q = o.body.rotation(); m.compose(this.v.set(t.x, t.y, t.z), this.q.set(q.x, q.y, q.z, q.w), this.one); }
+    return { h, m };
+  }
+
   /** Обновить матрицы движущихся тел. Возвращает true, если что-то сдвинулось. */
   sync() {
     let moved = false;
@@ -339,7 +349,7 @@ export class BuildingView {
   dropTeeth(g) { const M = this.glass; M.setMatrixAt(g.index, this.m4.makeScale(0, 0, 0)); M.instanceMatrix.needsUpdate = true; }
 
   dispose(scene) {
-    this.batch.dispose(); this.material.dispose(); for (const m of this.signs || []) scene.remove(m);
+    this.gone = true;     this.batch.dispose(); this.material.dispose(); for (const m of this.signs || []) scene.remove(m);
     scene.remove(this.glass); this.glass.geometry.dispose(); this.glass.dispose();
     this.glass.material.dispose();
     this.volume.tex.dispose(); this.volume.sootTex.dispose();

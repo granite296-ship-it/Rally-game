@@ -99,9 +99,6 @@ export class Environment {
           vec4 gA, gN; float gWet; vec2 gP, gDx, gDy; bool gNear = false; int gSide = 0; const vec2 wetT = vec2(.475,.445);
           vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
           void pick(out vec4 a, out vec4 n, float k, float id, float e){ vec3 p=vec3(gP*k,id); if (gNear) { a=textureGrad(uAlbedo,p,gDx*k,gDy*k); n=textureGrad(uNormal,p,gDx*k,gDy*k); } else { a=texture(uAlbedo,p); n=texture(uNormal,p); } a.rgb=even(a.rgb*a.rgb,p,e); }
-          // камни: xy — наклон грани, z — номер, w — расстояние до щели
-          vec3 hs(vec2 p){ vec3 q = fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)); q += dot(q,q.yxz+33.33); return fract((q.xxy+q.yzz)*q.zyx); }
-          vec4 stones(vec2 p, float px){ if (px > 1.6) return vec4(.5,.5,.5,1.); vec2 i = floor(p), f = p-i; float a = 9., b = 9.; vec3 w = vec3(.5); for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) { vec2 g = vec2(x,y); vec3 h = hs(i+g); vec2 d = g+.12+h.xy*.76-f; float ang = h.z*6.283, c = cos(ang), s = sin(ang); d = vec2(d.x*c-d.y*s, (d.x*s+d.y*c)*1.35); float l = max(abs(d.x)+abs(d.y)*.45, abs(d.y)+abs(d.x)*.35); if (l<a) { b = a; a = l; w = h; } else if (l<b) b = l; } return vec4(w, b-a); }
           // стык двух покрытий идёт по рельефу: что выше, то и видно
           void lay(inout vec4 a, inout vec4 n, float k, float id, float w){ if (w<.003) return; vec4 q, m; pick(q,m,k,id,.8); w=clamp(w+(m.a-n.a)*2.4*w*(1.-w),0.,1.); a=mix(a,q,w); n=mix(n,m,w); }`)
         .replace('#include <map_fragment>', `
@@ -131,11 +128,12 @@ export class Environment {
           gA.rgb *= mix(.80, 1.35, smoothstep(.44,.62,mz)); 
           lay(gA, gN, ${sc('ASPHALT')}, as);
           lay(gA, gN, ${sc('CONCRETE')}, pv);
-          if (hp > .003) { vec4 q, m; pick(q,m,${sc('RUBBLE')}*1.6,.6); // завал: камни двух размеров, у каждого свой цвет и свой наклон, между ними тёмные щели
-            float br = clamp(vH.y*1.25-.1+(mz-.53),0.,1.), px = length(gNear ? gDx : dFdx(vW)) + length(gNear ? gDy : dFdy(vW)), tone = mix(.62,1.25,clamp(dot(q.rgb,vec3(.3,.6,.1))*1.7,0.,1.)); vec2 gw = gP+(q.rg-.3)*.05; vec4 S = stones(gw*7.4, px*7.4), s2 = stones(gw*23.+7.3, px*23.); float big = step(.58, S.z);
-            vec4 T = mix(s2, S, big); float lid = T.z, kind = fract(lid*7.31+T.x*3.7), v = fract(lid*13.7+T.y*5.1); vec3 st = kind < br*.62 ? mix(vec3(.17,.068,.045), vec3(.30,.13,.085), v) : kind > .9 ? vec3(.44,.42,.38)*mix(.8,1.,v) : mix(vec3(.115,.108,.098), vec3(.30,.285,.255), v);
-            float gap = smoothstep(.0,.22,T.w), far = smoothstep(.02,.09,px), grit = clamp(smoothstep(.50,.66,texture(uAlbedo,vec3(gP.yx*.83+.4,${L.RUBBLE}.),2.).g+(nz-.6)*.5)+.25,0.,1.)*(big>.5 ? .55 : .9); st = mix(st, mix(vec3(.25,.235,.21),vec3(.24,.16,.125),br*.55)*mix(.7,1.2,nz), grit); gap = mix(gap, 1., grit*.6); // мелочь и пыль засыпали половину камней
-            q.rgb = mix(st*mix(.26,1.,gap), mix(vec3(.19,.178,.16),vec3(.21,.11,.078),br*.6), far)*tone*mix(.8,1.06,smoothstep(.4,.66,m2)); m.xy = mix(m.xy, .5+(T.xy-.5)*.62, .62*(1.-far)*gap*(1.-grit*.5)); m.a = mix(.25,.75,gap);
+          if (hp > .003) { vec4 q, m, q2, m2n, q3; pick(q,m,${sc('RUBBLE')},.5); // завал: снимок битого бетона в трёх размерах — под ногами щебень, издали видны глыбы
+            vec2 hx = gNear ? gDx : dFdx(vW), hy = gNear ? gDy : dFdy(vW); const mat2 R2 = mat2(.8,.6,-.6,.8); float k2 = ${(1 / 7.9).toFixed(4)}, k3 = ${(1 / 23).toFixed(4)}; vec3 u2 = vec3(R2*gP*k2,${L.RUBBLE}.), u3 = vec3(R2*(R2*gP)*k3+.37,${L.RUBBLE}.);
+            q2 = textureGrad(uAlbedo,u2,R2*hx*k2,R2*hy*k2); m2n = textureGrad(uNormal,u2,R2*hx*k2,R2*hy*k2); q3 = textureGrad(uAlbedo,u3,hx*k3,hy*k3); q2.rgb *= q2.rgb; q3.rgb *= q3.rgb;
+            float br = clamp(vH.y*1.25-.1+(mz-.53),0.,1.), l2 = dot(q2.rgb,vec3(.3,.6,.1))/.29, l3 = dot(q3.rgb,vec3(.3,.6,.1))/.29, l1 = dot(q.rgb,vec3(.3,.6,.1))/.29, red = br*smoothstep(.34,.62,fract(l2*2.3+l3*1.7+l1*.35)); // часть глыб — кирпич
+            vec3 st = q.rgb*mix(.42,1.5,clamp(l2*.62,0.,1.))*mix(.62,1.3,clamp(l3*.6,0.,1.))*vec3(.90,.94,.93); st = mix(st, st*vec3(1.18,.56,.40), red*.85); float gap = smoothstep(.16,.46,m.a)*smoothstep(.12,.42,m2n.a); st *= mix(.30,1.,gap);
+            q.rgb = st; q.a = max(q.a,.86); vec2 mn = transpose(R2)*(m2n.xy-.5); m.xy = .5 + (m.xy-.5)*1.15 + mn*1.25; m.a = mix(m.a,m2n.a,.4);
             float w = clamp(hp+(m.a-gN.a)*2.4*hp*(1.-hp),0.,1.); gA = mix(gA,q,w); gN = mix(gN,m,w); pv *= 1.-hp; as *= 1.-hp; }
           vec2 tl = abs(fract(vW/1.0)-.5); float jt = smoothstep(.488,.497,max(tl.x,tl.y))*pv; gA.rgb *= 1.-.55*jt;
           float hard = max(as,pv); gA.rgb *= mix(1., mix(.72,1.12,smoothstep(.45,.61,m2)), hard);

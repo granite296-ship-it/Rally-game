@@ -559,6 +559,12 @@ export class Building {
   }
 
   /** Полностью убрать ячейки (стали пылью/щебнем). */
+  /** Стены больше нет целиком: то же, что destroy, но без перебора связей каждого куска. */
+  wipe(el) {
+    const keep = []; for (const c of el.cells) { if (c.cluster) { keep.push(c); continue; } c.dead = true; c.nb.length = 0; }
+    el.cells.clear(); for (const c of keep) { el.cells.add(c); c.nb = c.nb.filter((w) => !(w.a === c ? w.b : w.a).dead); }
+    for (const J of el.joints) for (const w of J.pts) { const c = J.a === el ? w.ca : w.cb; if (!c || c.dead) w.ok = false; } if (!keep.length) for (const d of el.decor) d.cells = [];
+  }
   destroy(cells) {
     for (const c of cells) {
       c.dead = true;

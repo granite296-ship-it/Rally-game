@@ -22,6 +22,8 @@ import { LightVolume } from './render/LightVolume.js';
 import { Particles, bakePuffs } from './render/particles.js';
 import { Rubble } from './render/rubble.js';
 import { Post } from './render/post.js';
+import { Falls } from './render/falls.js';
+import { Scree } from './render/scree.js';
 import { Heap } from './world/heap.js';
 import { Environment } from './world/environment.js';
 import { DestructionWorld } from './destruction/DestructionWorld.js';
@@ -127,7 +129,7 @@ class Game {
     this.guard(r);
     await say('Компилирую шейдеры');
     this.player.update(0.001); this.rpg.update(0.001, 0.001);
-    r.setRenderTarget(this.post.composer.renderTarget1); r.compile(this.scene, this.camera); this.vol.warm(r, this.camera); r.setRenderTarget(null); // и то, чего ещё нет в кадре: иначе первая искра подвесит игру
+    const dry = this.dry(); this.scene.add(dry); r.setRenderTarget(this.post.composer.renderTarget1); r.compile(this.scene, this.camera); this.vol.warm(r, this.camera); r.setRenderTarget(null); this.scene.remove(dry); // и то, чего ещё нет в кадре: иначе первая искра подвесит игру
     this.frame(1 / 60, true);
     this.settle();
     await say(eased ? 'В прошлый раз телефону не хватило памяти, поэтому графика снижена на ступень. Вернуть её можно в настройках.' : '');
@@ -158,7 +160,7 @@ class Game {
     this.busy = true;
     await say('Отстраиваю дома');
     this.D.reset();
-    this.rubble.clear(); this.shards.clear(); this.fire.clear(); this.fx.clear(); this.vol.clear(); this.rpg.clear(); this.peels.clear(); this.wells.clear(); this.strike.clear(); this.charges.clear(); this.guns.clear(); HITS.clear(); BURNS.clear(); this.drone.stop(false); this.rpg.mags = {}; this.after.clear(); this.hold = this.chores.length = 0;
+    this.rubble.clear(); this.shards.clear(); this.fire.clear(); this.fx.clear(); this.vol.clear(); this.rpg.clear(); this.peels.clear(); this.wells.clear(); this.strike.clear(); this.charges.clear(); this.guns.clear(); HITS.clear(); BURNS.clear(); this.drone.stop(false); this.rpg.mags = {}; this.after.clear(); this.falls.clear(); this.scree.clear(); this.hold = this.chores.length = 0;
     this.env.reset();
     await this.build(); this.settle();
     say('');
@@ -178,14 +180,33 @@ class Game {
   /** Завал: насыпь из того, что раскрошилось. Поверхность усыпана обломками плит, кирпичом и прутьями. */
   pile() {
     const H = this.heap = new Heap(this.env.land, { world: this.world, R: RAPIER, D: this.D }), { STEP, CELLS, TX, X0, Z0 } = this.env.land.grid, T = STEP * CELLS, top = (x, z) => this.env.height(x, z);
+    const fine = clamp(this.settings.v.debris ?? 1, 0, 3); this.scree = new Scree({ scene: this.scene, tex: this.tex, heap: H, top, most: [2600, 4200, 6000, 8000][fine], thick: [56, 84, 100, 120][fine] });
     H.least = 2.2; // одна граната горы не насыплет
     H.onPour = ({ x, z, vol, brick, r }) => { this.rubble.dress(x, z, r, vol, brick, top); if (!this.mowAt || this.time > this.mowAt) { this.mowAt = this.time + 0.25; if (!this.env.inHouse(x, z)) this.env.mow(x, z, 1.6); } };
+    this.falls = new Falls({ views: this.views, top, onLand: ({ p, v, prop, big, obj }) => { // долетело до кучи: кусок лежит там, где упал, а пыль и крошка — не от каждого
+      this.bits(p, obj, prop);
+      if (prop || R1() < 0.35 || this.time < (this.landAt || 0)) return; this.landAt = this.time + 0.022; const c = MOOD.season === 2 ? [0.5, 0.49, 0.47] : [0.42, 0.40, 0.37];
+      this.fx.dust(p[0], p[1] + 0.3, p[2], rr(-1, 1), 1.2, rr(-1, 1), clamp(big * 0.9, 0.6, 2.4), c, true); this.rubble.burst({ pos: [p[0], p[1] + 0.3, p[2]], vel: [0, v * 0.16, 0], spread: big * 0.6, count: 9, kind: R1() < 0.7 ? 'concrete' : 'brick', size: 0.13, fan: 2 + v * 0.16 });
+      if (this.time > (this.thudAt || 0)) { this.thudAt = this.time + rr(0.05, 0.16); this.audio.impact(p, 5000 + 2600 * v * big, 'concrete'); const d = this.camera.position.distanceTo(this.v3.set(...p)); this.player?.shake(clamp(0.16 * (1 - d / 70), 0, 0.16), 0.4); }
+    } });
+    H.onRisen = ({ list, brick, hi }) => { // поверхность горы: битые плиты, кирпич, прутья
+      const n = Math.min(list.length, 90 + Math.round(clamp(list.length * STEP * STEP / 2.2, 20, 640) * (0.5 + 0.5 * clamp(hi / 3, 0, 1)))); for (let i = 0; i < n; i += 4) this.chores.push(() => { for (let k = 0; k < 4; k++) { const o = list[(R1() * list.length) | 0][0], x = X0 + (o % this.heap.W) * STEP, z = Z0 + Math.floor(o / this.heap.W) * STEP; this.rubble.dress(x, z, 1.4, 0.4, brick, top); } });
+    };
     H.onShelf = ({ x, y, z, vol, brick, r }) => this.rubble.dress(x, z, Math.min(r, 0.9), vol, brick, () => y); H.onCollapse = (el, s) => this.D.giveWay(el, [s.x, s.y, s.z]);
     H.onSlide = (x, y, z, brick) => { if (this.time < (this.slideAt || 0)) return; this.slideAt = this.time + 0.035; this.rubble.burst({ pos: [x, y, z], vel: [0, -0.5, 0], spread: 0.9, count: 5, kind: brick > 0.5 ? 'brick' : 'concrete', size: 0.09, fan: 0.8 }); }; // ручей боя через край пролома
     H.onGrow = (k) => { // квадрат подрос: мелочь выносим наверх, засыпанное забываем, игрока поднимаем
-      const x = X0 + ((k % TX) + 0.5) * T, z = Z0 + (Math.floor(k / TX) + 0.5) * T, P = this.player; this.D.ride(x, z, T / 2, (a, b) => this.env.land.lifted(k, a, b), top); this.rubble.float(x, z, T / 2, top); this.D.swallow(x, z, T / 2, top); this.shadowDirty = true;
+      const x = X0 + ((k % TX) + 0.5) * T, z = Z0 + (Math.floor(k / TX) + 0.5) * T, P = this.player; this.D.ride(x, z, T / 2, (a, b) => this.env.land.lifted(k, a, b), top); this.rubble.float(x, z, T / 2, top); this.D.swallow(x, z, T / 2, top); this.scree.tile(k); this.shadowDirty = true;
       if (P && Math.abs(P.pos.x - x) < T && Math.abs(P.pos.z - z) < T) { const y = top(P.pos.x, P.pos.z); if (P.pos.y < y && P.pos.y > y - 2.2) P.pos.y = y; }
     };
+  }
+
+  /** Во что превратилась упавшая панель: ни одна не пропадает, пока её не засыплет. */
+  bits(p, el, prop) {
+    const S = this.scree; if (prop) { if (R1() < 0.5) S.land(p[0], p[2], { g: 'wood', s: 1, side: L.WOOD, tint: [0.9, 0.9, 0.9] }); return; } if (el.soft && !el.reinf && el.t < 0.05) return;
+    const area = el.w * el.h, n = clamp(Math.round(area / 5), 1, 3), s = clamp(Math.sqrt(area / n) * 0.62, 0.5, 2.3), x = p[0], z = p[2];
+    if (!el.reinf && el.kind === 'wall') { S.land(x, z, { g: 'wall', s, side: L.SILICATE, tint: [1, 1, 1], n }); return; }
+    const r = R1(), side = el.kind === 'slab' ? (r < 0.45 ? L.PARQUET : r < 0.75 ? L.WHITEWASH : L.CONCRETE) : el.outer ? (r < 0.6 ? L.CONCRETE : L.MOSAIC) : r < 0.35 ? L.WALLPAPER_A : r < 0.7 ? L.WALLPAPER_B : L.WHITEWASH;
+    S.land(x, z, { g: 'panel', s, h: clamp(el.t, 0.1, 0.26), side, tint: side === L.WHITEWASH ? [0.74, 0.72, 0.66] : [0.95, 0.95, 0.95], n });
   }
 
   /** Связь разрушений с картинкой и звуком. */
@@ -195,9 +216,12 @@ class Game {
     return {
       elementChanged: (el) => V(el.building).element(el),
       slump: (p, r, h) => { // подъезд сложился: светлая бетонная пыль вырастает выше крыши и долго стоит
+        BURNS.dust(p[0], 5, p[2], clamp(r * 1.3 + h * 0.35, 12, 34));
         const T = this.vol, c = MOOD.season === 2 ? [0.5, 0.49, 0.47] : [0.37, 0.35, 0.32], n = clamp(Math.round(r / 3.5), 2, 6); for (let i = 0; i < n; i++) { const a = R1() * 6.28, q = (i / n) * r; T.ball(p[0] + Math.cos(a) * q, p[1] + h * (0.1 + 0.16 * i), p[2] + Math.sin(a) * q, { wait: 0.5 + i * 0.4, R: clamp(r * 0.75, 4, 15) * rr(0.8, 1.15), life: rr(16, 26) * clamp(0.6 + T.linger / 50, 0.7, 2.4), rise: rr(1.6, 4), hot: 0, grow: 0.9, lag: 0.3, c, fine: 2.8, dens: 0.9, roll: 1.2, squash: 0.8, floor: -0.2, top: h * 1.6 }); }
         for (let i = 0; i < 26; i++) { const a = R1() * 6.28, s = rr(8, 26); this.fx.add(p[0] + Math.cos(a) * 3, rr(0.3, 2), p[2] + Math.sin(a) * 3, Math.cos(a) * s, rr(0.2, 2), Math.sin(a) * s, { wait: rr(1, 2.6), life: rr(8, 18), s0: 1.2, s1: rr(4, 8), c: [c[0] * 0.85, c[1] * 0.85, c[2] * 0.85], a: rr(0.22, 0.4), drag: 1.3, lift: 0.03, swirl: 1.2, jet: 0.6 }); }
       },
+      // обвал целиком: стены летят своими моделями, гора под домом растёт сразу по всему следу
+      fall: (o) => this.falls?.add(o), mound: (o) => this.heap?.mound(o),
       stirred: (k) => { const v = V(k.building); if (v?.bodyIds.has(k)) v.loose.add(k); },
       soot: (b, q, r, k) => { const v = V(b); if (v) { this.chores.push(() => v.volume.burn(q, r, k, 0)); this.chores.push(() => v.volume.burn(q, r * 0.8, 0.35 + 0.45 * k, 1)); } },
       clusterMesh: (k) => V(k.building).cluster(k),
@@ -420,7 +444,7 @@ class Game {
       const q = b.toRest(P), r = B.soot * k; this.chores.push(() => { v.volume.burn(q, r * 1.15, 1, 1); for (let i = 1; i < 5; i++) v.volume.burn([q[0] + rr(-0.3, 0.3) * r, q[1] + i * 0.55 * r, q[2]], r * (0.95 - i * 0.13), 0.95 - i * 0.16, 0); }); }
     this.chores.push(() => Q.scorch(...P, B.soot * k * 1.1, 0.25 + B.fire * 0.7));
     burst(null);
-    const wall = this.city.blast(P, Math.max(o.R + 0.5, o.panels, o.raze || 0, Math.min(B.bomb ? 20 : 12, o.decor * 5)), o.glass, (b) => { burst(b); burn(b, this.views.get(b)); sear(b, this.views.get(b)); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); if (shards) this.chores.push(() => this.riddle(P, shards, b)); }, 1.6);
+    const wall = this.city.blast(P, Math.max(o.R + 0.5, o.panels, o.raze > 11 ? o.raze + 12 : o.raze || 0, Math.min(B.bomb ? 20 : 12, o.decor * 5)), o.glass, (b) => { burst(b); if (o.raze) D.after(0.4, () => D.collapse.tear(b)); burn(b, this.views.get(b)); sear(b, this.views.get(b)); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); if (shards) this.chores.push(() => this.riddle(P, shards, b)); }, 1.6);
     if (o.glass > 12) this.env.quarter.shake(o.glass, p, (t, f) => D.after(t, f));
     if (!B.bomb && B.fx >= 0.5 && B.rays >= 30 && this.strike.comets.length < 20) for (let i = 0, m = Math.round(3 * k); i < m; i++) this.strike.comet(this.v3.set(p.x + n.x * 0.3, Math.max(0.3, p.y + n.y * 0.3), p.z + n.z * 0.3), 0.55, rr(7, 17), n); // дымящие куски летят по дугам
     const rays = Math.round(B.rays * Math.min(2, k) * (earth ? 1.5 : 1)), at = p.clone(), N = { x: n.x, y: n.y, z: n.z }; if (earth) at.y += 0.5; for (let left = rays; left > 0; left -= 24) this.chores.push(() => this.shrapnel(at, N, Math.min(24, left), (earth || B.bomb ? 20 : 11) * k));
@@ -428,7 +452,7 @@ class Game {
     if (far) for (let i = Math.round(clamp(26 * B.R * k, 14, 90)); i > 0; i--) { const s = rr(0.03, 0.16), v = rr(2, 8), q = rr(0.35, 0.6); Q.emit('concrete', far.p[0] + far.n[0] * 0.2, far.p[1] + rr(-0.5, 0.5), far.p[2] + far.n[2] * 0.2, far.n[0] * v + rr(-2.5, 2.5), rr(-1, 4), far.n[2] * v + rr(-2.5, 2.5), s, s * rr(0.5, 1), s, [q, q * 0.96, q * 0.9]); }
     this.chores.push(() => this.shards.blow(P, clamp(1.6 * o.push ** 0.5, 1.2, 6)));
     if (B.bomb) this.litter(p, k); if (shards) { HITS.add(p.x, p.y, p.z, shards); this.chores.push(() => this.riddle(P, shards)); }
-    const stir = () => this.heap.stir(p.x, p.z, 9 * Math.max(1, k)); stir(); for (const t of [1.1, 3, 7]) D.after(t, stir); if (p.y < 4) this.heap.dig(p.x, p.z, 1.1 * B.yard ** 0.6 * k, 0.6 * B.yard ** 0.6 * k); this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9), () => this.felt(P, B.scar * k)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
+    const stir = () => this.heap.stir(p.x, p.z, 9 * Math.max(1, k)); stir(); for (const t of [1.1, 3, 7]) D.after(t, stir); if (p.y < 4) { const r = 1.1 * B.yard ** 0.6 * k; this.scree.blast(p.x, p.y, p.z, r * 1.3, (x, y, z, s) => this.rubble.burst({ pos: [x, y, z], vel: [(x - p.x) * 2.2, 5 + 4 * R1(), (z - p.z) * 2.2], spread: s * 0.3, count: 5, kind: 'concrete', size: 0.1 + s * 0.07, fan: 3 })); this.heap.dig(p.x, p.z, r, 0.6 * B.yard ** 0.6 * k); } this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9), () => this.felt(P, B.scar * k)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
     Q.unsettle(p.x, p.y, p.z, 4.5 * k, 5 * k);
     this.audio.explosion(P, B.yard * k);
     this.fire.blast(P, B.fireR * k, B.fire, B.bomb ? undefined : { n: Math.ceil(B.fire * 6) }); if (B.bomb) this.fire.embers(P, (B.fog ? 11 : 6.5) * k, (2 + 12 * B.fire) * Math.min(1.6, k)); if (hit && !B.bomb && B.yard > 0.5 && B.fire > 0.1 && R1() < 0.35 + B.yard * 0.3) { const m = Math.abs(n.y) < 0.5 ? [-n.x, 0, -n.z] : aim; D.after(0.25, () => this.fire.lodge(P, m, B.yard * k, Math.ceil(B.fire * 4))); } if (B.yard * k > 0.5 && this.env.inHouse(p.x, p.z)) D.after(0.09, () => this.chores.push(() => this.fire.spurt(P, B.yard * k, B.fire))), D.after(0.7, () => this.chores.push(() => this.fire.seep(P, B.bomb ? 2.4 * k : k)));
@@ -651,6 +675,12 @@ class Game {
     this.touch?.applySettings(v);
   }
 
+  /** Скамейки, столбы и машины, пока стоят, рисуются пачкой, а сорванные — поодиночке, и это другой шейдер. Собираем его заранее: в бою каждый такой стоил телефону заметной остановки. */
+  dry() {
+    const G = new THREE.Group(), seen = new Set(), add = (g, m) => { for (const q of [].concat(m)) { if (!q || seen.has(q)) continue; seen.add(q); const o = new THREE.Mesh(g, q); o.castShadow = o.receiveShadow = true; o.frustumCulled = false; G.add(o); } };
+    for (const o of this.env.street.items) for (const [g, m] of [...o.mesh, ...(o.extras || [])]) add(g, m); for (const [g, m] of this.env.cars.lone()) add(g, m); return G;
+  }
+
   /** Сколько счёта позволено процессору при текущей нагрузке. */
   relief() {
     const e = this.gov.ease, d = DEBRIS[this.settings.v.debris], k = [1, 0.7, 0.5, 0.35][e];
@@ -732,7 +762,7 @@ class Game {
       if (was.distanceToSquared(P.pos) > 1e-5) { if (was.distanceToSquared(P.pos) < 4) this.throughGlass({ x: was.x, y: was.y + up, z: was.z }, { x: P.pos.x, y: P.pos.y + up, z: P.pos.z }, 0.2); was.copy(P.pos); }
     }
     for (const t = performance.now(); this.chores.length && performance.now() - t < (this.chores.length > 60 ? 3.5 : 2);) this.chores.shift()(); // мелкие последствия взрыва разносим по кадрам
-    if (sim > 0) { this.after.update(sim); this.storm *= Math.exp(-sim * 3); if (this.env.land.update()) this.shadowDirty = true; this.heap.update(sim); }
+    if (sim > 0) { this.after.update(sim); this.storm *= Math.exp(-sim * 3); if (this.env.land.update()) this.shadowDirty = true; this.heap.update(sim); if (this.falls.update(sim)) this.shadowDirty = true; }
     this.drone.update(dt, sim); this.strike.update(sim, this.playing && rpg.tool === 'laser'); this.charges.update(sim); this.guns.update(sim); this.peels.update(sim); this.wells.update(sim); this.strands.update(this.D.hangs);
     if (this.intro && !this.demo) this.fly(now);
     rpg.aim = lerp(rpg.aim, this.aimHeld && this.playing && rpg.tool !== 'fpv' && !(rpg.weapon.gun && rpg.refilling) ? 1 : 0, 1 - Math.exp(-dt * 13));

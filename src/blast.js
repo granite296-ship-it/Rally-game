@@ -59,11 +59,11 @@ export const scaled = (B, k) => {
   o.glass = Math.min(200, o.glass); return o;
 };
 
-const ROWS = [[100, 'b250'], [200, 'b500'], [450, 'b1000'], [676, 'b1500'], [1400, 'b3000']], CAP = { core: 12, R: 19, panels: 34, glass: 200, wave: 44, rays: 300, raze: 44, yard: 13, fireR: 26 }, NIL = { flat: 1 }, lerp = (a, b, t) => a + (b - a) * t;
+const ROWS = [[100, 'b250'], [200, 'b500'], [450, 'b1000'], [676, 'b1500'], [1400, 'b3000']], CAP = { core: 12, R: 19, panels: 34, glass: 200, wave: 44, rays: 300, raze: 70, yard: 13, fireR: 26 }, NIL = { flat: 1 }, lerp = (a, b, t) => a + (b - a) * t;
 /** Строка таблицы для боеприпаса с kg взрывчатки, которого в ней нет: между соседними массами — плавно, дальше края — по закону кубического корня. isk — рвётся внутри, как «Искандер». */
 export function rated(kg, isk = false) {
   const id = `${isk ? 'i' : 'm'}${kg}`; if (BLAST[id]) return id; const at = (A, B, t) => { const o = {}; for (const k in A) o[k] = typeof A[k] === 'object' ? at(A[k], B[k] || {}, t) : A[k] + ((B[k] ?? NIL[k] ?? 0) - A[k]) * t; for (const k in B) if (!(k in A)) o[k] = typeof B[k] === 'object' ? at({}, B[k], t) : lerp(NIL[k] ?? 0, B[k], t); return o; };
-  const grow = (A, f) => { const o = {}; for (const k in A) o[k] = typeof A[k] === 'object' ? grow(A[k], f) : k === 'own' || k === 'fx' || k === 'flat' || k === 'lift' || k === 'fire' ? A[k] : Math.min(CAP[k] ?? 1e9, A[k] * (k === 'frags' ? f ** 3 : f)); return o; };
+  const grow = (A, f) => { const o = {}; for (const k in A) o[k] = typeof A[k] === 'object' ? grow(A[k], f) : k === 'own' || k === 'fx' || k === 'flat' || k === 'lift' || k === 'fire' ? A[k] : Math.min(CAP[k] ?? 1e9, A[k] * (k === 'frags' ? f ** 3 : k === 'raze' && f > 1 ? f ** 3.2 : f)); return o; };
   const last = ROWS.at(-1); let B; if (isk) B = grow(BLAST.isk, (kg / 480) ** (1 / 3)); else if (kg <= ROWS[0][0]) B = grow(BLAST.b250, (kg / 100) ** (1 / 3)); else if (kg >= last[0]) B = grow(BLAST[last[1]], (kg / last[0]) ** (1 / 3)); else { const i = ROWS.findIndex(([m]) => m > kg), [a, A] = ROWS[i - 1], [b, C] = ROWS[i]; B = at(BLAST[A], BLAST[C], Math.log(kg / a) / Math.log(b / a)); }
   if (B.bomb.raze < 3) delete B.bomb.raze; B.own = 1; BLAST[id] = B; return id;
 }

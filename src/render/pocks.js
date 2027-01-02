@@ -16,9 +16,11 @@ export const HITS = { at: { value: Array.from({ length: MAX }, () => new THREE.V
 const HEAT = 12;
 export const BURNS = { at: { value: Array.from({ length: HEAT }, () => new THREE.Vector4()) }, n: { value: 0 },
   add(x, y, z, r) {
-    const A = this.at.value, n = this.n.value; let best = -1, m = n < HEAT ? 0.35 * r : 1e9; for (let i = 0; i < n; i++) { const d = Math.hypot(A[i].x - x, A[i].y - y, A[i].z - z); if (d < m) { m = d; best = i; } }
-    if (best < 0) { A[this.n.value++].set(x, y, z, r); return; } const b = A[best]; if (b.w >= r) b.w = Math.min(1.3 * b.w, (b.w ** 3 + (m < r ? r ** 3 : 0)) ** (1 / 3)); else b.set(x, y, z, r); // в одно место второй раз — пятно чуть шире
+    const A = this.at.value, n = this.n.value; let best = -1, m = n < HEAT ? 0.35 * r : 1e9; for (let i = 0; i < n; i++) { if (A[i].w < 0 && n < HEAT) continue; const d = Math.hypot(A[i].x - x, A[i].y - y, A[i].z - z); if (d < m) { m = d; best = i; } }
+    if (best < 0) { A[this.n.value++].set(x, y, z, r); return; } const b = A[best]; if (b.w < 0) b.set(x, y, z, r); else if (b.w >= r) b.w = Math.min(1.3 * b.w, (b.w ** 3 + (m < r ? r ** 3 : 0)) ** (1 / 3)); else b.set(x, y, z, r); // в одно место второй раз — пятно чуть шире
   },
+  /** Рухнул дом: всё вокруг на r метров в бетонной пыли, гари от этого нет. Такое место хранится с минусом. */
+  dust(x, y, z, r) { const A = this.at.value, n = this.n.value; for (let i = 0; i < n; i++) if (A[i].w < 0 && Math.hypot(A[i].x - x, A[i].z - z) < r * 0.7) { A[i].w = Math.min(A[i].w, -r); return; } if (n < HEAT) A[this.n.value++].set(x, y, z, -r); },
   clear() { this.n.value = 0; } };
 
 /** seared(где, куда смотрит поверхность): x — гарь, y — пыль. Нулевая нормаль — всё равно куда. */
@@ -27,10 +29,11 @@ uniform vec4 uBurns[${HEAT}]; uniform int uBurnN;
 float sH(vec2 p){ vec3 q = fract(vec3(p.xyx)*.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }
 float sN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3. - 2.*f); return mix(mix(sH(i), sH(i + vec2(1., 0.)), f.x), mix(sH(i + vec2(0., 1.)), sH(i + vec2(1., 1.)), f.x), f.y); }
 vec2 seared(vec3 at, vec3 n){ vec2 a = vec2(0.);
-  for (int i = 0; i < ${HEAT}; i++) { if (i >= uBurnN) break; vec3 d = at - uBurns[i].xyz; float R = uBurns[i].w, q = dot(d, d); if (q > R*R*3.8) continue;
+  for (int i = 0; i < ${HEAT}; i++) { if (i >= uBurnN) break; vec3 d = at - uBurns[i].xyz; float R = abs(uBurns[i].w), q = dot(d, d); if (q > R*R*5.) continue;
     float face = 1. - smoothstep(.45, .92, dot(n, d)/sqrt(q + .01)), u = at.x + at.z*1.37 + float(i)*9.; d.y *= d.y > 0. ? .72 : 1.2; // огонь тянет вверх
     float l = length(d)/R, w = sN(vec2(u*.62, at.y*.14))*.5 + sN(vec2(u*2.1, at.y*.55))*.3 + sN(vec2(u, at.y)*5.3)*.2 - .5;
-    a = max(a, vec2((1. - smoothstep(.10, .78, l + w*1.25))*(.72 + .9*w), 1. - smoothstep(.7, 1.85, l + w*.7))*face); } // пятнами: где гуще, где бетон проступает
+    float ash = uBurns[i].w > 0. ? max((1. - smoothstep(.10, .78, l + w*1.25))*(.72 + .9*w), (1. - smoothstep(.55, 1.7, l))*smoothstep(-.12, .30, w)*.62) : 0.; // дальше сплошной гари — пятна и потёки копоти
+    a = max(a, vec2(ash, 1. - smoothstep(.9, 2.15, l + w*.7))*face); } // пятнами: где гуще, где бетон проступает
   return a; }
 `;
 

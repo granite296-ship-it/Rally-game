@@ -4,7 +4,7 @@
 
 import { clamp, noise2, hash } from '../core/math.js';
 
-const WALL = 1e3, EPS = 0.006, REPOSE = 0.66, TALL = 5, WIDE = Math.SQRT2; // REPOSE — крутизна, на которой держится битый бетон
+const WALL = 1e3, EPS = 0.006, REPOSE = 0.66, TALL = 5, LAYS = 8, WIDE = Math.SQRT2; // REPOSE — крутизна, на которой держится битый бетон
 const NEAR = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, WIDE], [-1, 1, WIDE], [1, -1, WIDE], [-1, -1, WIDE]];
 
 export class Heap {
@@ -36,6 +36,49 @@ export class Heap {
     const i = o % this.W, j = (o - i) / this.W, r = this.ray, by = this.D.byCollider; r.origin.x = this.X0 + i * this.STEP; r.origin.y = 2.3; r.origin.z = this.Z0 + j * this.STEP; r.dir.x = r.dir.z = 0; r.dir.y = -1;
     const h = this.world.castRay(r, 3.5, true, undefined, undefined, undefined, undefined, (c) => { const q = by.get(c.handle); return !q || !!(q.el && !q.cluster); }); return t.b[at] = !h ? 0 : h.timeOfImpact < 1e-3 ? WALL : clamp(2.3 - h.timeOfImpact, -1, 1.6); // узел внутри стены: туда ничего не насыпать
   }
+
+  /**
+   * Дом сложился: весь его бой ложится сразу одной горой — по следу дома, со склонами наружу. o: b — дом, x0..x1 — какая часть рухнула,
+   * vol — сколько кубометров, brick — доля кирпича, wait и dur — когда и как долго растёт, cap — выше не поднимается.
+   */
+  mound(o) { const { b, x0, x1, wait = 0 } = o, S = b.size; this.rise.push({ dur: 3, cap: 8.5, ...o, t: this.time + wait, a: Math.max(0, x0), e: Math.min(S.len, x1), done: 0, hi: 0, plan: null, list: null }); }
+
+  /** Форма горы. Считаем, когда она начинает расти: к этому времени известно, рухнули ли секции по бокам. Большая, поэтому по частям. */
+  *shape(g) {
+    const { W, H, STEP, X0, Z0 } = this, { hard } = this.land, { b, a, e, vol, cap } = g, S = b.size, D0 = S.depth, seed = b.pos[0] * 0.31 + b.pos[2] * 0.17, far = 17, N = [];
+    const side = (x) => { const w = b.toWorld([x, 0, 0]); for (const o of this.rise) { if (o === g) continue; const q = o.b.toRest(w); if (q[0] > o.a - 1 && q[0] < o.e + 1 && Math.abs(q[2]) < o.b.size.depth) return 99; } return 0; }; // соседняя секция тоже лежит: гора общая, склона между ними нет
+    const ends = [[a, g.x0 < 0, -2.5], [e, g.x1 > S.len, 2.5]].map(([x, free, d]) => (free ? side(x + d) : -1)), C = [[a - far, -D0 - far], [e + far, -D0 - far], [a - far, D0 + far], [e + far, D0 + far]].map(([x, z]) => b.toWorld([x, 0, z])), lim = (k, f) => f(...C.map((c) => c[k]));
+    for (let j = Math.max(2, Math.ceil((lim(2, Math.min) - Z0) / STEP)); j <= Math.min(H - 3, (lim(2, Math.max) - Z0) / STEP); j++) {
+      for (let i = Math.max(2, Math.ceil((lim(0, Math.min) - X0) / STEP)); i <= Math.min(W - 3, (lim(0, Math.max) - X0) / STEP); i++) {
+        const X = X0 + i * STEP, Z = Z0 + j * STEP, q = b.toRest([X, 0, Z]), dz = D0 - Math.abs(q[2]), l = q[0] - a, r = e - q[0], o = j * W + i; if ((l < 0 && ends[0]) || (r < 0 && ends[1]) || dz < -far || l < -far || r < -far) continue; // к устоявшейся части гора прислоняется, а не заезжает в неё
+        const own = dz > -2.4 && q[0] > (ends[0] < 0 ? 0 : -1.5) && q[0] < S.len + (ends[1] < 0 ? 0 : 1.5); if (hard[o] && !own) continue; if (hard[o]) { const t = this.tile(o, true), at = this.at; (t.r ??= new Uint8Array(t.a.length))[at] = 1; if (!(t.b[at] < 1)) t.b[at] = 0; } // стены тут уже не стоят: насыпаем и на их место
+        N.push([o, Math.min(dz, ends[0] ? 99 : l, ends[1] ? 99 : r), 0.55 + 0.75 * noise2(X * 0.16 + seed, Z * 0.16, 2), 0.7 + 0.5 * noise2(X * 0.13, Z * 0.13 + seed, 4) + 0.2 * noise2(X * 0.55 + seed, Z * 0.55, 5)]);
+      }
+      yield;
+    }
+    const high = (q, skirt, h) => Math.min(h, Math.max(0, q[1] + skirt * q[2]) * 0.58) * q[3], at = (skirt, h) => { let s = 0; for (const q of N) s += high(q, skirt, h); return s * STEP * STEP; };
+    let skirt = 6; while (skirt < 13 && at(skirt, cap) < vol) { skirt += 1.4; yield; } let lo = 0.05, hi = cap; for (let i = 0; i < 9; i++) { const m = (lo + hi) / 2; if (at(skirt, m) < vol) lo = m; else hi = m; yield; } // бой большого дома не помещается на его месте и расползается по двору
+    yield; const C0 = this.CELLS, sq = new Map(); for (const q of N) { const h = high(q, skirt, hi); if (h <= 0.02) continue; const i = q[0] % W, j = (q[0] - i) / W, k = Math.floor(j / C0) * 4096 + Math.floor(i / C0); let t = sq.get(k); if (!t) sq.set(k, t = { o: [], h: [] }); t.o.push(q[0]); t.h.push(h); }
+    g.hi = hi; g.list = [...sq.values()].sort((a, c) => a.o[0] - c.o[0]); g.cells = g.list.flatMap((t) => t.o);
+  }
+  /** Растущие горы: за кадр — не больше, чем успеваем. */
+  grow(ms) {
+    const t0 = performance.now(), { hard } = this.land;
+    for (let i = this.rise.length - 1; i >= 0; i--) {
+      const g = this.rise[i], want = clamp((this.time - g.t) / g.dur, 0, 1); if (want <= 0 || g.risen) continue;
+      if (!g.list) { g.plan ??= this.shape(g); while (!g.list) { if (g.plan.next().done && !g.list) g.list = []; if (performance.now() - t0 > ms) return; } }
+      const n = g.list.length, total = n * LAYS, to = Math.ceil(want * total); this.land.touched = true; // слой за слоем, квадрат за квадратом
+      while (g.done < to) {
+        const q = g.list[g.done++ % n], t = this.tile(q.o[0], true), C = this.CELLS; for (let c = 0; c < q.o.length; c++) { const o = q.o[c], i = o % this.W, j = (o - i) / this.W, x = i % C, z = j % C, at = z * C + x; if (hard[o] && !(t.b[at] < 1)) t.b[at] = 0; const m = Math.min(q.h[c] / LAYS, Math.max(0, q.h[c] + 1.2 - t.a[at])); if (m <= 0) continue; t.a[at] += m; t.m[at] += m * g.brick; if (!c || !x || !z) this.mark(o); }
+        if (performance.now() - t0 > ms) return;
+      }
+      if (g.done < total) continue; g.risen = true; this.gates.clear(); const all = g.cells; for (let k = 0; k < all.length; k += 3) this.hot.add(all[k]); this.onRisen?.(g);
+    }
+    if (this.rise.every((g) => g.risen)) this.rise.length = 0;
+  }
+  /** Дом над этим местом стоит или уже рухнул целиком. */
+  razed(o) { const t = this.tile(o); return !!t?.r?.[this.at]; }
+  rise = [];
 
   /** Здесь уже гора: бой скатывается туда, где ниже и куда не мешает стена. */
   aside(x, z) {
@@ -123,7 +166,7 @@ export class Heap {
 
   /** Раз в кадр, не дольше ms миллисекунд. Возвращает true, если поверхность изменилась. */
   update(dt, ms = 1.2) {
-    this.time += dt; const t0 = performance.now();
+    this.time += dt; const t0 = performance.now(); if (this.rise.length) this.grow(1.4);
     if (this.air.length) this.air = this.air.filter((q) => { if (q.t > this.time) return true; this.save(q); this.onPour?.(q); return false; });
     if (this.time > (this.shelfAt || 0)) { this.shelfAt = this.time + 0.4; for (const [k, s] of this.shelf) if (!this.D.holds(s.sup)) { this.shelf.delete(k); this.drop([s.x, s.y, s.z], [0, 0, 0], s.vol, s.brick, 1); } }
     if (this.over.size && this.time >= (this.fallAt || 0) && !this.D.crowded) { const [s, q] = this.over.entries().next().value; this.over.delete(s); if (!q.dead && this.shelf.get(s.sup.h) === s) this.load(s, q); }
@@ -135,5 +178,5 @@ export class Heap {
 
   /** Неровность поверхности: завал весь в буграх. */
   lump(x, z, a) { return Math.min(1, a * 2.2) * (0.13 * noise2(x * 1.3, z * 1.3, 9) + 0.10 * noise2(x * 3.1, z * 3.1, 11)); }
-  clear() { this.tiles.clear(); this.hot.clear(); this.gates.clear(); this.wet.clear(); this.shelf.clear(); this.over.clear(); this.bank.clear(); this.air.length = this.total = 0; }
+  clear() { this.rise.length = 0; this.tiles.clear(); this.hot.clear(); this.gates.clear(); this.wet.clear(); this.shelf.clear(); this.over.clear(); this.bank.clear(); this.air.length = this.total = 0; }
 }

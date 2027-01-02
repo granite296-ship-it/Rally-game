@@ -8,7 +8,8 @@ export const at = ({ c, yaw }, u, d) => [c[0] + u * Math.cos(yaw) + d * Math.sin
 export const doors = (s) => Array.from({ length: s.n }, (_, k) => (k - (s.n - 1) / 2) * SEC);
 /** Повторимый случай. */
 export const dice = (q) => () => ((q = (q * 16807) % 2147483647) / 2147483647);
-export const COLORS = [0x8c2f22, 0xc9c3ad, 0x2f5d6e, 0x6d7a4c, 0xb9b9b4, 0x3d5a3c, 0x7a8f9c, 0xa8843c, 0x1f2c3f, 0xd8d6cf, 0x5a1e1e, 0x8a8d8f, 0x24262a, 0x4f7f95];
-export const SIZES = [[1, 1, 1], [1, 1, 1], [0.93, 1.07, 0.99], [1.07, 1.02, 1.03], [1.03, 1, 1.02]];
+/** Цвета машин: как на улице, чаще белые, серые и чёрные. */
+export const COLORS = [0xe9eaea, 0xe9eaea, 0x141517, 0x141517, 0x6f7479, 0x6f7479, 0xa9adb0, 0x34383d, 0x1c2f52, 0x7a1318, 0x24402f, 0x5b6f80, 0xc4b79d, 0x0f3f6b, 0x8c3b16];
+export const KINDS = ['cross', 'sedan', 'hatch', 'cross', 'ev', 'suv', 'hatch', 'van', 'mini', 'cross', 'sedan'];
 /** Расставить машины: put([x, z], угол) складывает их в список. */
-export const parking = (rnd) => { const cars = []; return { cars, put: ([x, z], a) => cars.push([x, z, a + (rnd() - 0.5) * 0.07, COLORS[Math.floor(rnd() * COLORS.length)], SIZES[Math.floor(rnd() * SIZES.length)]]) }; };
+export const parking = (rnd) => { const cars = []; return { cars, put: ([x, z], a) => cars.push([x, z, a + (rnd() - 0.5) * 0.07, COLORS[Math.floor(rnd() * COLORS.length)], KINDS[Math.floor(rnd() * KINDS.length)]]) }; };
