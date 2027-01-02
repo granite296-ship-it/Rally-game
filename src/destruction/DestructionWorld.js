@@ -459,7 +459,7 @@ export class DestructionWorld {
   /** Осевший кусок вне физики получает неподвижный коллайдер: сквозь него не пройти, а считать нечего. */
   pin(k) {
     if (!k.hull || k.vol < 0.004 || k.stub) return; const t = k.body.translation(), q = k.body.rotation(), d = this.R.ColliderDesc.convexHull(k.hull); if (!d) return;
-    k.stub = this.world.createCollider(d.setTranslation(t.x, t.y, t.z).setRotation(q).setFriction(0.9).setCollisionGroups(BIG)); this.byCollider.set(k.stub.handle, { cluster: k, el: null, dead: false });
+    k.stub = this.world.createCollider(d.setTranslation(t.x, t.y, t.z).setRotation(q).setFriction(0.9).setCollisionGroups(k.vol < 0.06 ? 0x0001f9ff : BIG)); this.byCollider.set(k.stub.handle, { cluster: k, el: null, dead: false });
   }
   unpin(k) { if (!k.stub) return; this.byCollider.delete(k.stub.handle); this.world.removeCollider(k.stub, false); k.stub = null; this.vacate([k.body.translation().x, k.body.translation().y, k.body.translation().z], 0.4 + Math.cbrt(k.vol)); }
 

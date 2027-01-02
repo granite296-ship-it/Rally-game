@@ -79,7 +79,7 @@ export class Copse {
   /** Тела ствола и остатка кроны. Крона мягкая: чем больше сучьев потеряно, тем ниже дерево ложится. */
   shape(p) {
     const { t, rb } = p, { G, K, s } = t, C = this.R.ColliderDesc, lo = Math.max(p.lo, -0.35), hi = Math.min(this.top(p), K.H * 0.94), L0 = Math.max(0.3, hi - lo); for (const c of p.cols || []) { this.byHandle.delete(c.handle); this.world.removeCollider(c, true); } p.cols = [];
-    const add = (d) => { const c = this.world.createCollider(d, rb); p.cols.push(c); this.byHandle.set(c.handle, p); return c; }, n = L0 > 5 ? 2 : 1;
+    const add = (d) => { const c = this.world.createCollider(d.setCollisionGroups(0xfffff9ff), rb); /* танк переезжает ствол катками */ p.cols.push(c); this.byHandle.set(c.handle, p); return c; }, n = L0 > 5 ? 2 : 1;
     for (let i = 0; i < n; i++) { const a = lo + L0 * i / n, b = lo + L0 * (i + 1) / n, h = (a + b) / 2, [x, z] = G.mid(h), r = Math.max(0.05, G.rad(h)) * s; add(C.capsule(Math.max(0.05, (b - a) * s / 2 - r), r).setTranslation(x * s, h * s, z * s).setMass(clamp(600 * 3.14 * r * r * (b - a) * s, 12, 900)).setFriction(0.9).setRestitution(0.05)); }
     if (p.lo < 0) add(C.cylinder(0.24 * s, 0.5 * s).setTranslation(0, -0.2 * s, 0).setMass(160).setFriction(1));
     const live = G.limbs.filter((l) => l.at > p.lo && l.at < p.hi && !((p.mask >> l.id) & 1)); p.full = p.full || live.length; if (live.length > 2) { const a = live[0].at, b = Math.min(hi, live.at(-1).at + 0.5), w = G.wide * s * lerp(0.12, 0.34, p.soft ? 0.25 : live.length / Math.max(1, p.full)), h = (a + b) / 2, [x, z] = G.mid(h); if (b - a > 0.8) add(C.cuboid(w, (b - a) * s * 0.42, w).setTranslation(x * s, h * s, z * s).setMass(24).setFriction(1)); }

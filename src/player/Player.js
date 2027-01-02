@@ -48,6 +48,9 @@ export class Player {
 
   update(dt) {
     this.t += dt;
+    if (this.ride) { // сидит в машине: едет вместе с ней, камеру ведёт war.js
+      const u = this.ride; this.pos.copy(u.pos); this.vel.copy(u.vel); this.vy = 0; this.air = 0; this.sync(); this.trauma = Math.max(0, this.trauma - dt * 0.9); this.kickP = this.kickY = 0; return;
+    }
     const K = this.keys, [f, s] = this.still ? [0, 0] : this.sticks(), run = this.run || K.has('ShiftLeft') || K.has('ShiftRight'), crouch = !this.still && (K.has('ControlLeft') || K.has('KeyC'));
     const sn = Math.sin(this.yaw), cs = Math.cos(this.yaw), l = Math.max(1, Math.hypot(f, s));
     if (this.fly) {

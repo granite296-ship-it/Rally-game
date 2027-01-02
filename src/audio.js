@@ -2,7 +2,7 @@
 
 import { clamp, lerp } from './core/math.js';
 
-const SND = { boom: 3, crack: 3, far: 2, fall: 0, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, reload: 2, click: 5, rifle: 3, mg: 3, sniper: 2, shotgun: 2, thump: 0, motor: 0, geran: 0 }; // сколько вариантов, 0 — один файл
+const SND = { boom: 3, crack: 3, far: 2, fall: 0, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, reload: 2, click: 5, rifle: 3, mg: 3, sniper: 2, shotgun: 2, thump: 0, motor: 0, geran: 0, tank: 0, track: 0, heli: 0, cannon: 3, auto: 2 }; // сколько вариантов, 0 — один файл
 
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.85; this.amb = 0.6; this.voices = 0; this.pos = { x: 0, y: 0, z: 0 }; this.right = { x: 1, z: 0 }; this.last = {}; }
@@ -91,6 +91,11 @@ export class Audio {
       at: (p, dt) => { const { d, pan } = this.at([p.x, p.y, p.z]), t = c.currentTime, v = was === null || dt <= 0 ? 0 : clamp((d - was) / dt, -90, 90); was = d; g.gain.setTargetAtTime(0.95 / (1 + (d / 70) ** 1.1), t, 0.12); f.frequency.setTargetAtTime(700 + 6500 / (1 + d / 60), t, 0.12); w.pan.setTargetAtTime(pan, t, 0.1); s.playbackRate.setTargetAtTime(rate * 340 / (340 + v), t, 0.12); },
       stop: () => { if (off) return; off = true; const t = c.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.02); s.stop(t + 0.2); },
     };
+  }
+  /** Мотор, гусеницы, винт: петля ровно L секунд. set(тон, громкость, откуда) — без места звучит вокруг нас. */
+  loop(key, L) {
+    const c = this.ctx, b = this.bank?.[key]?.[0]; if (!c || !b) return null; const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), w = c.createStereoPanner(), r = c.createGain(); s.buffer = b; s.loop = true; s.loopStart = 0.1; s.loopEnd = 0.1 + L; f.type = 'lowpass'; f.frequency.value = 9000; g.gain.value = 0; r.gain.value = 0.15; s.connect(f); f.connect(g); g.connect(w); w.connect(this.master); g.connect(r); r.connect(this.verb); s.start(0, 0.1); let off = false;
+    return { set: (rate, k, p) => { const t = c.currentTime, q = p ? this.at(p) : null; s.playbackRate.setTargetAtTime(rate, t, 0.12); g.gain.setTargetAtTime(q ? k * 1.1 / (1 + (q.d / 22) ** 1.2) : k * 0.8, t, 0.08); f.frequency.setTargetAtTime(q ? 900 + 9000 / (1 + q.d / 35) : 9000, t, 0.1); w.pan.setTargetAtTime(q ? q.pan : 0, t, 0.1); }, stop: () => { if (off) return; off = true; const t = c.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.12); s.stop(t + 0.7); } };
   }
   buzz(on) { if (this.hum) { const h = this.hum, t = this.ctx.currentTime; h.g.gain.linearRampToValueAtTime(0, t + 0.06); h.s.stop(t + 0.1); this.hum = null; } const b = this.bank?.motor?.[0]; if (!on || !b) return; const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = b; s.loop = true; s.playbackRate.value = 1.6; g.gain.value = 0.16; s.connect(g); g.connect(this.master); s.start(); this.hum = { s, g }; }
   buzzAt(k) { this.hum?.s.playbackRate.setTargetAtTime(1.7 * k, this.ctx.currentTime, 0.08); }

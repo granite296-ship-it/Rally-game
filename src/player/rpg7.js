@@ -95,6 +95,9 @@ function rocketFlying(M, kind) {
 
 const EYE0 = [0.052, -0.062, -0.06];
 
+/** Часть боеприпасов хранится голой сеткой. */
+const solid = (m) => (m.isBufferGeometry ? new THREE.Mesh(m, new THREE.MeshStandardMaterial({ color: 0x565c50, roughness: 0.5, metalness: 0.3 })) : m);
+
 export class RPG7 {
   constructor({ scene, camera, physics, player, fx, audio, onHit }) {
     Object.assign(this, { scene, camera, physics, player, fx, audio, onHit });
@@ -179,7 +182,7 @@ export class RPG7 {
 
   /** Выпустить гранату или ракету. o: v0, vmax, drop, guide — наведение, goal — точка захвата, puff — тянет ли дым. */
   send(id, from, d, o) {
-    const kind = o.model || id, proto = this.protos[kind] ??= kind in HEADS ? rocketFlying(this.M, kind) : MODELS[kind]();
+    const kind = o.model || id, proto = this.protos[kind] ??= kind in HEADS ? rocketFlying(this.M, kind) : solid(MODELS[kind]());
     const mesh = proto.clone(); mesh.position.copy(from); mesh.lookAt(this.v.copy(from).sub(d)); this.scene.add(mesh);
     const R = { mesh, p: from.clone(), v: d.clone().multiplyScalar(o.v0), vmax: o.v0, drop: 0, age: 0, trail: 0, round: id, puff: true, spin: 9, ...o }; this.rockets.push(R);
     if (this.rockets.length > 24) { const q = this.rockets.shift(); this.scene.remove(q.mesh); } return R;

@@ -62,7 +62,7 @@ export class Vehicles {
       world.createCollider(R.ColliderDesc.roundCuboid(K.L / 2 - 0.14, (G.belt - G.sill) / 2 - 0.1, K.W / 2 - 0.12, 0.08).setTranslation(0, (G.belt + G.sill) / 2 - DY, 0).setMass(820 * k).setFriction(0.6), rb),
       world.createCollider(R.ColliderDesc.cuboid(G.cab[1], (G.top - G.belt) / 2, G.cab[2]).setTranslation(G.cab[0], (G.top + G.belt) / 2 - DY, 0).setMass(60 * k), rb)];
     c.wcol = K.wheels.map(([wx, , wz]) => world.createCollider(R.ColliderDesc.cuboid(0.26, 0.15, 0.085).setTranslation(wx, -0.40, wz).setMass(45 * k).setFriction(0.9), rb));
-    c.handles = [...cols, ...c.wcol].map((q) => (this.byHandle.set(q.handle, c), q.handle));
+    c.cols2 = cols; c.squat = 1; c.handles = [...cols, ...c.wcol].map((q) => (q.setCollisionGroups(0xfffff9ff), this.byHandle.set(q.handle, c), q.handle));
     Object.assign(c, { grp: null, rb, state: { gone: { value: 0 }, burn: { value: 0 }, bust: { value: 0 } }, color, parked: true, going: !!w, glass: true, own: false, ash: false, fire: null, tank: rr(6, 17), hp: 1, flat: 0, cool: 0, set: false });
   }
 

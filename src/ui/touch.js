@@ -21,7 +21,7 @@ export class Touch {
     this.hold($('tJump'), (on) => this.key('Space', on));
     // присед — переключатель, но в полёте работает как «вниз», пока держишь
     this.hold($('tCrouch'), (on) => {
-      if (api.player().fly) { this.key('KeyC', on); return; }
+      if (api.player().fly || api.player().ride) { this.key('KeyC', on); return; }
       if (on) this.key('KeyC', !api.player().keys.has('KeyC'));
     });
     this.hold($('tAim'), (on) => { if (on) api.aim(); }, true); this.hold($('tBoom'), (on) => on && api.boom());
@@ -29,7 +29,7 @@ export class Touch {
     this.hold($('tSlow'), (on) => on && api.slow());
     this.hold($('tTorch'), (on) => on && api.torch());
     this.hold($('tFly'), (on) => { if (on) { api.fly(); this.key('KeyC', false); } });
-    this.hold($('tReset'), (on) => on || api.rebuild()); this.hold($('tDouse'), (on) => on || api.douse()); this.hold($('tMenu'), (on) => on || api.pause());
+    this.hold($('tRide'), (on) => on || api.ride()); this.hold($('tReset'), (on) => on || api.rebuild()); this.hold($('tDouse'), (on) => on || api.douse()); this.hold($('tMenu'), (on) => on || api.pause());
     [...$('rounds').children].forEach((b, i) => this.hold(b, (on) => { if (i > 3) { if (!on) api.bag(); } else if (on) { api.slot(i); this.buzz(12); } }));
     addEventListener('pointermove', (e) => this.move(e), { passive: true });
     for (const n of ['pointerup', 'pointercancel']) addEventListener(n, (e) => this.drop(e.pointerId, n === 'pointercancel'));

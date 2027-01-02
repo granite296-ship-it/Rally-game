@@ -14,7 +14,7 @@ export class Terrain {
     this.h = new Float32Array(W * H); this.dirt = new Float32Array(W * H); this.hard = new Uint8Array(W * H); this.tiles = Array.from({ length: TX * TZ }, () => ({ col: null, mesh: null })); this.dirty = new Set(); this.stirred = new Set(); this.touched = false;
     for (let i = 0; i < W; i++) this.hard[i] = this.hard[(H - 1) * W + i] = 1; for (let j = 0; j < H; j++) this.hard[j * W] = this.hard[j * W + W - 1] = 1;
     for (const [x, z, hx, hz, a] of solids) { const c = Math.cos(a), s = Math.sin(a), q = Math.hypot(hx, hz), at = (v, o) => Math.round((v - o) / STEP); for (let j = Math.max(0, at(z - q, Z0)); j <= Math.min(H - 1, at(z + q, Z0)); j++) for (let i = Math.max(0, at(x - q, X0)); i <= Math.min(W - 1, at(x + q, X0)); i++) { const dx = X0 + i * STEP - x, dz = Z0 + j * STEP - z; if (Math.abs(dx * c - dz * s) < hx && Math.abs(dx * s + dz * c) < hz) this.hard[j * W + i] = 1; } }
-    const slab = (x0, z0, x1, z1) => world.createCollider(R.ColliderDesc.cuboid((x1 - x0) / 2, 20, (z1 - z0) / 2).setTranslation((x0 + x1) / 2, -20, (z0 + z1) / 2).setFriction(0.9));
+    const slab = (x0, z0, x1, z1) => world.createCollider(R.ColliderDesc.cuboid((x1 - x0) / 2, 20, (z1 - z0) / 2).setTranslation((x0 + x1) / 2, -20, (z0 + z1) / 2).setFriction(0.9).setCollisionGroups(0xfffffbff)); // группы: низ танка землю не цепляет, его держат катки (war/drive.js)
     this.slab = slab; const X1 = X0 + TX * TILE, Z1 = Z0 + TZ * TILE;
     slab(-FAR, -FAR, FAR, Z0); slab(-FAR, Z1, FAR, FAR); slab(-FAR, Z0, X0, Z1); slab(X1, Z0, FAR, Z1);
     this.blocks = []; for (let b = 0; b < BX * (TZ / BL); b++) this.whole(b); // нетронутая земля — плиты 32×32 м, на квадраты плита делится, когда её роют
@@ -95,7 +95,7 @@ export class Terrain {
     // столкновениям сетка нужна вдвое реже рисунка: глыба на мелкой сетке касается десятков треугольников сразу, и шаг физики дорожает в полтора раза
     const M = heaped ? 12 : CELLS, F = new Float32Array((M + 1) * (M + 1)), q = CELLS / M; for (let i = 0; i <= M; i++) for (let j = 0; j <= M; j++) { const u = i * q, v = j * q, a0 = Math.min(CELLS - 1, u | 0), b0 = Math.min(CELLS - 1, v | 0), s = u - a0, t = v - b0, y = (c, d) => P[(d * n + c) * 3 + 1]; F[i * (M + 1) + j] = 20 + (y(a0, b0) * (1 - s) + y(a0 + 1, b0) * s) * (1 - t) + (y(a0, b0 + 1) * (1 - s) + y(a0 + 1, b0 + 1) * s) * t; } // в Rapier столбцы идут вдоль X
     if (soft) { T.col.setShape(new R.Heightfield(M, M, F, size)); return; } // середина коллайдера всегда на −20: по ней землю узнаёт DestructionWorld.holds
-    world.removeCollider(T.col, true); T.col = world.createCollider(R.ColliderDesc.heightfield(M, M, F, size).setTranslation(X0 + (a + 0.5) * TILE, -20, Z0 + (b + 0.5) * TILE).setFriction(0.95));
+    world.removeCollider(T.col, true); T.col = world.createCollider(R.ColliderDesc.heightfield(M, M, F, size).setTranslation(X0 + (a + 0.5) * TILE, -20, Z0 + (b + 0.5) * TILE).setFriction(0.95).setCollisionGroups(0xfffffbff));
   }
 
   /** На сколько поднялась поверхность квадрата k при последней перестройке. */

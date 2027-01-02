@@ -30,13 +30,14 @@ float wn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3. - 2.*f); return m
  * state: { burn: {value}, hot: {value} } — обгорела, накалён ствол. cols — три цвета камуфляжа; style: 0 одним цветом, 1 пятнами.
  * По фаскам краска стёрта до металла, в углах лежит пыль, понизу грязь.
  */
-export function armorPaint(info, state) {
-  const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 1 }), cols = info.paint.map((c) => new THREE.Color(c)), U = { uPa: { value: cols[0] }, uPb: { value: cols[1] }, uPc: { value: cols[2] }, uStyle: { value: info.style || 0 }, uLow: { value: info.mud ?? 1.1 }, uBurn: state.burn, uBelly: { value: new THREE.Color(info.belly ?? 0) }, uBel: { value: info.belly ? 1 : 0 } };
-  m.customProgramCacheKey = () => 'armor1';
+const HITS = 12;
+export function armorPaint(info, state, hits = null) {
+  const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 1 }), cols = info.paint.map((c) => new THREE.Color(c)), U = { uPa: { value: cols[0] }, uPb: { value: cols[1] }, uPc: { value: cols[2] }, uStyle: { value: info.style || 0 }, uLow: { value: info.mud ?? 1.1 }, uBurn: state.burn, uBelly: { value: new THREE.Color(info.belly ?? 0) }, uBel: { value: info.belly ? 1 : 0 }, uDust: state.dust, uHit: { value: hits?.p || Array.from({ length: HITS }, () => new THREE.Vector4()) }, uHitD: { value: hits?.d || Array.from({ length: HITS }, () => new THREE.Vector4()) }, uHitN: hits?.n || { value: 0 } };
+  m.customProgramCacheKey = () => 'armor2';
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCol, aMat; attribute float aTall; varying vec4 vCol, vMat; varying vec3 vOp, vOn; varying float vTall;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvCol=aCol; vMat=aMat; vOn=normal; vTall=aTall*2.54;\n#ifdef USE_INSTANCING\nvOp=(instanceMatrix*vec4(position,1.)).xyz;\n#else\nvOp=position;\n#endif');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec4 vCol, vMat; varying vec3 vOp, vOn; varying float vTall; uniform vec3 uPa, uPb, uPc, uBelly; uniform float uStyle, uLow, uBurn, uBel; float gR, gM, gAO, gBump; ${NOISE}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec4 vCol, vMat; varying vec3 vOp, vOn; varying float vTall; uniform vec3 uPa, uPb, uPc, uBelly; uniform float uStyle, uLow, uBurn, uBel, uDust; uniform vec4 uHit[${HITS}], uHitD[${HITS}]; uniform int uHitN; float gR, gM, gAO, gBump, gF; ${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
         float px = length(fwidth(vOp)), near = 1. - smoothstep(.006, .02, px), kind = floor(vMat.w*6.375 + .5), camo = vMat.x; vec3 on = normalize(vOn);
         vec3 col = vCol.rgb*vCol.rgb*(.3*vCol.rgb + .7); gR = vMat.y; gM = vMat.z; gAO = vCol.a;
@@ -52,11 +53,17 @@ export function armorPaint(info, state) {
         if (camo > .01 && near > 0.) { float s = wn(vec3(vOp.x*26., vOp.y*1.3, vOp.z*26.)); col *= 1. - .22*near*smoothstep(.62, .84, s)*(1. - abs(on.y)); }
         float dust = (kind > 1.5 && kind < 2.5 ? .25 : 1.)*clamp((1. - gAO)*1.1*(.5 + mid) + smoothstep(.55, .95, on.y)*.28*(.4 + big) , 0., .85), mud = clamp(smoothstep(uLow, uLow - .75, vTall + (mid - .5)*.5)*(.55 + .5*fin), 0., 1.);
         col = mix(col, vec3(.235,.205,.160), dust*.55); col = mix(col, vec3(.105,.082,.058)*(.75 + .5*fin), mud*.78); gR = mix(gR, .95, max(dust*.7, mud)); gM *= 1. - max(dust*.6, mud*.9);
-        gBump = camo*near*(fin - .5)*.0016;
+        if (uDust > 0.) { float e = uDust*(.25 + .75*smoothstep(-.2, .8, on.y))*smoothstep(.1, .75, mid*.6 + fin*.5 + uDust*.35); col = mix(col, vec3(.34,.31,.27), e*.8); gR = mix(gR, .97, e); gM *= 1. - e; } // пыль от пробитых стен
+        gBump = camo*near*(fin - .5)*.0016; gF = 0.;
+        // попадания: копоть, содранная до металла краска, дыра с рваным краем
+        for (int i = 0; i < ${HITS}; i++) { if (i >= uHitN) break; vec3 q = vOp - uHit[i].xyz, n = uHitD[i].xyz; float R = uHit[i].w, d = length(q - n*dot(q, n)*.5)/R; if (d > 1.) continue; float w = wn(q/R*3.1 + float(i)*7.)*.6 + wn(q/R*9.)*.4, e = d + (w - .5)*.55, hole = uHitD[i].w;
+          col = mix(col, vec3(.018,.016,.015), smoothstep(1., .28, e)*.88); gR = mix(gR, .93, smoothstep(1., .3, e)); gM *= 1. - smoothstep(1., .4, e)*.9; float bare = smoothstep(.40, .30, e)*smoothstep(.02, .14, e)*(hole > .5 ? 1. : .55); col = mix(col, vec3(.27,.255,.235)*(.6 + .7*w), bare); gM = mix(gM, .85, bare); gR = mix(gR, .42, bare);
+          if (hole > .5) { float h = smoothstep(.20, .13, d + (w - .5)*.13); col = mix(col, vec3(.002), h); gM *= 1. - h; gR = mix(gR, 1., h); } gF = max(gF, smoothstep(1.15, .5, d)); }
         if (uBurn > 0.) { float e = smoothstep(.1, .5, uBurn*1.3 - mid*.5); vec3 ash = mix(vec3(.022,.020,.018), mix(vec3(.16,.075,.035), vec3(.20,.185,.17), smoothstep(.45,.7,fin)), smoothstep(.45,.75,big)*.8); col = mix(col, ash, e); gR = mix(gR, .95, e); gM *= 1. - e; }
         diffuseColor.rgb = col*mix(.72, 1., gAO);`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = gR;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = gM;')
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
+        if (gF > 0.) { vec3 fl = normalize(cross(dFdx(vViewPosition), dFdy(vViewPosition))); normal = normalize(mix(normal, fl, gF*.9)); } // мятый металл — гранями
         if (gBump != 0.) { vec3 sx = dFdx(-vViewPosition), sy = dFdy(-vViewPosition), r1 = cross(sy, normal), r2 = cross(normal, sx); float det = dot(sx, r1); if (abs(det) > 1e-9) normal = normalize(abs(det)*normal - sign(det)*(dFdx(gBump)*r1 + dFdy(gBump)*r2)); }`)
       .replace('#include <aomap_fragment>', `#include <aomap_fragment>\nreflectedLight.indirectDiffuse *= gAO*gAO; reflectedLight.indirectSpecular *= gAO*gAO;`);
   };
@@ -83,11 +90,11 @@ function belt(C, pitch, sag) {
 /** Один экземпляр техники в сцене. Координаты частей — от центра корпуса на земле. */
 export class Model {
   constructor(scene, K, { shadow = true } = {}) {
-    Object.assign(this, { scene, K, info: K.info }); this.state = { burn: { value: 0 } }; this.mat = armorPaint(K.info, this.state); this.root = new THREE.Group(); this.body = new THREE.Group(); this.root.add(this.body); this.mesh = {}; this.inst = {}; this.lod = 0; this.roll = [0, 0]; this.slip = [0, 0]; this.spin = {};
+    Object.assign(this, { scene, K, info: K.info }); this.state = { burn: { value: 0 }, dust: { value: 0 } }; this.mat = armorPaint(K.info, this.state); this.hits = {}; this.skins = {}; for (const n of ['hull', 'turret']) if (K.parts[n]) { const V4 = () => Array.from({ length: HITS }, () => new THREE.Vector4()), h = this.hits[n] = { p: V4(), d: V4(), n: { value: 0 }, at: 0 }; this.skins[n] = armorPaint(K.info, this.state, h); } this.root = new THREE.Group(); this.body = new THREE.Group(); this.root.add(this.body); this.mesh = {}; this.inst = {}; this.lod = 0; this.roll = [0, 0]; this.slip = [0, 0]; this.spin = {};
     for (const [name, P] of Object.entries(K.parts)) {
       if (name === 'link') continue;
       if (P.seats) { const im = new THREE.InstancedMesh(P.geo[0], this.mat, P.seats.length); im.frustumCulled = false; im.castShadow = im.receiveShadow = shadow; im.P = P; this.inst[name] = im; this.body.add(im); im.seats = P.seats.map((s) => [...s]); im.seats.forEach((s, i) => im.setMatrixAt(i, M4.makeTranslation(...s))); continue; }
-      const m = new THREE.Mesh(P.geo[0], P.glass ? (this.pane = canopy()) : this.mat); m.P = P; m.castShadow = shadow && !P.glass; m.receiveShadow = !P.glass; m.position.set(...P.at); this.mesh[name] = m; if (P.glass) m.renderOrder = 3; this.body.add(m);
+      const m = new THREE.Mesh(P.geo[0], P.glass ? (this.pane = canopy()) : this.skins[name] || this.mat); m.P = P; m.castShadow = shadow && !P.glass; m.receiveShadow = !P.glass; m.position.set(...P.at); this.mesh[name] = m; if (P.glass) m.renderOrder = 3; this.body.add(m);
     }
     // пушка и пулемёт сидят на башне
     const { mesh } = this; if (mesh.turret) for (const n of ['gun', 'rws']) if (mesh[n]) { mesh[n].position.sub(mesh.turret.position); mesh.turret.add(mesh[n]); }
@@ -102,11 +109,15 @@ export class Model {
     if (!this.links) return; const t = info.track, nw = info.wheels.length; let k = 0;
     for (const s of [0, 1]) {
       const C = this.C.map((c, i) => (i < nw ? [c[0], c[1] + this.sag[s][i], c[2]] : c)), B = belt(C, t.pitch, 0.012), step = B.L / B.N, z = s ? -t.z : t.z; let j = 0, at = ((this.roll[s] % step) + step) % step;
-      for (let i = 0; i < B.N && k < this.links.instanceMatrix.count; i++, at += step) { const q = at % B.L; while (j < B.P.length - 1 && B.S[j + 1] < q) j++; const a = B.P[j], b = B.P[(j + 1) % B.P.length], l = B.S[j + 1] - B.S[j] || 1, f = (q - B.S[j]) / l, tx = (b[0] - a[0]) / l, ty = (b[1] - a[1]) / l; M4.set(tx, ty, 0, a[0] + (b[0] - a[0]) * f, ty, -tx, 0, a[1] + (b[1] - a[1]) * f, 0, 0, -1, z, 0, 0, 0, 1); this.links.setMatrixAt(k++, M4); }
+      for (let i = 0; i < B.N && k < this.links.instanceMatrix.count; i++, at += step) { const q = at % B.L, off = this.slack?.[s]; if (off && (q > B.L * 0.5)) break; while (j < B.P.length - 1 && B.S[j + 1] < q) j++; const a = B.P[j], b = B.P[(j + 1) % B.P.length], l = B.S[j + 1] - B.S[j] || 1, f = (q - B.S[j]) / l, tx = (b[0] - a[0]) / l, ty = (b[1] - a[1]) / l; M4.set(tx, ty, 0, a[0] + (b[0] - a[0]) * f, ty, -tx, 0, a[1] + (b[1] - a[1]) * f, 0, 0, -1, z, 0, 0, 0, 1); this.links.setMatrixAt(k++, M4); }
     }
     this.links.count = k; this.links.instanceMatrix.needsUpdate = true;
   }
-  setLod(l) { if (l === this.lod) return; this.lod = l; for (const m of [...Object.values(this.mesh), ...Object.values(this.inst), ...(this.links ? [this.links] : [])]) { const P = m.P || this.K.parts.link; m.geometry = P.geo[Math.min(l, P.geo.length - 1)]; } }
-  dispose() { this.scene.remove(this.root); this.mat.dispose(); this.pane?.dispose(); for (const m of Object.values(this.inst)) m.dispose(); this.links?.dispose(); }
+  setLod(l) { if (l === this.lod) return; this.lod = l; for (const m of [...Object.values(this.mesh), ...Object.values(this.inst), ...(this.links ? [this.links] : [])]) { const P = m.P || this.K.parts.link, own = m.isInstancedMesh ? null : this.own && Object.entries(this.own).find(([n]) => this.mesh[n] === m)?.[1]; m.geometry = (own || P.geo)[Math.min(l, P.geo.length - 1)]; } }
+  /** Корпус разорван: видно изнанку обшивки. */
+  open() { const m = this.skins.hull; if (m.side !== THREE.DoubleSide) { m.side = THREE.DoubleSide; m.needsUpdate = true; } }
+  /** Тёмное нутро на месте отлома: рваные листы и шпангоут. */
+  cap([x, y, z], [w, h]) { const n = 14, P = [], I = []; P.push(0.25, 0, 0); for (let i = 0; i < n; i++) { const a = (i / n) * 6.2832, k = 0.82 + 0.3 * Math.random(); P.push((Math.random() - 0.7) * 0.28, Math.sin(a) * h * k, Math.cos(a) * w * k); I.push(0, i + 1, ((i + 1) % n) + 1); } const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setIndex(I); const q = g.toNonIndexed(); q.computeVertexNormals(); const m = new THREE.Mesh(q, this.gut ??= new THREE.MeshStandardMaterial({ color: 0x14130f, roughness: 0.8, metalness: 0.4, side: THREE.DoubleSide })); m.position.set(x, y, z); this.body.add(m); (this.caps ??= []).push(q); }
+  dispose() { this.scene.remove(this.root); this.mat.dispose(); for (const m of Object.values(this.skins)) m.dispose(); for (const L of Object.values(this.own || {})) for (const g of L) g.dispose(); for (const g of this.caps || []) g.dispose(); this.gut?.dispose(); this.pane?.dispose(); for (const m of Object.values(this.inst)) m.dispose(); this.links?.dispose(); }
 }
 void A4; void ZERO; export { THREE };
