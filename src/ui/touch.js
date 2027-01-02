@@ -26,7 +26,7 @@ export class Touch {
     });
     this.hold($('tAim'), (on) => { if (on) api.aim(); }, true); this.hold($('tBoom'), (on) => on && api.boom());
     // click при втором пальце на экране не приходит, поэтому и эти кнопки живут на pointer-событиях
-    this.hold($('tSlow'), (on) => on && api.slow());
+    this.hold($('tSpawn'), (on) => on || api.spawn()); this.hold($('tSlow'), (on) => on && api.slow());
     this.hold($('tTorch'), (on) => on && api.torch());
     this.hold($('tFly'), (on) => { if (on) { api.fly(); this.key('KeyC', false); } });
     this.hold($('tRide'), (on) => on || api.ride()); this.hold($('tCab'), (on) => on || api.cabin()); this.hold($('tReset'), (on) => on || api.rebuild()); this.hold($('tDouse'), (on) => on || api.douse()); this.hold($('tMenu'), (on) => on || api.pause());

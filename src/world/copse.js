@@ -62,6 +62,8 @@ export class Copse {
     if (dir) this.fling(q, at, dir, force); this.show(p); this.show(q); this.pose(q); this.splinter(at, dir, t, cut); return q;
   }
   /** Вывернуть с корнем: целиком, вместе с комом земли. */
+  /** Убрать без следа: тулган. */
+  vanish(p) { if (p.rb) { for (const c of p.cols || []) this.byHandle.delete(c.handle); this.world.removeRigidBody(p.rb); p.rb = null; p.cols = []; } if (p.col) { this.byHandle.delete(p.col.handle); this.world.removeCollider(p.col, true); p.col = null; } p.lo = 50; p.hi = 0.02; this.show(p); return true; }
   uproot(p, dir, force) {
     const { t } = p; if (p.rb || p.lo > 0) return null; if (p.col) { this.byHandle.delete(p.col.handle); this.world.removeCollider(p.col, true); p.col = null; }
     this.body(p, { x: t.x, y: 0.25, z: t.z }, t.q0); this.fling(p, V.set(t.x, 0.2, t.z).clone(), dir, force); this.show(p); return p;

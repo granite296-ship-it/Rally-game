@@ -228,3 +228,16 @@ body.mini #perf { left: calc(180px + var(--sl)); } body.touch.mini #perf { left:
 .own { display: grid; grid-template-columns: 1fr 1fr; gap: 2px 22px; margin-bottom: 4px; } .own h3 { grid-column: 1 / -1; }
 .own label { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 0 10px; font-size: 16px; } .own input { grid-column: 1 / -1; width: 100%; min-height: 36px; margin: 0; } .own output { color: var(--dim); text-align: right; }
 @media (max-width: 720px) { .own { grid-template-columns: 1fr; } }
+
+/* ---------- тулган и меню спавна */
+#tool { position: fixed; z-index: 2; right: calc(26px + var(--sr)); bottom: calc(166px + var(--sb)); display: flex; gap: 4px; } #tool[hidden], #spawn[hidden] { display: none; }
+#tool button { min-height: 46px; padding: 2px 14px 4px; font-size: 17px; background: rgba(20, 19, 15, .62); touch-action: none; } #tool button[aria-pressed=true] { background: var(--ink); color: #1a1814; font-weight: 700; }
+#toolWhat { max-width: 190px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; border-left: 1px solid rgba(241, 236, 224, .35); } #toolWhat::after { content: " ▾"; }
+body.touch #tool { right: auto; bottom: auto; left: calc(124px + var(--sl)); top: calc(58px + var(--st)); } body.touch.tool #hint { top: calc(112px + var(--st)); } body.touch:not(.mini) #tool { left: calc(10px + var(--sl)); }
+#spawn { position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column; padding: var(--st) var(--sr) var(--sb) var(--sl); background: rgba(18, 17, 14, .92); }
+#spawn header { flex: none; display: flex; align-items: center; gap: 12px; padding: 4px 16px; border-bottom: 1px solid var(--line); } #spawn h2 { margin: 0; font-size: 22px; }
+#spawnTabs { flex: 1; min-width: 0; display: flex; gap: 3px; overflow-x: auto; scrollbar-width: none; } #spawn header button { flex: none; min-height: 42px; padding: 2px 12px 4px; font-size: 16px; background: var(--fill); } #spawn #spawnClose { background: var(--accent); color: #fff; font-weight: 700; }
+#spawnList { position: relative; flex: 1; overflow: auto; overscroll-behavior: contain; touch-action: pan-y; padding: 0 16px 16px; scrollbar-width: thin; } #spawnList h3 { margin: 10px 0 5px; font-size: 16px; font-weight: 400; color: var(--dim); }
+.photos { display: grid; grid-template-columns: repeat(auto-fill, minmax(150px, 1fr)); gap: 4px; } .photos button { display: flex; flex-direction: column; padding: 0; text-align: left; background: var(--fill); overflow: hidden; } .photos img { width: 100%; aspect-ratio: 16 / 9; object-fit: cover; }
+.photos span { padding: 4px 9px 7px; font-size: 14px; line-height: 1.12; color: var(--dim); } .photos b { display: block; font-size: 17px; color: var(--ink); } .photos button[aria-pressed=true] { background: var(--ink); } .photos button[aria-pressed=true] :is(span, b) { color: #1a1814; }
+@media (max-width: 560px) { body.touch #tool { top: calc(222px + var(--st)); left: calc(10px + var(--sl)); right: 10px; flex-wrap: wrap; } body.touch:not(.mini) #tool { top: calc(112px + var(--st)); } body.touch.tool #hint { top: calc(324px + var(--st)); } #spawn header { flex-wrap: wrap; } #spawn h2 { flex: 1; } #spawnTabs { order: 3; flex-basis: 100%; } .photos { grid-template-columns: repeat(auto-fill, minmax(132px, 1fr)); } }

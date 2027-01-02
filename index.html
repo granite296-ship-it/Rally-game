@@ -35,6 +35,13 @@
   <canvas id="atlasMap"></canvas>
 </section>
 
+<div id="tool" role="group" aria-label="Режим тулгана" hidden></div>
+
+<section id="spawn" aria-label="Спавн" hidden>
+  <header><h2>Спавн</h2><nav id="spawnTabs" aria-label="Разделы"></nav><button id="spawnClose" type="button">Закрыть</button></header>
+  <div id="spawnList"></div>
+</section>
+
 <section id="bag" aria-label="Инвентарь" hidden>
   <header><h2>Инвентарь</h2><button id="bagFuse" type="button"></button><button id="bagClose" type="button">Закрыть</button></header>
   <div id="bagBody"><div id="bagSlots" role="group" aria-label="Быстрые ячейки"></div><div id="bagList"></div></div>
@@ -53,6 +60,7 @@
   <div id="pad"></div>
   <div id="stick"><i></i></div>
   <div id="tTop">
+    <button id="tSpawn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></svg><span>Спавн</span></button>
     <button id="tSlow" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18"/></svg><span>Время</span></button>
     <button id="tTorch" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l-1.500 6v11h-5V9zM12 13v2"/></svg><span>Фонарик</span></button>
     <button id="tFly" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M6 11l6-6 6 6M5 20h14"/></svg><span>Полёт</span></button>
@@ -117,6 +125,8 @@
       <div><dt>Справа вверху</dt><dd>«Время» замедляет всё вокруг, «Фонарик» светит, «Полёт» поднимает в воздух, «Заново» отстраивает дома, «Затушить» гасит весь огонь на карте</dd></div>
       <div><dt>Миникарта</dt><dd>нажми на неё, откроется карта района; нажми на место, и окажешься там</dd></div>
       <div><dt>Техника</dt><dd>подойди к танку или вертолёту и нажми «Сесть»; стик едет, взгляд наводит, оружие машины слева вверху, прицел приближает. Вертолёт поднимают и опускают стрелки</dd></div>
+      <div><dt>Спавн</dt><dd>кнопка вверху открывает список: техника, машины, взрывчатка, мебель. Выбранное попадает в тулган: рамка показывает место, огонь ставит</dd></div>
+      <div><dt>Тулган</dt><dd>«Взять»: держи огонь и неси, «Прицел» швыряет. «Удалить» стирает, «Починить» чинит машины, танки и вертолёты</dd></div>
       <div><dt>Стрелки</dt><dd>прыжок и присед, в полёте вверх и вниз</dd></div>
       <div><dt>Наклон</dt><dd>точная наводка телефоном, включается в настройках управления</dd></div>
     </dl>
@@ -125,6 +135,8 @@
       <div><dt>ЛКМ</dt><dd>выстрел; автомат и пулемёт бьют очередью, пока держишь</dd></div>
       <div><dt>ЛКМ с дроном</dt><dd>запуск; W газ, S тормоз, мышь поворачивает, ЛКМ ещё раз взрывает</dd></div>
       <div><dt>1–4, колесо</dt><dd>быстрые ячейки</dd></div>
+      <div><dt>Q</dt><dd>спавн: техника, машины, взрывчатка, мебель; выбранное попадает в тулган, ЛКМ ставит</dd></div>
+      <div><dt>G с тулганом</dt><dd>режим: взять, создать, удалить, починить. Взятое ПКМ швыряет, колесо двигает ближе и дальше</dd></div>
       <div><dt>M</dt><dd>карта: нажми на место, и окажешься там</dd></div>
       <div><dt>I или Tab</dt><dd>инвентарь: всё оружие, выбранное ложится в ячейку</dd></div>
       <div><dt>ЛКМ с лазером</dt><dd>бомба, ракета или самолёт прилетит через несколько секунд, отойди подальше</dd></div>

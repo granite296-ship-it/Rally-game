@@ -1293,7 +1293,7 @@ outside(b, el, P) {
       const v = p.body.linvel(), q = p.prev, dv = Math.hypot(v.x - q.x, v.y - q.y + gravity * dt, v.z - q.z);
       p.prev = this.time - (p.hit ?? -9) > 0.15 ? this.tame(p, v, q) : v;
       if (p.body.translation().y < -20) broken.push([p, false]);
-      else if (!p.flat && dv > (p.m > 40 ? 4.6 : 3.8) && this.time - (p.hit ?? -9) > 0.12) broken.push([p, true]); // грохнулось об пол — в щепки
+      else if (!p.flat && dv > (p.tough || (p.m > 40 ? 4.6 : 3.8)) && this.time - (p.hit ?? -9) > 0.12) broken.push([p, true]); // грохнулось об пол — в щепки
       if (p.door) continue; p.busy = (p.busy || 0) + dt; if (Math.hypot(v.x, v.y, v.z) > (p.busy > 5 ? 1.2 : 0.35)) p.slow = 0; else if ((p.slow = (p.slow || 0) + dt) > 0.5 && this.below([p.collider], p.body, 0.08)) { this.restProp(p); continue; }
       if (p.busy > 14) { if (this.below([p.collider], p.body, 0.3)) this.restProp(p); else broken.push([p, true]); }
     }

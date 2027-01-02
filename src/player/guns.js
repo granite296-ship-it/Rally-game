@@ -70,7 +70,7 @@ export class Guns {
         if (!far) audio.impact(P, 900, 'concrete');
       } else if (c?.isProp) {
         thick = 0.05; if (c.metal) { fx.sparks(...P, 6, { dir: N.map((v) => v * 0.7), speed: 6, size: 0.010, life: 0.4 }); audio.clang(P, 0.3); } else Q.flakes({ pos: P, vel: N.map((v) => v * 2), spread: 0.03, count: 4, layer: L.WOOD, tint: 0xc9a274, size: 0.035, fan: 1.6 });
-        c.wear = (c.wear || 0) + dmg; if (c.wear > 5 + Math.min(14, c.m * 0.12)) D.removeProp(c, true, { from: [p.x - d.x, p.y - d.y, p.z - d.z], power: 0.7, vel: [d.x * 2, 0.6, d.z * 2] }); else if (!c.dormant) D.freeProp(c), D.shove(c.body, c.m, [p.x - d.x, p.y - d.y, p.z - d.z], Math.min(2, dmg * 3 / c.m)); else D.wakeProps(c.building, c.building.toRest(P), 0.5);
+        c.wear = (c.wear || 0) + dmg; if (c.wear > (c.boom ? 1.5 : 5 + Math.min(14, c.m * 0.12))) D.removeProp(c, true, { from: [p.x - d.x, p.y - d.y, p.z - d.z], power: 0.7, vel: [d.x * 2, 0.6, d.z * 2] }); else if (!c.dormant) D.freeProp(c), D.shove(c.body, c.m, [p.x - d.x, p.y - d.y, p.z - d.z], Math.min(2, dmg * 3 / c.m)); else D.wakeProps(c.building, c.building.toRest(P), 0.5);
       } else {
         const car = g.env.cars.byHandle.get(h.collider.handle);
         if (car) {

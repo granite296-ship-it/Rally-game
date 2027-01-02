@@ -105,5 +105,6 @@ export const MORE = [
   R('hellfire', 'AGM-114 Hellfire', 'с вертолёта, 9 кг', 9, 25, { way: 'flat', eta: 3.4, v: 380, motor: true, model: 'hellfire', blast: 'shell', size: 1.1, fuse: 'now' }, fly({ h: 9, a: 14, b: 100, n: 12, w: [44, 7, 10], f: [88, 9, 14] })),
   R('s13', 'С-13', 'десять бетонобойных ракет', 1.8, 40, { way: 'plane', eta: 4.2, salvo: { kind: 's13', n: 10, gap: 0.16, v: 500, r: 5 } }, [[10, 9], [2, 22], [14, 35]].map(([x, y]) => `<g transform="translate(${x} ${y - 6})">${p('M0 6l12-4h66v8H12z')}${p('M74 2l9-4h6v16h-6l-9-4z')}</g>`).join('')),
 
+  { id: 'tgun', group: 'tool', name: 'Тулган', kind: 'гравипушка, спавн, удаление, ремонт', hand: 'gun', hold: 'tgun', gun: { tool: true, auto: true, rpm: 600, mag: 1, reload: 0, spread: 0, kick: 0, snd: null, zoom: 70 }, icon: p('M30 12h46l12 5v12H74l-4 9H58l3-9H30z') + r(80, 4, 20, 12) + p('M30 14l-18-6 2-4 18 5zM30 27l-18 6 2 4 18-5z') + r(16, 18, 14, 5) },
   { id: 'ext', group: 'tool', name: 'Огнетушитель', kind: 'порошковый, сбивает пламя', hand: 'gun', hold: 'ext', gun: { foam: true, auto: true, rpm: 1200, mag: 600, reload: 1.5, spread: 0.03, kick: 0, snd: null, zoom: 50 }, icon: r(46, 12, 42, 18) + p('M88 12c8 2 8 16 0 18z') + r(40, 17, 6, 8) + line('M40 20C26 20 26 32 10 30', 3.4) + p('M12 26L2 24v12l10-3z') },
 ];

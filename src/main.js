@@ -57,6 +57,8 @@ import { Charges } from './charges.js';
 import { Guns } from './player/guns.js';
 import { Drone } from './drone.js';
 import { War } from './war/war.js';
+import { Toolgun, catalog } from './toolgun.js';
+import { SpawnMenu } from './ui/spawnmenu.js';
 import { Aftermath } from './aftermath.js';
 
 const AIM_FOV = 14; // поле зрения ПГО-7 — 13°; у оружия со своим прицелом — gun.zoom
@@ -116,7 +118,7 @@ class Game {
     this.yardHooks(); this.strands = new Strands(this.scene); this.wells = new Wells({ scene: this.scene, time: this.env.time, fx: this.fx, audio: this.audio, land: this.env.land, quench: (...a) => this.fire.quench(...a) });
     this.rpg = new RPG7({ scene: this.scene, camera: this.camera, physics: this.physics, player: this.player, fx: this.fx, audio: this.audio, onHit: (h) => this.boom(h) });
     this.rpg.onPass = (a, b) => this.throughGlass(a, b); this.player.floor = this.rubble.floor; this.D.skip = this.player.body;
-    this.strike = new Strike(this); this.charges = new Charges(this); this.guns = new Guns(this); this.drone = new Drone(this); this.war = new War(this); this.after = new Aftermath(this);
+    this.strike = new Strike(this); this.charges = new Charges(this); this.guns = new Guns(this); this.drone = new Drone(this); this.war = new War(this); this.toolgun = new Toolgun(this); this.after = new Aftermath(this);
     this.rpg.onTool = (id) => ({ laser: () => this.strike.call(), charge: () => this.charges.throw(this.rpg.weapon), toss: () => this.guns.toss(this.rpg.hold), fpv: () => this.drone.start() })[id]();
     this.rpg.onGun = (w) => this.guns.fire(w);
     LightVolume.renderer = r;
@@ -157,11 +159,12 @@ class Game {
     const [hx, hz] = MAP.half, P = this.player; x = clamp(x, -hx, hx); z = clamp(z, -hz, hz); const T = this.env.copse.byHandle, h = this.world.castRay(new RAPIER.Ray({ x, y: 140, z }, { x: 0, y: -1, z: 0 }), 150, true, undefined, undefined, P.collider, undefined, (c) => !T.has(c.handle) && !this.env.cars.byHandle.has(c.handle)), g = this.env.height(x, z);
     if (this.war.me) this.war.warp(x, h ? Math.max(g, 140 - h.timeOfImpact) : g, z); else P.put(x, h ? Math.max(g, 140 - h.timeOfImpact) : g, z, this.world, RAPIER); this.city.update?.(1, false); this.hud.hint('Ты на месте');
   }
+  slotIds() { return slots(this.settings.v.slots); }
   async rebuild() {
     if (this.busy) return;
     this.busy = true;
     await say('Отстраиваю дома');
-    this.D.reset();
+    this.toolgun.clear(); this.D.reset();
     this.rubble.clear(); this.shards.clear(); this.fire.clear(); this.fx.clear(); this.vol.clear(); this.rpg.clear(); this.peels.clear(); this.wells.clear(); this.strike.clear(); this.charges.clear(); this.guns.clear(); HITS.clear(); BURNS.clear(); this.drone.stop(false); this.war.reset(); this.rpg.mags = {}; this.after.clear(); this.falls.clear(); this.scree.clear(); this.hold = this.chores.length = 0;
     this.env.reset();
     await this.build(); this.settle();
@@ -269,7 +272,7 @@ class Game {
       },
       glassGone: (g, b) => V(b).dropTeeth(g),
       hole: (o) => this.hole(o),
-      propBroken: (p, pos, o) => this.spill(p.name, pos, o),
+      propBroken: (p, pos, o) => { this.spill(p.name, pos, o); if (p.boom) { const P = new THREE.Vector3(pos[0], pos[1] + 0.1, pos[2]), k = p.boom; this.D.after(rr(0.04, 0.3), () => { this.fx.fireball(P.x, P.y, P.z, 0.6 * k); this.detonate(P, new THREE.Vector3(0, -1, 0), { x: 0, y: 1, z: 0 }, 'tank', { size: k }); }); } }, // бочка, баллон, тротил
       decorBroken: (d, w) => this.spill(d.name || d.kind, w, {}),
       struck: (h, J, p) => this.env.struck(h, J, p),
     };
@@ -563,13 +566,15 @@ class Game {
         settings: this.settings, player: () => P, playing: () => this.playing, isAim: () => this.aimHeld,
         look: (dx, dy) => P.look(dx, dy, 0.0056 * sens()),
         fire: (on) => { this.fireHeld = on; if (on) this.fireTap = true; }, aim: () => (this.aimHeld = !this.aimHeld),
-        cabin: () => this.war.cabin(), boom: () => this.charges.blow(), slot: (i) => this.settings.set('slot', i), bag: () => this.openBag(), slow: () => (this.slow = !this.slow), fly: () => { if (P.ride) return; P.fly = !P.fly; P.vy = 0; }, ride: () => this.war.toggle(), rebuild: () => this.rebuild(), douse: () => this.douse(), pause: () => this.pause(),
+        cabin: () => this.war.cabin(), boom: () => this.charges.blow(), slot: (i) => this.settings.set('slot', i), bag: () => this.openBag(), spawn: () => this.openSpawn(), slow: () => (this.slow = !this.slow), fly: () => { if (P.ride) return; P.fly = !P.fly; P.vy = 0; }, ride: () => this.war.toggle(), rebuild: () => this.rebuild(), douse: () => this.douse(), pause: () => this.pause(),
       });
     }
     // инвентарь: время стоит, пока выбираешь
     this.openBag = () => { if (!this.playing || this.bag) return; this.bag = true; this.fireHeld = this.fireTap = false; this.edge.x = this.edge.y = 0; P.keys.clear(); this.hud.show(false); this.chart?.tick(false); this.touch?.show(false); this.inventory.show(true); if (document.pointerLockElement) document.exitPointerLock(); };
-    this.closeBag = (back = true) => { if (!this.bag) return; this.bag = false; this.inventory.show(false); if (this.atlas) { this.atlas = false; this.chart.show(false); } if (!back) return; this.hud.show(true); if (this.touch) this.touch.show(true); else lock(); };
+    this.closeBag = (back = true) => { if (!this.bag) return; this.bag = false; this.inventory.show(false); if (this.shop) { this.shop = false; this.spawnMenu.show(false); } if (this.atlas) { this.atlas = false; this.chart.show(false); } if (!back) return; this.hud.show(true); if (this.touch) this.touch.show(true); else lock(); };
     this.openMap = () => { if (!this.playing || this.bag) return; this.bag = this.atlas = true; this.fireHeld = this.fireTap = false; this.edge.x = this.edge.y = 0; P.keys.clear(); this.hud.show(false); this.touch?.show(false); this.chart.show(true); if (document.pointerLockElement) document.exitPointerLock(); };
+    this.openSpawn = () => { if (!this.playing || this.bag || this.war.me || this.drone.on) return; this.bag = this.shop = true; this.fireHeld = this.fireTap = false; this.edge.x = this.edge.y = 0; P.keys.clear(); this.hud.show(false); this.chart?.tick(false); this.touch?.show(false); this.spawnMenu.show(true); if (document.pointerLockElement) document.exitPointerLock(); };
+    this.spawnMenu = new SpawnMenu({ list: () => catalog(this), now: () => this.toolgun.what, pick: (id) => this.toolgun.choose(id), onClose: () => this.closeBag() });
     this.chart = new Chart({ env: this.env, D: () => this.D, player: () => P, close: () => this.closeBag(), go: (x, z) => { this.warp(x, z); this.closeBag(); } });
     $('mini').addEventListener('pointerup', (e) => { e.preventDefault(); this.openMap(); });
     this.inventory = new Inventory({ settings: this.settings, onClose: () => this.closeBag(), row: (it) => this.menu.row(it) });
@@ -598,6 +603,7 @@ class Game {
       if (e.code === 'F3') { e.preventDefault(); this.settings.set('perf', !this.settings.v.perf); return; }
       if (!this.playing) { if (e.code === 'Escape' && !e.repeat) this.menu.view('main'); return; }
       if (e.code === 'KeyI' || e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { if (this.bag) this.closeBag(); else this.openBag(); } return; }
+      if (e.code === 'KeyQ') { e.preventDefault(); if (!e.repeat) { if (this.shop) this.closeBag(); else this.openSpawn(); } return; }
       if (e.code === 'KeyM') { if (!e.repeat) { if (this.atlas) this.closeBag(); else this.openMap(); } return; }
       if (this.bag) { if (e.code === 'Escape') this.closeBag(); return; }
       if (['Space', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.code)) e.preventDefault();
@@ -610,6 +616,7 @@ class Game {
       if (e.code === 'KeyV' && P.ride) this.war.cabin(); else if (e.code === 'KeyV') { P.fly = !P.fly; P.vy = 0; }
       if (e.code === 'KeyR') this.rebuild();
       if (e.code === 'KeyX') this.douse();
+      if (e.code === 'KeyG' && this.toolgun.on) this.toolgun.next();
       if (e.code === 'Escape' && !document.pointerLockElement) this.pause();
     });
     addEventListener('keyup', (e) => P.keys.delete(e.code));
@@ -621,7 +628,7 @@ class Game {
       const f = (v, n) => { const q = v / n; return q < 0.06 ? 1 - q / 0.06 : q > 0.94 ? -(q - 0.94) / 0.06 : 0; };
       this.edge.x = document.pointerLockElement ? 0 : f(e.clientX, innerWidth); this.edge.y = document.pointerLockElement ? 0 : f(e.clientY, innerHeight);
     });
-    addEventListener('wheel', (e) => { if (this.playing && !this.bag && e.deltaY && this.war.me) this.war.pick((this.war.me.arm + (e.deltaY > 0 ? 1 : this.war.me.arms.length - 1)) % this.war.me.arms.length); else if (this.playing && !this.bag && e.deltaY) this.settings.set('slot', (this.settings.v.slot + (e.deltaY > 0 ? 1 : 3)) % 4); }, { passive: true });
+    addEventListener('wheel', (e) => { if (this.toolgun.held) { this.toolgun.reach = clamp(this.toolgun.reach * (e.deltaY > 0 ? 0.88 : 1.14), 2, 30); return; } if (this.playing && !this.bag && e.deltaY && this.war.me) this.war.pick((this.war.me.arm + (e.deltaY > 0 ? 1 : this.war.me.arms.length - 1)) % this.war.me.arms.length); else if (this.playing && !this.bag && e.deltaY) this.settings.set('slot', (this.settings.v.slot + (e.deltaY > 0 ? 1 : 3)) % 4); }, { passive: true });
     document.addEventListener('mouseleave', () => (this.edge.x = this.edge.y = 0));
     addEventListener('mousedown', (e) => { if (!this.playing) return; if (!document.pointerLockElement) lock(); if (e.button === 0) this.fireHeld = this.fireTap = true; if (e.button === 2) this.aimHeld = true; });
     addEventListener('mouseup', (e) => { if (e.button === 0) this.fireHeld = false; if (e.button === 2) this.aimHeld = false; });
@@ -759,9 +766,10 @@ class Game {
     this.timeScale = lerp(this.timeScale, this.slow ? 0.16 : this.hold > 0 ? 0.3 : 1, 1 - Math.exp(-dt * (this.hold > 0 ? 25 : 6))); this.hold -= dt;
     const sim = (this.playing && !this.bag) || this.demo ? dt * this.timeScale : 0;
     this.time += sim;
+    this.toolgun.update(dt, sim);
     if (sim > 0 && !this.busy) {
       if (this.drone.on) { if (this.fireTap && this.drone.hold < 0) this.drone.stop(); this.fireHeld = false; }
-      else if (this.war.me) this.war.drive(dt, sim); else if ((this.fireHeld || this.fireTap) && rpg.fire()) { const G = rpg.weapon.gun; this.touch?.buzz(G && !G.shot ? 14 : 45); if (!this.settings.v.auto && !G?.auto || rpg.tool === 'fpv') this.fireHeld = false; }
+      else if (this.war.me) this.war.drive(dt, sim); else if (!this.toolgun.on && (this.fireHeld || this.fireTap) && rpg.fire()) { const G = rpg.weapon.gun; this.touch?.buzz(G && !G.shot ? 14 : 45); if (!this.settings.v.auto && !G?.auto || rpg.tool === 'fpv') this.fireHeld = false; }
       this.fireTap = false; // короткое нажатие могло начаться и кончиться между кадрами
       if (this.edge.x || this.edge.y) P.turn(this.edge.x * dt * 2.2, this.edge.y * dt * 1.2);
       const was = this.was ??= new THREE.Vector3(), up = 1.2; P.update(dt); this.simulate(sim); this.trickle(sim);
@@ -771,7 +779,7 @@ class Game {
     if (sim > 0) { this.after.update(sim); this.storm *= Math.exp(-sim * 3); if (this.env.land.update()) this.shadowDirty = true; this.heap.update(sim); if (this.falls.update(sim)) this.shadowDirty = true; }
     this.drone.update(dt, sim); const rolled = this.war.update(dt, sim); this.strike.update(sim, this.playing && rpg.tool === 'laser'); this.charges.update(sim); this.guns.update(sim); this.peels.update(sim); this.wells.update(sim); this.strands.update(this.D.hangs);
     if (this.intro && !this.demo) this.fly(now);
-    rpg.aim = lerp(rpg.aim, this.aimHeld && this.playing && !this.war.me && rpg.tool !== 'fpv' && !(rpg.weapon.gun && rpg.refilling) ? 1 : 0, 1 - Math.exp(-dt * 13));
+    rpg.aim = lerp(rpg.aim, this.aimHeld && this.playing && !this.war.me && rpg.tool !== 'fpv' && !rpg.weapon.gun?.tool && !(rpg.weapon.gun && rpg.refilling) ? 1 : 0, 1 - Math.exp(-dt * 13));
     const fov = this.war.me ? lerp(this.baseFov(), this.war.me.K.info.heli ? 22 : 13, this.war.zoom) : this.drone.on || this.drone.lost > 0 ? 96 : lerp(this.baseFov(), rpg.weapon.gun?.zoom || (rpg.tool === 'toss' ? 48 : AIM_FOV), rpg.aim ** 1.5);
     if (Math.abs(cam.fov - fov) > 0.01) { cam.fov = fov; cam.updateProjectionMatrix(); }
     rpg.update(Math.max(dt, 1e-4), sim);

@@ -94,7 +94,7 @@ export class City {
 
   /** Какие дома рядом с точкой: вопрос задают тысячи раз за кадр, поэтому ответы разложены по клеткам. */
   index() {
-    const { g } = this, G = this.grid, m = 2.5; G.clear(); this.live = [];
+    const { g } = this, G = this.grid, m = 2.5; G.clear(); this.live = this.extra ? [this.extra] : []; // extra — «двор»: вещи, которые игрок создал сам
     for (const b of g.D.buildings) {
       const v = g.views.get(b), E = [b, v]; this.live.push(E); if (!v) continue; const P = [[-m, -b.size.depth - m], [b.size.len + m, -b.size.depth - m], [-m, b.size.depth + m], [b.size.len + m, b.size.depth + m]].map(([x, z]) => b.toWorld([x, 0, z]));
       const lim = (k, f) => Math.floor(f(...P.map((p) => p[k])) / GRID); for (let i = lim(0, Math.min); i <= lim(0, Math.max); i++) for (let j = lim(2, Math.min); j <= lim(2, Math.max); j++) { const k = i * 4096 + j; let a = G.get(k); if (!a) G.set(k, a = []); a.push(E); }
