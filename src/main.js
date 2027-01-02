@@ -654,7 +654,7 @@ class Game {
   /** Сколько счёта позволено процессору при текущей нагрузке. */
   relief() {
     const e = this.gov.ease, d = DEBRIS[this.settings.v.debris], k = [1, 0.7, 0.5, 0.35][e];
-    LIMITS.awake = Math.round(d.awake * k); LIMITS.bodies = Math.round(d.bodies * [1, 0.9, 0.8, 0.7][e]); this.rubble.maxLive = Math.round(d.live * k);
+    LIMITS.awake = Math.round(d.awake * k); LIMITS.bodies = Math.round(d.bodies * [1, 0.9, 0.8, 0.7][e]); this.rubble.maxLive = Math.round(d.live * k); LIMITS.props = Math.round(110 * k);
     this.vol.load = [1, 0.8, 0.62, 0.45][Math.max(e, Math.min(3, Math.ceil(this.gov.step / 2)))]; this.fx.mult = this.fx.base * [1, 0.85, 0.7, 0.5][e]; this.fx.fill = this.fx.fill0 * [1, 0.85, 0.7, 0.55][e] * (this.gov.step > 2 ? 0.75 : 1); this.budget = [3, 2.4, 1.9, 1.4][e]; this.lag = [0, 0, 1, 2][e]; Herd.haste = [1, 1.15, 1.4, 1.8][e];
   }
 

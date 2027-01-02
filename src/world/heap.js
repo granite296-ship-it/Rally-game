@@ -4,7 +4,7 @@
 
 import { clamp, noise2, hash } from '../core/math.js';
 
-const WALL = 1e3, EPS = 0.006, REPOSE = 0.66, WIDE = Math.SQRT2; // REPOSE — крутизна, на которой держится битый бетон
+const WALL = 1e3, EPS = 0.006, REPOSE = 0.66, TALL = 5, WIDE = Math.SQRT2; // REPOSE — крутизна, на которой держится битый бетон
 const NEAR = [[1, 0, 1], [-1, 0, 1], [0, 1, 1], [0, -1, 1], [1, 1, WIDE], [-1, 1, WIDE], [1, -1, WIDE], [-1, -1, WIDE]];
 
 export class Heap {
@@ -37,12 +37,21 @@ export class Heap {
     const h = this.world.castRay(r, 3.5, true, undefined, undefined, undefined, undefined, (c) => { const q = by.get(c.handle); return !q || !!(q.el && !q.cluster); }); return t.b[at] = !h ? 0 : h.timeOfImpact < 1e-3 ? WALL : clamp(2.3 - h.timeOfImpact, -1, 1.6); // узел внутри стены: туда ничего не насыпать
   }
 
+  /** Здесь уже гора: бой скатывается туда, где ниже и куда не мешает стена. */
+  aside(x, z) {
+    const { W, H, STEP, X0, Z0 } = this, at = (x, z) => clamp(Math.round((z - Z0) / STEP), 1, H - 2) * W + clamp(Math.round((x - X0) / STEP), 1, W - 2), o = at(x, z), a = this.amount(o); if (a < 2) return null;
+    const ray = this.ray, by = this.D.byCollider, T = this.top(o), wall = (c) => { const q = by.get(c.handle); return !!(q?.el && !q.cluster); }, turn = Math.random() * 6.28; let best = null, low = T - 0.9;
+    for (let i = 0; i < 7; i++) { const w = turn + i * 2.4, d = 1.6 + i * 0.75, X = x + Math.cos(w) * d, Z = z + Math.sin(w) * d, n = at(X, Z); if (this.land.hard[n] && this.base(n) === WALL) continue; const Y = this.top(n); if (Y >= low) continue; ray.origin.x = x; ray.origin.y = Math.min(T, Y + 1.8); ray.origin.z = z; ray.dir.x = Math.cos(w); ray.dir.y = 0; ray.dir.z = Math.sin(w); if (this.world.castRay(ray, d + 1.3, true, undefined, undefined, undefined, undefined, wall)) continue; low = Y; best = [X, Z]; }
+    return best;
+  }
+
   /** Насыпать в точку vol кубометров с разбросом r. */
   pour(x, z, vol, brick = 0, r = 0.7) {
+    for (let i = 0; i < 3; i++) { const q = this.aside(x, z); if (!q) break; [x, z] = q; r = Math.min(r, 0.45); }
     const { W, H, STEP, X0, Z0 } = this, n = Math.ceil((r * 1.8) / STEP), ci = Math.round((x - X0) / STEP), cj = Math.round((z - Z0) / STEP), L = []; let sum = 0;
     for (let j = Math.max(1, cj - n); j <= Math.min(H - 2, cj + n); j++) for (let i = Math.max(1, ci - n); i <= Math.min(W - 2, ci + n); i++) { const dx = (X0 + i * STEP - x) / r, dz = (Z0 + j * STEP - z) / r, w = Math.exp(-dx * dx - dz * dz); if (w < 0.03 || (this.land.hard[j * W + i] && this.base(j * W + i) === WALL)) continue; L.push([j * W + i, w]); sum += w; }
     if (!sum) return; const k = vol / (sum * STEP * STEP); this.total += vol; this.land.touched = true;
-    for (const [o, w] of L) { const t = this.tile(o, true), at = this.at; if (this.land.hard[o]) this.base(o, t); t.a[at] += w * k; t.m[at] += w * k * brick; this.mark(o); this.hot.add(o); }
+    for (const [o, w] of L) { const t = this.tile(o, true), at = this.at; if (this.land.hard[o]) this.base(o, t); const m = Math.min(w * k, Math.max(0, TALL - t.a[at])); t.a[at] += m; t.m[at] += m * brick; /* выше TALL не растёт: остальное ушло в пустоты под кучей */ this.mark(o); this.hot.add(o); }
   }
   mark(o) { const i = o % this.W, j = (o - i) / this.W, C = this.CELLS, a = Math.floor(i / C), b = Math.floor(j / C); for (const tx of i % C ? [a] : [a - 1, a]) for (const tz of j % C ? [b] : [b - 1, b]) if (tx >= 0 && tz >= 0 && tx < this.TX && tz < this.TZ) { const k = tz * this.TX + tx; if (!this.wet.has(k)) this.wet.set(k, 0); } }
 
@@ -54,10 +63,11 @@ export class Heap {
   }
 
   flow(o) {
-    const t = this.tile(o), at = this.at, a = t ? t.a[at] : 0; if (a < EPS) return; const { W } = this, in0 = this.land.hard[o], T = this.base(o, t) + a, rep = REPOSE * (0.72 + 0.62 * hash(o % 977, (o / W) | 0, 5)) * this.STEP; let best = 0.02, to = -1;
-    for (let q = 0; q < 8; q++) { const [dx, dz, l] = NEAR[q], n = o + dx + dz * W; if (l > 1 && (in0 || this.land.hard[n])) continue; const u = this.tile(n), b = u ? u.a[this.at] : 0, Y = b > EPS || this.land.hard[n] ? this.base(n) + b : this.land.h[n], d = T - Y - rep * l; if (d > best && this.gate(o, n, Math.max(T - Math.min(a, 0.5) * 0.5, Y))) { best = d; to = n; } }
+    const t = this.tile(o), at = this.at, a = t ? t.a[at] : 0; if (a < EPS) return; const { W } = this, in0 = this.land.hard[o], T = this.base(o, t) + a, rep = REPOSE * (0.72 + 0.62 * hash(o % 977, (o / W) | 0, 5)) * this.STEP; let best = 0.02, to = -1; const hard = (n) => this.land.hard[n];
+    for (let q = 0; q < 8; q++) { const [dx, dz, l] = NEAR[q], n = o + dx + dz * W; if (l > 1 && (in0 || this.land.hard[n])) continue; const u = this.tile(n), b = u ? u.a[this.at] : 0, Y = b > EPS || this.land.hard[n] ? this.base(n) + b : this.land.h[n], d = T - Y - rep * l; if (d > best && !(hard(n) && this.base(n) === WALL) && (this.gate(o, n, Math.max(T - Math.min(a, 0.5) * 0.5, Y)))) { best = d; to = n; } }
+    if (to < 0 && a > 3.8) for (let q = 0; q < 4; q++) { const n = o + NEAR[q][0] + NEAR[q][1] * W, d = T - this.top(n) - rep; if (d > 1.5 && d > best && !(hard(n) && this.base(n) === WALL)) { best = d; to = n; } } // заперт со всех сторон, а бой уже под четыре метра: продавит любую перегородку
     if (to < 0) return; const i = to % W, j = (to - i) / W; if (i < 1 || j < 1 || i > W - 2 || j > this.H - 2) return;
-    const m = Math.min(a, best * 0.45), s = t.m[at] * (m / a), u = this.tile(to, true), v = this.at; t.a[at] -= m; t.m[at] -= s; u.a[v] += m; u.m[v] += s; this.mark(o); this.mark(to); this.hot.add(o); this.hot.add(to);
+    const m = Math.min(a, best * (a > 3 ? 0.7 : 0.45)), s = t.m[at] * (m / a), u = this.tile(to, true), v = this.at; t.a[at] -= m; t.m[at] -= s; u.a[v] += m; u.m[v] += s; this.mark(o); this.mark(to); this.hot.add(o); this.hot.add(to);
     for (const [dx, dz] of NEAR) { const n = o + dx + dz * W; if (!this.hot.has(n) && this.amount(n) > EPS) this.hot.add(n); }
   }
 
