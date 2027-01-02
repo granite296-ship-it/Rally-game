@@ -13,7 +13,7 @@ import { Torch } from './player/torch.js';
 import { MOOD, setMood, SUN_COLOR, LAMP } from './render/mood.js';
 import { RELIEF } from './render/relief.js';
 import { HITS } from './render/pocks.js';
-import { BLAST, scaled, surge } from './blast.js';
+import { BLAST, TNT, plume, scaled, scorch, surge } from './blast.js';
 import { Shards } from './render/glass.js';
 import { Herd } from './render/herd.js';
 import { FELL, MAP, SPAWN, SPAWN_YAW, loaded, loading } from './world/plan.js';
@@ -188,6 +188,11 @@ class Game {
     const dustC = { concrete: [0.50, 0.48, 0.44], brick: [0.56, 0.51, 0.44] };
     return {
       elementChanged: (el) => V(el.building).element(el),
+      slump: (p, r, h) => { // подъезд сложился: светлая бетонная пыль вырастает выше крыши и долго стоит
+        const T = this.vol, c = MOOD.season === 2 ? [0.5, 0.49, 0.47] : [0.37, 0.35, 0.32], n = clamp(Math.round(r / 3.5), 2, 6); for (let i = 0; i < n; i++) { const a = R1() * 6.28, q = (i / n) * r; T.ball(p[0] + Math.cos(a) * q, p[1] + h * (0.1 + 0.16 * i), p[2] + Math.sin(a) * q, { wait: 0.5 + i * 0.4, R: clamp(r * 0.75, 4, 15) * rr(0.8, 1.15), life: rr(16, 26) * clamp(0.6 + T.linger / 50, 0.7, 2.4), rise: rr(1.6, 4), hot: 0, grow: 0.9, lag: 0.3, c, fine: 2.8, dens: 0.9, roll: 1.2, squash: 0.8, floor: -0.2, top: h * 1.6 }); }
+        for (let i = 0; i < 26; i++) { const a = R1() * 6.28, s = rr(8, 26); this.fx.add(p[0] + Math.cos(a) * 3, rr(0.3, 2), p[2] + Math.sin(a) * 3, Math.cos(a) * s, rr(0.2, 2), Math.sin(a) * s, { wait: rr(1, 2.6), life: rr(8, 18), s0: 1.2, s1: rr(4, 8), c: [c[0] * 0.85, c[1] * 0.85, c[2] * 0.85], a: rr(0.22, 0.4), drag: 1.3, lift: 0.03, swirl: 1.2, jet: 0.6 }); }
+      },
+      stirred: (k) => { const v = V(k.building); if (v?.bodyIds.has(k)) v.loose.add(k); },
       soot: (b, q, r, k) => { const v = V(b); if (v) { this.chores.push(() => v.volume.burn(q, r, k, 0)); this.chores.push(() => v.volume.burn(q, r * 0.8, 0.35 + 0.45 * k, 1)); } },
       clusterMesh: (k) => V(k.building).cluster(k),
       clusterRemoved: (k) => V(k.building).remove(k),
@@ -392,19 +397,21 @@ class Game {
   }
 
   /** Взрыв с полным набором последствий. */
-  detonate(p, dir, n, id, { skip = null, hit = true, size = 1, vent = 1 } = {}) {
+  detonate(p, dir, n, id, { skip = null, hit = true, size = 1, vent = 1, kg = (TNT[id] || 1) * size ** 3 } = {}) {
+    if (!BLAST[id].bomb) this.fx.rise = plume(kg);
     const B = BLAST[id], k = size * (id === 'tank' ? 1 : this.power ** 0.42), P = [p.x, p.y, p.z], D = this.D, Q = this.rubble;
     const shards = Math.round((B.frags || 0) * size ** 3); // тяжёлых осколков столько, сколько корпуса; у гранат их хватает только на стену, в которую попали
     const earth = !B.bomb && n.y > 0.5 && p.y < 1 + this.env.height(p.x, p.z) && !this.env.inHouse(p.x, p.z), [sa, sc] = earth ? this.env.surface(p.x, p.z) : [0, 0], stony = sa > 90 || sc > 90;
     if (B.fx && id !== 'tbg' && id !== 'tank') { if (earth) this.fx.burst(p.x, p.y, p.z, 0.27 * B.fx * k, { hard: stony, snow: MOOD.season === 2 && !stony }); else this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8, [n.x, n.y, n.z]); }
     const o = scaled(B, k); o.born = D.time; // дома, которые проснутся от взрыва позже, догонят ту же волну
-    const aim = [dir.x, dir.y, dir.z], burst = (only) => { if (B.bomb) D.bomb(P, aim, o, only); else D.explode(P, aim, o, only); const force = Math.min(3, o.push ** 0.5); if (B.vent) D.vent(P, aim, B.vent * k * vent, force, only); if (B.wave) D.wave(P, aim, B.wave * k, force, only, B.bomb ? o.core : 0, B.fog); }, burn = (b, v) => { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, !B.bomb ? 0.95 : id === 'odab' ? 0.8 : 0.5, 0], [B.scar * k * (B.bomb ? 1.35 : 1), B.bomb ? 0.5 : 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2), hide = !ch && v.volume.within(q); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m, hide)); };
+    const aim = [dir.x, dir.y, dir.z], burst = (only) => { if (B.bomb) D.bomb(P, aim, { ...o, frames: 2.9 * kg ** (1 / 3) }, only); else D.explode(P, aim, o, only); const force = Math.min(3, o.push ** 0.5); if (B.vent) D.vent(P, aim, B.vent * k * vent, force, only); if (B.wave) D.wave(P, aim, B.wave * k, force, only, B.bomb ? o.core : 0, B.fog); }, burn = (b, v) => { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, !B.bomb ? 0.95 : id === 'odab' ? 0.8 : 0.5, 0], [B.scar * k * (B.bomb ? 1.35 : 1), B.bomb ? 0.5 : 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2), hide = !ch && v.volume.within(q); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m, hide)); };
+    const lick = scorch(kg), sear = (b, v) => { if (lick && v) for (let i = 0; i < 5; i++) this.chores.push(() => v.volume.sear(b.toRest(P), lick, B.fog ? 1.1 : 0.95, i, 5)); }; if (lick) for (const [b, v] of this.city.near(P, lick)) sear(b, v);
     for (const [b, v] of this.city.near(P, B.soot * k + 1)) { burn(b, v);
       if (B.bomb || Math.abs(n.y) > 0.5 || B.soot < 1 || id === 'tbg' && !hit) continue; // пробоина в фасаде: чёрная гарь вокруг и языки копоти вверх по стене
       const q = b.toRest(P), r = B.soot * k; this.chores.push(() => { v.volume.burn(q, r * 1.15, 1, 1); for (let i = 1; i < 5; i++) v.volume.burn([q[0] + rr(-0.3, 0.3) * r, q[1] + i * 0.55 * r, q[2]], r * (0.95 - i * 0.13), 0.95 - i * 0.16, 0); }); }
     this.chores.push(() => Q.scorch(...P, B.soot * k * 1.1, 0.25 + B.fire * 0.7));
     burst(null);
-    const wall = this.city.blast(P, Math.max(o.R + 0.5, o.panels, Math.min(B.bomb ? 20 : 12, o.decor * 5)), o.glass, (b) => { burst(b); burn(b, this.views.get(b)); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); if (shards) this.chores.push(() => this.riddle(P, shards, b)); }, 1.6);
+    const wall = this.city.blast(P, Math.max(o.R + 0.5, o.panels, Math.min(B.bomb ? 20 : 12, o.decor * 5)), o.glass, (b) => { burst(b); burn(b, this.views.get(b)); sear(b, this.views.get(b)); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); if (shards) this.chores.push(() => this.riddle(P, shards, b)); }, 1.6);
     if (o.glass > 12) this.env.quarter.shake(o.glass, p, (t, f) => D.after(t, f));
     if (!B.bomb && B.fx >= 0.5 && B.rays >= 30 && this.strike.comets.length < 20) for (let i = 0, m = Math.round(3 * k); i < m; i++) this.strike.comet(this.v3.set(p.x + n.x * 0.3, Math.max(0.3, p.y + n.y * 0.3), p.z + n.z * 0.3), 0.55, rr(7, 17), n); // дымящие куски летят по дугам
     const rays = Math.round(B.rays * Math.min(2, k) * (earth ? 1.5 : 1)), at = p.clone(), N = { x: n.x, y: n.y, z: n.z }; if (earth) at.y += 0.5; for (let left = rays; left > 0; left -= 24) this.chores.push(() => this.shrapnel(at, N, Math.min(24, left), (earth || B.bomb ? 20 : 11) * k));

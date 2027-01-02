@@ -126,31 +126,33 @@ export class Volumes {
       // aP низ столба и радиус у основания; aS высота, где он уже оторвался от огня, густота, зерно; aB снос ветром, расширение, скорость; aC цвет и отсвет огня снизу
       vertexShader: /* glsl */`
         attribute vec4 aP, aS, aB, aC; varying vec3 vW; flat varying vec3 vLo, vHi; flat varying vec4 vP, vS, vB, vC;
-        void main(){ vP=aP; vS=aS; vB=aB; vC=aC; float h=aS.x, r=(aP.w+h*aB.z)*1.15; vec3 b=vec3(aB.x,0.,aB.y)*h; vLo=aP.xyz+min(b,0.)-vec3(r,0.,r); vHi=aP.xyz+max(b,0.)+vec3(r,h,r); vLo.y+=aS.y*h;
+        void main(){ vP=aP; vS=aS; vB=aB; vC=aC; float h=aS.x, r=(aP.w+h*aB.z*2.15)*1.2; vec3 b=vec3(aB.x,0.,aB.y)*h; vLo=aP.xyz+min(b,0.)-vec3(r,0.,r); vHi=aP.xyz+max(b,0.)+vec3(r,h,r); vLo.y+=aS.y*h;
           vW=mix(vLo,vHi,position*.5+.5); gl_Position=projectionMatrix*viewMatrix*vec4(vW,1.); }`,
       fragmentShader: /* glsl */`
         varying vec3 vW; flat varying vec3 vLo, vHi; flat varying vec4 vP, vS, vB, vC; ${RAY} uniform vec3 uSun, uSunC, uAmb, uFog; uniform float uFogD; uniform vec4 uFire[3];
-        vec2 mw;
-        bool around(vec3 p){ vec3 q=p-vP.xyz; float y=q.y/vS.x; if(y<vS.y||y>1.) return false; q.xz-=vB.xy*q.y*(.35+.65*y); return length(q.xz)<(vP.w+q.y*vB.z)*(1.35+.75*min(1.,q.y*.35)); } // без шума: попал ли вообще в столб
-        float lump(vec3 p){ vec3 q=p-vP.xyz; float y=q.y/vS.x; if(y>1.) return 0.; q.xz-=vB.xy*q.y*(.35+.65*y)-mw; float R=vP.w+q.y*vB.z, r=length(q.xz)/R; if(r>1.35) return 0.;
-          float a=1.-abs(2.*texture(uN,vec3(q.x,q.y-uT*vB.w,q.z)*.19*vec3(1.,.8,1.)+vS.w*3.1).r-1.); return smoothstep(0.,.4+.3*y,1.-r+(a-.58)*(1.05+.5*y)-.22*y)*smoothstep(1.,.62,y); }
+        vec2 mw; float sc; // sc — у высокого столба и клубы крупнее
+        float wid(float h, float y){ return vP.w+h*vB.z*(.45+1.7*y*y); } // чем выше, тем шире расходится
+        bool around(vec3 p){ vec3 q=p-vP.xyz; float y=q.y/vS.x; if(y<vS.y||y>1.) return false; q.xz-=vB.xy*q.y*(.35+.65*y); return length(q.xz)<wid(q.y,y)*(1.35+.75*min(1.,q.y*.35)); } // без шума: попал ли вообще в столб
+        float lump(vec3 p){ vec3 q=p-vP.xyz; float y=q.y/vS.x; if(y>1.) return 0.; q.xz-=vB.xy*q.y*(.35+.65*y)-mw; float R=wid(q.y,y), r=length(q.xz)/R; if(r>1.35) return 0.;
+          float a=1.-abs(2.*texture(uN,vec3(q.x*sc,q.y*sc-uT*vB.w,q.z*sc)*.19*vec3(1.,.8,1.)+vS.w*3.1).r-1.); return smoothstep(0.,.4+.3*y,1.-r+(a-.58)*(1.05+.9*y)-.30*y)*smoothstep(1.,.45,y)*(1.-.75*y); }
         vec2 dens(vec3 p){
-          vec3 q=p-vP.xyz; float y=q.y/vS.x; if(y<vS.y||y>1.) return vec2(0.); q.xz-=vB.xy*q.y*(.35+.65*y); float R=vP.w+q.y*vB.z, w=q.y-uT*vB.w, s=1./(1.1+R*.95); if(length(q.xz)>R*(1.35+.75*min(1.,q.y*.35))) return vec2(0.);
-          vec2 m=(texture(uN,vec3(q.x*.05,w*.045,q.z*.05)+vS.w).rg-.5)*R*1.7*min(1.,q.y*.35); q.xz+=m; mw=m; float r=length(q.xz)/R; if(r>1.35) return vec2(0.);
-          vec3 u=vec3(q.x,w,q.z); float a=1.-abs(2.*texture(uN,u*.19*vec3(1.,.8,1.)+vS.w*3.1).r-1.), b=1.-abs(2.*texture(uN,u*.44+vS.w*1.7).g-1.);
+          vec3 q=p-vP.xyz; float y=q.y/vS.x; if(y<vS.y||y>1.) return vec2(0.); q.xz-=vB.xy*q.y*(.35+.65*y); float R=wid(q.y,y), w=q.y*sc-uT*vB.w; if(length(q.xz)>R*(1.35+.75*min(1.,q.y*.35))) return vec2(0.);
+          vec2 m=(texture(uN,vec3(q.x*sc*.05,w*.045,q.z*sc*.05)+vS.w).rg-.5)*R*1.7*min(1.,q.y*.35); q.xz+=m; mw=m; float r=length(q.xz)/R; if(r>1.35) return vec2(0.);
+          vec3 u=vec3(q.x*sc,w,q.z*sc); float a=1.-abs(2.*texture(uN,u*.19*vec3(1.,.8,1.)+vS.w*3.1).r-1.), b=1.-abs(2.*texture(uN,u*.44+vS.w*1.7).g-1.);
           #ifdef LITE
           float c=.55;
           #else
           float c=1.-abs(2.*texture(uN,u*1.05).b-1.);
           #endif
-          float k=smoothstep(0.,5.,q.y), n=mix(b*.62+c*.38,a*.56+b*.31+c*.13,k), d=1.-r+(n-.60)*(1.05+.5*y)-.22*y; float e=smoothstep(1.,.62,y)*smoothstep(vS.y-.001,vS.y+.10,y+.0001)*smoothstep(-.1,1.4,q.y);
+          float k=smoothstep(0.,5.,q.y), n=mix(b*.62+c*.38,a*.56+b*.31+c*.13,k), d=1.-r+(n-.60)*(1.05+.9*y)-.30*y; float e=smoothstep(1.,.45,y)*(1.-.75*y)*smoothstep(vS.y-.001,vS.y+.10,y+.0001)*smoothstep(-.1,1.4,q.y);
           return vec2(smoothstep(0.,.30+.35*y,d)*e,n); }
         void main(){
           vec3 rd=normalize(vW-cameraPosition); float t0,t1; if(!span(vLo,vHi,rd,t0,t1)) discard;
+          sc=pow(clamp(30./vS.x,.02,1.),.62);
           { float s=(t1-t0)/14., a=-1., b=t0; for(int i=0;i<15;i++){ float t=t0+s*float(i); if(around(cameraPosition+rd*t)){ if(a<0.) a=t; b=t; } } if(a<0.) discard; t0=max(t0,a-s); t1=min(t1,b+s); } // отрезать пустоту: шаги тратятся только на сам дым
           float n=floor(mix(8.,26.,clamp((t1-t0)/12.,0.,1.))*clamp(uQ,.3,1.))+3., dt=(t1-t0)/n, T=1., zc=-1.; vec3 C=vec3(0.); t0+=dt*jit(gl_FragCoord.xy); float ph=.72+.6*pow(max(dot(rd,uSun),0.),4.);
           for(int i=0;i<34;i++){ if(float(i)>=n||T<.03) break; float t=t0+dt*float(i); vec3 p=cameraPosition+rd*t; vec2 d=dens(p); if(d.x<.01) continue; if(zc<0.) zc=t;
-            float q=p.y-vP.y, R=vP.w+q*vB.z, K=vS.z/(.35+R*.55), a=1.-exp(-d.x*dt*K), sh=lump(p+uSun*R*.62)*R*K*.8;
+            float q=p.y-vP.y, R=wid(q,clamp(q/vS.x,0.,1.)), K=vS.z/(.35+R*.55), a=1.-exp(-d.x*dt*K), sh=lump(p+uSun*R*.62)*R*K*.8;
             vec3 c=vC.rgb*(uSunC*exp(-sh)*ph*(.75+.5*d.y)+uAmb*(.45+.55*d.y)*(.55+.45*exp(-sh*.5)));
             c+=vec3(1.,.24,.035)*vC.w*exp(-q*1.5/(.5+vP.w))*.34*(1.1-d.y); for(int k=0;k<3;k++){ vec3 df=uFire[k].xyz-p; c+=vC.rgb*vec3(1.,.36,.09)*uFire[k].w*6./(.5+dot(df,df)); }
             C+=T*a*c; T*=1.-a; }
@@ -196,7 +198,7 @@ export class Volumes {
     GI.uSmkT.value = (GI.uSmkT.value + dt * 0.55) % 628.318; if (!this.shady) { GI.uSmkN.value = 0; return; }
     for (const b of this.list) { if (b.wait > 0) continue; const g = 1 - Math.exp(-b.grow * b.t), er = clamp((b.k - b.lag) / (1 - b.lag), 0, 1); put(b.x, b.y, b.z, b.R * (0.16 + 0.84 * g) * (1.05 + 0.35 * b.k), 2.3 * b.dens * (1 - er) ** 1.4); }
     for (let i = this.veils.length - 1; i >= 0; i--) { const v = this.veils[i]; v.t += dt; if (v.t > v.life) { this.veils.splice(i, 1); continue; } const u = v.t / v.life; v.y += v.rise * Math.exp(-v.t * 0.4) * dt; v.x += wind.x * 0.8 * dt; v.z += wind.z * 0.8 * dt; put(v.x, v.y, v.z, v.R * (0.3 + 0.7 * (1 - Math.exp(-v.t * 5))) * (1 + 0.5 * u), v.k * (1 - u) ** 1.2); }
-    for (const q of this.stacks) for (let i = 0; i < 4; i++) { const u = [0.1, 0.27, 0.5, 0.78][i], y = q.h * u; if (u < q.cut) continue; const e = y * (0.35 + 0.65 * u) * 0.4, R = q.r + y * (q.fat || 0.13); put(q.x + wind.x * e, q.y + y, q.z + wind.z * e, Math.max(R * 1.35, q.h * 0.13), 2.4 * q.k * (1 - 0.55 * u) * (1 - q.cut * 0.6)); }
+    for (const q of this.stacks) for (let i = 0; i < 4; i++) { const u = [0.1, 0.27, 0.5, 0.78][i], y = q.h * u; if (u < q.cut) continue; const e = y * (0.35 + 0.65 * u) * 0.4, R = q.r + y * (q.fat || 0.13) * (0.45 + 1.7 * u * u); put(q.x + wind.x * e, q.y + y, q.z + wind.z * e, Math.max(R * 1.35, q.h * 0.13), 2.4 * q.k * (1 - 0.55 * u) * (1 - q.cut * 0.6)); }
     L.sort((a, b) => b.w - a.w); const n = Math.min(N, L.length), { uSmk, uSmkK, uSmkN } = GI; for (let i = 0; i < n; i++) { uSmk.value[i].set(L[i].x, L[i].y, L[i].z, L[i].R); uSmkK.value[i] = L[i].k; } uSmkN.value = n;
   }
   // ------------------------------------------------------------ столбы дыма
@@ -205,7 +207,7 @@ export class Volumes {
     const L = this.stacks; t *= this.linger; let own = null, n = 0; for (const q of L) if (q.self > 0 && !q.cut) { n++; if (!own || q.r * q.k + q.born * 1e-4 < own.r * own.k + own.born * 1e-4) own = q; }
     if (n >= this.stand && own) own.self = 1e-3; // самый жидкий и старый уступает место: отрывается и уплывает
     if (L.length >= PLUMES) { let i = L.findIndex((q) => q.cut); if (i < 0) i = L.findIndex((q) => q.self); if (i < 0) return; L.splice(i, 1); }
-    L.push({ stand, born: this.u.uT.value, deep: k, next: 2, key: null, x, y, z, r, k: k * 0.7, want: k, h: 2, cut: 0, max: h, seed: Math.random() * 7, tone, hot, t: 0, self: Math.max(t, 2.5), fat: 0.15 });
+    L.push({ stand, born: this.u.uT.value, deep: k, next: 2, key: null, x, y, z, r, k: k * 0.7, want: k, h: 2, cut: 0, max: h, seed: Math.random() * 7, tone, hot, t: 0, self: Math.max(t, 2.5), fat: 0.15 * Math.min(1, (27 / Math.max(1, h)) ** 0.12) });
   }
   /** Сколько секунд дымится место удара. Уже стоящие столбы перестраиваются под новый срок. */
   setLinger(s) { for (const q of this.stacks) if (q.self > 0 && !q.cut) q.self *= s / this.linger; this.linger = s; }
@@ -222,16 +224,16 @@ export class Volumes {
   puff(dt) {
     const L = this.stacks, fx = this.fx, all = Math.max(1, L.length / 5), r = () => Math.random() - 0.5;
     for (const q of L) { if (!q.ask && q.cut) continue; const S = 0.5 + 0.55 * q.r; q.emit = (q.emit || 0) + dt * (1.6 + 3.4 * q.k) * fx.mult / all;
-      while (q.emit > 1) { q.emit--; const u = Math.random(), T = q.tone, c = T.length ? T : [T, T, T], w = 0.8 + 0.5 * u, up = this.tall ** 0.5, life = clamp(q.max * up / 2.6, 2.5, 22) * (0.7 + 0.6 * u);
-        fx.add(q.x + r() * q.r * 1.6, q.y + 0.3 + Math.random() * 0.5, q.z + r() * q.r * 1.6, r() * 0.7, (1.5 + 1.7 * u + 0.5 * S) * up, r() * 0.7, { life, s0: 0.5 * S, s1: (1.5 + 1.7 * u) * S, c: c.map((v) => v * w), a: 0.30 + 0.38 * q.k, t: q.hot * 0.5 * u, cool: 4, drag: 0.22, lift: 0.35, hard: u > 0.6 ? 1 : 0, swirl: 1.2, keep: true }); } }
+      while (q.emit > 1) { q.emit--; const u = Math.random(), T = q.tone, c = T.length ? T : [T, T, T], w = 0.8 + 0.5 * u, up = this.tall ** 0.5, big = Math.max(1, q.max / 34), life = clamp(q.max * up / 2.6, 2.5, 24) * (0.7 + 0.6 * u);
+        fx.add(q.x + r() * q.r * 1.6, q.y + 0.3 + Math.random() * 0.5, q.z + r() * q.r * 1.6, r() * 0.7 * big ** 0.9, (1.5 + 1.7 * u + 0.5 * S) * up * big ** 0.75, r() * 0.7 * big ** 0.9, { life, s0: 0.5 * S, s1: (1.5 + 1.7 * u) * S * big ** 0.55, c: c.map((v) => v * w), a: 0.30 + 0.38 * q.k, t: q.hot * 0.5 * u, cool: 4, drag: 0.22, lift: 0.35, hard: u > 0.6 ? 1 : 0, swirl: 1.2, keep: true }); } }
   }
   stack(dt, cam, wind) {
     const L = this.stacks, e = cam.position, [P, S, B, C] = this.pa.map((a) => a.array); let n = 0;
-    for (let i = L.length - 1; i >= 0; i--) { const q = L[i], top = q.max * this.tall; q.t += dt; if (q.self) { q.ask = q.t < q.self; q.hot *= Math.exp(-dt * 1.3); q.h += Math.min((top - q.h) * (1 - Math.exp(-dt * 0.85)), 14 * dt);
+    for (let i = L.length - 1; i >= 0; i--) { const q = L[i], top = q.max * this.tall; q.t += dt; if (q.self) { q.ask = q.t < q.self; q.hot *= Math.exp(-dt * 1.3); q.h += Math.min((top - q.h) * (1 - Math.exp(-dt * 0.85)), (3 + 0.03 * Math.max(0, top - q.h)) * dt);
         q.want = q.deep * (q.t < 9 ? 1 : 0.5 + 0.5 * Math.exp(-(q.t - 9) * 0.04)) * (0.9 + 0.1 * Math.sin(q.t * 0.23 + q.seed)); if (q.t > q.next && q.stand && this.ground && q.ask) { q.next = q.t + 1.5; q.y += (this.ground(q.x, q.y, q.z) - 0.2 - q.y) * 0.5; } } else q.h += (top - q.h) * (1 - Math.exp(-dt * 0.11)) + Math.min(2.2, top - q.h) * dt * 0.5; if (!q.ask) { q.cut = Math.min(1, q.cut + dt * 2.6 / q.h); q.want = q.k * 0.995; } q.ask = dt > 0 ? false : q.ask; q.k += (q.want - q.k) * (1 - Math.exp(-dt * 0.8)); if (q.cut >= 0.97 || (q.k < 0.02 && q.t > 4)) { L.splice(i, 1); continue; } q.d = Math.hypot(q.x - e.x, q.z - e.z); }
     if (this.flat) { this.puff(dt); return 0; }
     L.sort((a, b) => b.d - a.d); const wl = 0.20;
-    for (const q of L) { const o = n++ * 4; P[o] = q.x; P[o + 1] = q.y; P[o + 2] = q.z; P[o + 3] = q.r; S[o] = q.h; S[o + 1] = q.cut; S[o + 2] = 3.4 * q.k * (1 - q.cut * 0.6); S[o + 3] = q.seed; B[o] = wind.x * wl * 2; B[o + 1] = wind.z * wl * 2; B[o + 2] = (q.fat || 0.13) + 0.05 * q.cut; B[o + 3] = 2.1; const T = q.tone, c = T.length ? T : [T * 1.05, T, T * 0.96]; C[o] = c[0]; C[o + 1] = c[1]; C[o + 2] = c[2]; C[o + 3] = q.cut ? 0 : q.hot; }
+    for (const q of L) { const o = n++ * 4; P[o] = q.x; P[o + 1] = q.y; P[o + 2] = q.z; P[o + 3] = q.r; S[o] = q.h; S[o + 1] = q.cut; S[o + 2] = 3.4 * q.k * (1 - q.cut * 0.6); S[o + 3] = q.seed; B[o] = wind.x * wl * 2; B[o + 1] = wind.z * wl * 2; const lean = Math.min(1, 42 / q.h) ** 0.55; B[o] *= lean; B[o + 1] *= lean; B[o + 2] = (q.fat || 0.13) + 0.05 * q.cut; B[o + 3] = 2.1; const T = q.tone, c = T.length ? T : [T * 1.05, T, T * 0.96]; C[o] = c[0]; C[o + 1] = c[1]; C[o + 2] = c[2]; C[o + 3] = q.cut ? 0 : q.hot; }
     const f = cam.projectionMatrix.elements[5]; let cover = 0; for (const q of L) { const d = Math.max(1, q.d - q.r), w = (2 * (q.r + q.h * 0.12) * f) / d / (cam.aspect || 1) / 2; cover += Math.min(1, w) * Math.min(1, (q.h * f) / d / 2); } this.pcover = cover;
     this.plumes.geometry.instanceCount = n; if (n) for (const a of this.pa) { a.clearUpdateRanges(); a.addUpdateRange(0, n * 4); a.needsUpdate = true; }
     return n;
@@ -248,9 +250,9 @@ export class Volumes {
   update(dt, cam, wind) {
     const L = this.list, c = cam.position, [P, S, B, C] = this.ba.map((a) => a.array); this.u.uT.value = (this.u.uT.value + dt) % 7200; cam.getWorldDirection(this.u.uFwd.value);
     for (let i = L.length - 1; i >= 0; i--) { const b = L[i]; if (b.wait > 0 && (b.wait -= dt) > 0) continue; b.t += dt; if (b.t >= b.life) { L.splice(i, 1); continue; }
-      const k = b.t / b.life; b.y += b.rise * (b.rise > 3 ? this.tall ** 0.7 : 1) * Math.exp(-b.t * 0.55) * dt; const w = Math.min(1, b.t * 0.3); b.x += (b.vx * Math.exp(-b.t * 2) + wind.x * w) * dt; b.z += (b.vz * Math.exp(-b.t * 2) + wind.z * w) * dt; b.k = k; b.d = Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z); }
+      const k = b.t / b.life; b.y += b.rise * (b.rise > 3 ? this.tall ** 0.7 : 1) * Math.exp(-b.t * 0.55) * dt; if (b.top) { const s = 0.03 * Math.max(0, b.top * this.tall - (b.up || 0)) * Math.min(1, b.t * 0.5) * dt; b.up = (b.up || 0) + s; b.y += s; } const w = Math.min(1, b.t * 0.3); b.x += (b.vx * Math.exp(-b.t * 2) + wind.x * w) * dt; b.z += (b.vz * Math.exp(-b.t * 2) + wind.z * w) * dt; b.k = k; b.d = Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z); }
     L.sort((p, q) => q.d - p.d); let n = 0, cover = 0; const f = cam.projectionMatrix.elements[5]; this.near = null;
-    for (const b of L) { if (b.wait > 0) continue; const o = n++ * 4, g = 1 - Math.exp(-b.grow * b.t), R = b.R * (0.16 + 0.84 * g) * (1 + 0.35 * b.k), er = clamp((b.k - b.lag) / (1 - b.lag), 0, 1);
+    for (const b of L) { if (b.wait > 0) continue; const o = n++ * 4, g = 1 - Math.exp(-b.grow * b.t), R = b.R * (0.16 + 0.84 * g) * (1 + 0.35 * b.k) * (b.top ? 1 + 2.7 * Math.min(1, (b.up || 0) / b.top) : 1), er = clamp((b.k - b.lag) / (1 - b.lag), 0, 1);
       P[o] = b.x; P[o + 1] = b.y; P[o + 2] = b.z; P[o + 3] = R; S[o] = b.hot * Math.exp(-b.cool * b.t); S[o + 1] = er ** 1.3; S[o + 2] = b.dens * (1 - er) ** 1.4; S[o + 3] = b.squash;
       B[o] = b.seed; B[o + 1] = b.roll * 1.05 * (1 - Math.exp(-b.t * 0.7)); if (b.fan) B[o + 1] = -1 - b.fan * b.t * b.t; B[o + 2] = b.fine; B[o + 3] = b.floor; C[o] = b.c[0]; C[o + 1] = b.c[1]; C[o + 2] = b.c[2]; C[o + 3] = b.glow;
       const q = Math.min(1, (1.3 * R * f) / Math.max(0.5, b.d)); cover += q * q; if (!this.near || R / b.d > this.near.w) this.near = { w: R / b.d, x: b.x, y: b.y, z: b.z, R }; }

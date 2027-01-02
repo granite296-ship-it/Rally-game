@@ -25,9 +25,25 @@ export const BLAST = {
   drone: { own: 1, frags: 1500, wave: 4.6, vent: 2.1, bomb: { core: 1.35, R: 2.2, panels: 2.2, glass: 78, decor: 1.7, props: 4.4, push: 2, flat: 0.35 }, rays: 90, scar: 4.4, soot: 3.4, fire: 0.45, fireR: 4.5, yard: 1.5, fx: 0 }, // боевая часть 50 кг: выносит один этаж, перекрытия держат
   b250: { own: 1, frags: 4200, wave: 6.4, vent: 2.6, bomb: { core: 1.9, R: 3, panels: 4, glass: 130, decor: 2.2, props: 6.2, push: 3, flat: 0.8 }, rays: 130, scar: 6, soot: 4.5, fire: 0.4, fireR: 5.5, yard: 2.5, fx: 0 }, // 250-килограммовая: сто килограммов взрывчатки — пролом на два этажа, дом стоит
   isk: { own: 1, frags: 15000, wave: 16.5, vent: 5, bomb: { core: 4.5, R: 7, panels: 12.5, glass: 200, decor: 3.9, props: 13, push: 8, lift: 1 }, rays: 230, scar: 11.5, soot: 8.5, fire: 0.5, fireR: 11.5, yard: 5.4, fx: 0 }, // «Искандер»: крышу и верхний этаж подбрасывает, фасады с обеих сторон выносит
-  b3000: { own: 1, raze: 34, frags: 26000, wave: 30, vent: 6, bomb: { core: 7.5, R: 12, panels: 21, glass: 200, decor: 6, props: 20, push: 10, flat: 1 }, rays: 260, scar: 17, soot: 13, fire: 0.6, fireR: 16, yard: 9, fx: 0 }, // полторы тонны взрывчатки: дома на этом месте больше нет
+  b3000: { own: 1, frags: 26000, wave: 30, vent: 6, bomb: { core: 7.5, R: 12, panels: 21, glass: 200, decor: 6, props: 20, push: 10, flat: 1, raze: 62 }, rays: 260, scar: 17, soot: 13, fire: 0.6, fireR: 16, yard: 9, fx: 0 }, // полторы тонны взрывчатки: дома на этом месте больше нет
+  b500: { own: 1, frags: 8500, wave: 12.5, vent: 3.8, bomb: { core: 3.4, R: 5.1, panels: 8.7, glass: 178, decor: 3.1, props: 10.2, push: 5.2, raze: 4.6 }, rays: 214, scar: 9.2, soot: 6.6, fire: 0.5, fireR: 9.2, yard: 4.3, fx: 0 }, // 200 кг взрывчатки: складывает подъезд от места удара до крыши
+  b1000: { own: 1, frags: 15000, wave: 16, vent: 4.8, bomb: { core: 4.2, R: 6.4, panels: 10.8, glass: 200, decor: 3.8, props: 13, push: 8, raze: 8 }, rays: 240, scar: 11.5, soot: 8.3, fire: 0.5, fireR: 11.5, yard: 5.4, fx: 0 }, // 450 кг: подъезд целиком
+  b1500: { own: 1, frags: 20000, wave: 18, vent: 5.3, bomb: { core: 4.9, R: 7.4, panels: 12.5, glass: 200, decor: 4.3, props: 14.5, push: 9, raze: 14 }, rays: 250, scar: 13, soot: 9.5, fire: 0.5, fireR: 13, yard: 6.4, fx: 0 }, // 676 кг: полдома
   kab: { frags: 8000, wave: 12.5, vent: 3.8, bomb: { core: 3.3, R: 5, panels: 8.5, glass: 175, decor: 3, props: 10, push: 5 }, rays: 210, scar: 9, soot: 6.5, fire: 0.5, fireR: 9, yard: 4.2, fx: 0 },
 };
+
+/**
+ * Сколько взрывчатки в боеприпасе, кг в тротиловом эквиваленте: по ней считаются огненный шар и высота дыма.
+ * У бомб, ракет и снарядов масса записана в арсенале, здесь — всё, чем стреляют с рук, и осколочные элементы.
+ * ФАБ-250 — 100 кг, ФАБ-500 — 200, ФАБ-1500 — 676, ФАБ-3000 — 1400.
+ */
+export const TNT = { frag: 0.21, heat: 0.73, tandem: 1.43, tbg: 2.6, tank: 2, charge: 0.4, bit: 0.25, s8: 0.9, gsh: 0.05, vog: 0.05, f1: 0.06, fpv: 1.5, shell: 6.9 };
+/** Докуда поднимается дым, м. Облако от обычной взрывчатки стабилизируется на высоте ~67·(фунты)^¼ (Church, Sandia, 1969): у ста килограммов это 260 м; дальше растёт круче, чтобы полторы тонны давали километр. */
+export const plume = (kg) => 260 * Math.sqrt(kg / 100);
+/** Докуда огненный шар обугливает фасады, м. */
+export const scorch = (kg) => (kg < 3 ? 0 : 8.5 * (kg / 100) ** 0.42);
+/** Размер взрыва для частиц и клубов: у ста килограммов огненный шар метров десять, у полутора тонн — под сорок. */
+export const girth = (kg) => 0.6 * Math.sqrt(kg / 100);
 
 /** Когда волна доходит до места в d метрах от взрыва, в секундах. Настоящая быстрее звука, и глаз её не видит; эта идёт так, чтобы было видно, как она ломает дом шаг за шагом. */
 export const surge = (d) => (d > 0 ? d / 75 + (d / 60) ** 2 : 0);
@@ -36,7 +52,7 @@ export const ripple = (d) => d / 120;
 
 /** Числа для разрушений с поправкой на калибр k. */
 export const scaled = (B, k) => {
-  const o = B.bomb ? Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'flat' || q === 'lift' ? v : q === 'push' ? v * k * k : v * k]))
+  const o = B.bomb ? Object.fromEntries(Object.entries(B.bomb).map(([q, v]) => [q, q === 'flat' || q === 'lift' || q === 'raze' ? v : q === 'push' ? v * k * k : v * k]))
     : { R: B.R * k, jet: B.jet, glass: B.glass * k, decor: B.decor * k, push: B.push * k * k, bias: B.bias ?? 1.3, nip: B.nip || 0, props: B.props * k, panels: (B.panels || 0) * k };
   o.glass = Math.min(200, o.glass); return o;
 };

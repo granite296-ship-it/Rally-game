@@ -265,7 +265,7 @@ export class Particles {
       const a = r(), b = r(), c = r(), l = Math.hypot(a, b, c) + 0.01, sp = rr(3, 15) * S;
       this.add(x + a * 0.5, y + b * 0.5, z + c * 0.5, (a / l) * sp - dx * 3, (b / l) * sp + 1, (c / l) * sp - dz * 3, { life: rr(0.6, 2.1), s0: 0.4 * S, s1: rr(1.2, 2.7) * S, c: [0.050, 0.045, 0.041], a: 0.95, t: 1.15, cool: rr(7, 16), drag: 5.4, lift: 1.3, hard: 1, swirl: 1.6 });
     }
-    if (S > 0.7 && smoke > 0.3) { const wall = Math.abs(q[1]) < 0.5; this.vol.column(x + q[0] * 0.35, y - (wall ? 0.3 : 0), z + q[2] * 0.35, 0.5 * S, 11 * S, 0.45, [0.062, 0.058, 0.054], 0.62, 0.3, !wall); } // дымит сама пробоина: столб не сползает к земле
+    if (S > 0.7 && smoke > 0.3) { const wall = Math.abs(q[1]) < 0.5; this.vol.column(x + q[0] * 0.35, y - (wall ? 0.3 : 0), z + q[2] * 0.35, 0.5 * S, this.rise || 11 * S, 0.45, [0.062, 0.058, 0.054], 0.62, 0.3, !wall); } // дымит сама пробоина: столб не сползает к земле
     smoke *= 0.45 + 0.55 * D;
     for (let i = N(9 * smoke); i > 0; i--) { // дым, который расползается дальше шара
       const a = r(), b = r(), c = r(), w = 0.075 * rr(0.7, 2);
@@ -294,7 +294,7 @@ export class Particles {
     if (this.vol.room > 3) {
       this.vol.ball(x, y + 0.8 * q, z, { R: 3.6 * q, life: 1.6 + 1.6 * q, rise: 4 * q, hot: 1.2, cool: 4.4, grow: 16, lag: 0.3, c: [0.05, 0.042, 0.035], fine: 2.1, dens: 1.1, roll: 1.1, floor: y - 0.1 });
       this.vol.ball(x, y + 1.6 * q, z, { wait: 0.06, R: 4.6 * q, life: 5 + 3.5 * q, rise: 5.5 * q, hot: 0.45, cool: 3, grow: 4, lag: 0.12, c: soot, fine: 2.3, dens: 0.9, roll: 1.7, floor: y - 0.1 });
-      this.vol.column(x, y, z, (k > 0.42 ? 1.3 : 0.8) * q, (k > 0.42 ? 15 : 10) * q, k > 0.42 ? 1 : 0.35, soot, k > 0.42 ? 0.85 : 0.5, 0.2);
+      this.vol.column(x, y, z, (k > 0.42 ? 1.3 : 0.8) * q, this.rise || (k > 0.42 ? 15 : 10) * q, k > 0.42 ? 1 : 0.35, soot, k > 0.42 ? 0.85 : 0.5, 0.2);
     } else for (let i = N(22); i > 0; i--) { const t = rr(0, 6.28), u = rr(0.15, 1.5), s = rr(5, 27) * q, w = rr(0.028, 0.07); this.add(x, y + 0.3, z, Math.cos(t) * Math.cos(u) * s, Math.sin(u) * s + 2, Math.sin(t) * Math.cos(u) * s, { life: rr(1.8, 5), s0: 1.2 * q, s1: rr(3.6, 7) * q, c: [w * 1.06, w, w * 0.94], a: rr(0.5, 0.95), t: 1.1, cool: rr(7, 15), drag: rr(1.7, 4.4), lift: rr(0.1, 1.7), hard: i % 3, swirl: 2.6 }); }
     if (this.vol.room > 1) this.vol.ball(x, y, z, { R: 7.2 * q, life: 2.7 + 1.3 * q, rise: 0, hot: 0.55, cool: 6, grow: 5.5, lag: 0.12, c: soil.map((c, i) => c * 0.45 + soot[i] * 0.4), fine: 2.8, dens: 1.5, fan: 0.16, floor: y - 0.1, squash: 1.15 }); // грунт встаёт веером
     const J = 6 + Math.round(4 * q); for (let j = 0; j < J; j++) { // отдельные струи обгоняют веер
@@ -353,12 +353,12 @@ export class Particles {
     if (this.vol.flat) { this.vol.veil(x, y + 3, z, 11 * k, 14, 2, 3); this.vol.veil(x, y + 13 * k, z, 9 * k, 18, 2, 4); } if (this.vol.flat) return FLAT.bomb.call(this, x, y, z, k, open);
     const r = () => Math.random() - 0.5, rr = (a, b) => a + (b - a) * Math.random(), N = (q) => this.many(q), g = Math.max(0.4, y); k *= 1.28;
     this.lightWp.set(x, y + 1, z, 900); const low = y < 4, q0 = Math.sqrt(k), soil = low && open ? (MOOD.season === 2 ? [0.34, 0.33, 0.33] : [0.125, 0.092, 0.064]) : [0.24, 0.222, 0.195];
-    const V = this.vol, soot = low && open ? soil.map((c) => c * 0.5) : [0.10, 0.092, 0.082], fl = low ? 0 : y - 9 * k;
+    const top = this.rise || 27 * k, V = this.vol, soot = low && open ? soil.map((c) => c * 0.5) : [0.10, 0.092, 0.082], fl = low ? 0 : y - 9 * k;
     V.ball(x, y + 1.2 * k, z, { R: 6.6 * k, life: 3.4 + 1.6 * k, rise: 8 * q0, hot: 1.2, cool: 1.9, grow: 11, lag: 0.34, c: [0.038, 0.033, 0.029], fine: 2.4, dens: 1.3, roll: 1.4, floor: fl }); // огненный ком
-    V.ball(x, y + 4 * k, z, { wait: 0.35, R: 8.6 * k, life: (16 + 7 * k) * clamp(0.6 + V.linger / 50, 0.7, 2.6), rise: 15 * q0, hot: 0.85, cool: 1.0, grow: 1.5, lag: 0.26, c: soot.map((c) => c * 0.62 + 0.02), fine: 2.7, dens: 1.0, roll: 2.6, squash: 0.82, floor: fl }); // шляпка гриба
+    V.ball(x, y + 4 * k, z, { wait: 0.35, R: 8.6 * k, life: (16 + 7 * k) * clamp(0.6 + V.linger / 50, 0.7, 2.6), rise: 15 * q0, hot: 0.85, cool: 1.0, grow: 1.5, lag: 0.26, c: soot.map((c) => c * 0.62 + 0.02), fine: 2.7, dens: 1.0, roll: 2.6, squash: 0.82, floor: fl, top }); // шляпка гриба: едет вверх вместе со столбом
     V.ball(x, Math.max(y - 1, 0.8), z, { wait: 0.12, R: 13 * k, life: 10 + 4 * k, rise: 0.5, hot: 0, grow: 1.9, lag: 0.08, c: open && MOOD.season === 2 ? [0.5, 0.5, 0.52] : [0.22, 0.20, 0.172], fine: 3, dens: 1.1, roll: 2, squash: 0.30, floor: low ? -0.2 : y - 6 * k }); // пыльная юбка
     if (V.room > 2) for (let i = 0; i < 2; i++) { const a = rr(0, 6.28); V.ball(x + Math.cos(a) * 3.4 * k, y + rr(1, 3) * k, z + Math.sin(a) * 3.4 * k, { wait: rr(0.1, 0.3), R: rr(3, 4.4) * k, life: rr(5, 8), rise: rr(3, 7) * q0, vx: Math.cos(a) * 9 * k, vz: Math.sin(a) * 9 * k, hot: 0.95, cool: 1.7, grow: 4, lag: 0.25, c: [0.04, 0.036, 0.032], fine: 2.3, dens: 1, roll: 1.8, floor: fl }); } // боковые клубы: взрыв не бывает круглым
-    V.column(x, low ? 0 : y, z, 2.9 * k, 27 * k * (0.7 + 0.3 * q0), 1, soot.map((c) => c * 0.85 + 0.012), 1, 0.8);
+    V.column(x, low ? 0 : y, z, 2.9 * k, top, 1, soot.map((c) => c * 0.85 + 0.012), 1, 0.8);
     // фронт волны: влага в воздухе на миг сгущается в белый купол
     for (let i = N(34); i > 0; i--) { const a = r(), b = Math.abs(r()), c = r(), l = Math.hypot(a, b, c) + 0.01, s = 78 * k; this.add(x + a / l * 3, y + b / l * 3, z + c / l * 3, (a / l) * s, (b / l) * s, (c / l) * s, { life: rr(0.16, 0.30), s0: 2.2 * k, s1: 5.5 * k, c: [0.8, 0.82, 0.85], a: 0.16, drag: 1.5, lift: 0, swirl: 0 }); }
     // выброс: струи грунта или битой стены веером, каждая тянет за собой цепочку

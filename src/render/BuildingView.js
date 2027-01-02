@@ -304,7 +304,7 @@ export class BuildingView {
     let moved = false;
     for (const o of this.loose) {
       const h = this.bodyIds.get(o); if (!h) { this.loose.delete(o); continue; }
-      if (o.ghost || o.frozen || o.body.isSleeping()) { if (o._still) continue; o._still = true; } else { if (o._still !== false) { if (o.isProp) this.batch.reach(h, 1e9); this.batch.stir(h); } o._still = false; }
+      if (o.ghost || o.frozen || o.body.isSleeping()) { if (o._still) { if (o.resting || o.ghost) this.loose.delete(o); continue; } o._still = true; } else { if (o._still !== false) { if (o.isProp) this.batch.reach(h, 1e9); this.batch.stir(h); } o._still = false; }
       this.place(o, h); if (o._still) this.batch.still(h);
       moved = true;
     }

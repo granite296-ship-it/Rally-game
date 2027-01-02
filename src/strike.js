@@ -4,7 +4,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from './core/math.js';
 import { MODELS } from './munitions.js';
-import { BLAST } from './blast.js';
+import { BLAST, girth, plume } from './blast.js';
 import { L } from './world/layers.js';
 
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
@@ -81,7 +81,7 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
       }
       const A = b.A; while (b.out < b.all && b.t < b.d.eta - 0.2 - b.out * b.gap) { b.out++; g.audio.battery(b.p, A.jet); }
       const fly = Math.min(1.7, 480 / A.v); let left = 0;
-      for (const s of b.shots) { if (s.gone) continue; left++; if (b.t + s.t > fly) continue; s.gone = true; this.shells.push({ kind: A.jet ? 'grad' : 'shell', p: s.to.clone().addScaledVector(s.dir, -A.v * fly), v: s.dir.clone().multiplyScalar(A.v), t: 0, cal: A.cal, type: b.type, jet: A.jet, to: s.to }); g.audio.incoming(s.to, fly, A.cal); }
+      for (const s of b.shots) { if (s.gone) continue; left++; if (b.t + s.t > fly) continue; s.gone = true; this.shells.push({ kind: A.jet ? 'grad' : 'shell', p: s.to.clone().addScaledVector(s.dir, -A.v * fly), v: s.dir.clone().multiplyScalar(A.v), t: 0, cal: A.cal, kg: A.kg, type: b.type, jet: A.jet, to: s.to }); g.audio.incoming(s.to, fly, A.cal); }
       if (!left) this.fire.splice(i, 1);
     }
     for (let i = this.jets.length - 1; i >= 0; i--) { const j = this.jets[i]; j.t -= dt; const s = -j.t * PLANE; if (s < -900) continue; if (!j.m) { j.m = this.model('jet').clone(); j.m.scale.setScalar(1.5); g.scene.add(j.m); } j.m.position.copy(j.p).addScaledVector(j.h, s); j.m.position.y = 150 + Math.max(0, s) * 0.12; j.m.lookAt(this.v.copy(j.m.position).sub(j.h)); if (s > 800) { g.scene.remove(j.m); this.jets.splice(i, 1); } }
@@ -93,8 +93,8 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
     const { g } = this, { p, dir, n, cal: k, type } = q, { fx, audio } = g;
     if (type === 'smoke') { audio.impact([p.x, p.y, p.z], 40000, 'metal'); for (let i = 0; i < 16; i++) { const a = R1() * 6.283, s = rr(1, 6), w = rr(0.66, 0.8); fx.add(p.x, p.y + 0.4, p.z, Math.cos(a) * s, rr(0.6, 3), Math.sin(a) * s, { wait: i * 0.25, life: rr(16, 30), s0: 0.6, s1: rr(4, 7.5), c: [w, w, w * 1.01], a: 0.5, drag: 1.1, lift: 0.05, swirl: 0.8 }); } return; }
     if (type === 'tos') { fx.cloud(p.x, p.y + 1, p.z, 2.2 * k); g.after.later(0.18, () => { fx.fireball(p.x, p.y + 1, p.z, 2.5 * k); g.detonate(p, dir, n, 'odab', { hit: q.inside, size: k }); g.env.mark(p.x, p.z, 11 * k, 0, 0.85); }); return; }
-    if (k < 0.45) { const s = k / 0.34; g.detonate(p, dir, n, 'shell', { hit: q.inside, size: s }); if (this.comets.length < 24) for (let i = 0; i < 3; i++) this.comet(p, 1, rr(8, 20)); return; }
-    this.blow(p, dir, n, k, q.inside, 'kab', true);
+    if (k < 0.45) { const s = k / 0.34; g.detonate(p, dir, n, 'shell', { hit: q.inside, size: s, kg: q.kg }); if (this.comets.length < 24) for (let i = 0; i < 3; i++) this.comet(p, 1, rr(8, 20)); return; }
+    this.blow(p, dir, n, k, q.inside, 'kab', true, q.kg);
   }
 
   /** Кассетный или зажигательный снаряд раскрывается над целью. */
@@ -191,25 +191,25 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
   hit(b, h) {
     const { g } = this, D = g.D, cell = D.byCollider.get(h.collider.handle), d = [b.dir.x, b.dir.y, b.dir.z], n = { x: h.normal.x, y: h.normal.y, z: h.normal.z }, { size: k, blast: id } = b.d;
     if (id === 'odab') { this.cloud(b, n, !!cell?.el); return; }
-    if (!b.lag || !cell?.el) { this.blow(b.p, b.dir, n, k, !!cell?.el, id, !!b.line); return; }
+    if (!b.lag || !cell?.el) { this.blow(b.p, b.dir, n, k, !!cell?.el, id, !!b.line, b.d.kg); return; }
     const deep = b.lag === 2, path = D.pierce([b.p.x, b.p.y, b.p.z], d, { R: deep ? 0.7 : 0.55, reach: deep ? 26 : 9, layers: deep ? 12 : 4 }), goal = deep ? (b.p.y - 0.7) / Math.max(0.2, -d[1]) : 5.2 * k; let q = b.p.clone().addScaledVector(b.dir, goal); const last = path.at(-1);
     if (!deep && last && !last.obj && last.d < goal + 0.6) q = new THREE.Vector3(...last.p).addScaledVector(b.dir, -0.6);
     if (q.y < 0.7) { const back = (0.7 - q.y) / Math.max(0.2, -b.dir.y); q.addScaledVector(b.dir, -back); }
     g.audio.impact([b.p.x, b.p.y, b.p.z], 90000, 'concrete'); g.player.shake(0.35); g.fx.dust(b.p.x, b.p.y, b.p.z, -d[0] * 6, 4, -d[2] * 6, 2, undefined, true);
-    g.after.later(0.11, () => this.blow(q, b.dir, n, k, true, id, !!b.line));
+    g.after.later(0.11, () => this.blow(q, b.dir, n, k, true, id, !!b.line, b.d.kg));
   }
 
   /** Объёмный взрыв: бомба распыляет облако, через треть секунды оно вспыхивает целиком. */
   cloud(b, n, inside) {
     const { g } = this, q = b.p.clone().addScaledVector(b.dir, -1.6), k = b.d.size; g.fx.cloud(q.x, q.y, q.z, 3 * k); g.audio.impact([q.x, q.y, q.z], 60000, 'metal'); g.player.shake(0.2);
-    g.after.later(0.34, () => { g.fx.fireball(q.x, q.y + 0.5, q.z, 2.6 * k); g.fx.bomb(q.x, q.y, q.z, 0.75 * k, !inside); g.detonate(q, b.dir, n, 'odab', { hit: inside, size: BLAST[id]?.own ? 1 : k }); if (q.y < 4) for (const [ch, r, a] of [[0, 12, 0.9], [1, 16, 0.35]]) g.env.mark(q.x, q.z, r * k, ch, a); g.hold = 0.5; });
+    g.after.later(0.34, () => { g.fx.fireball(q.x, q.y + 0.5, q.z, 2.6 * k); g.fx.rise = plume(b.d.kg || 480); g.fx.bomb(q.x, q.y, q.z, 0.75 * girth(b.d.kg || 480), !inside); g.detonate(q, b.dir, n, 'odab', { hit: inside, size: BLAST[id]?.own ? 1 : k, kg: b.d.kg }); if (q.y < 4) for (const [ch, r, a] of [[0, 12, 0.9], [1, 16, 0.35]]) g.env.mark(q.x, q.z, r * k, ch, a); g.hold = 0.5; });
   }
 
   /** Тяжёлый взрыв. many — один из многих в залпе: без замедления времени и с меньшим количеством мелочи. */
-  blow(p, dir, n, k, inside, id = 'kab', many = false) {
+  blow(p, dir, n, k, inside, id = 'kab', many = false, kg = 200 * k ** 3) { // kg — сколько взрывчатки: от неё размер шара, гриба и высота дыма
     const { g } = this, { fx, rubble: Q, env } = g, low = p.y < 2.6;
-    fx.bomb(p.x, p.y, p.z, k, !inside);
-    g.detonate(p, dir, n, id, { hit: inside, size: BLAST[id]?.own ? 1 : k });
+    fx.rise = plume(kg); fx.bomb(p.x, p.y, p.z, girth(kg), !inside); const size = k; if (BLAST[id]?.own) k = clamp((kg / 200) ** (1 / 3), 0.6, 2.2);
+    g.detonate(p, dir, n, id, { hit: inside, size: BLAST[id]?.own ? 1 : size, kg });
     // воронка: в землю уходит до трёх метров, грунт вылетает столбом
     const cr = (id === 'deep' ? 3.6 : inside ? 2.1 : 3.3) * k, c = low && env.crater(p.x, p.z, cr);
     if (c) {

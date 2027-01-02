@@ -386,7 +386,7 @@ export class Building {
     const lump = bits < 700 ? 0 : clamp(0.3 + (bits - 700) / 1800, 0.3, 1.9); // м²: чем сильнее избит дом, тем крупнее считаем — иначе расчёт отстаёт от обвала на секунды
     const nodes = [], bonds = []; let tick = 0, id = 0; // id — номер битой панели: её куски решатель держит отдельно от целых
     for (const el of this.elements) {
-      el._n = -1; id++; if (el.soft) continue;
+      el._n = el._any = -1; id++; if (el.soft) continue; const at0 = nodes.length;
       // стена без перекрытий и соседей теряет раскрепление: её свободная высота растёт, и она складывается раньше
       el.slim = el.kind === 'wall' && el.brace ? clamp(0.4 + 1.3 * (this.held(el) / el.brace), 0.4, 1) : 1;
       if (el.pristine) {
@@ -401,8 +401,9 @@ export class Building {
         c._n = nodes.length;
         nodes.push({ g: id, pos: c.pos, load: c.mass * el.carry * GRAV + c.extra, get sol() { return c.sol; }, set sol(v) { c.sol = v; } });
       }
+      if (nodes.length > at0) el._any = at0;
     }
-    const nodeOf = (c) => (c.el.pristine ? c.el._n : c._n);
+    const nodeOf = (c) => { const el = c.el; return el._n >= 0 ? el._n : c._n >= 0 ? c._n : el._any ?? -1; }; // между порциями панель могла расколоться: тогда она в расчёте такая, какой была
     yield;
     for (const J of this.joints) {
       if ((++tick & 31) === 0) yield;
@@ -435,11 +436,11 @@ export class Building {
       }
     }
     for (const el of this.elements) {
-      if (el.pristine || el.soft) continue;
+      if (el.pristine || el.soft || el._n >= 0) continue; if ((++tick & 31) === 0) yield;
       for (const c of el.cells) {
-        if (c.cluster) continue;
+        if (c.cluster || !(c._n >= 0)) continue;
         for (const b of c.nb) {
-          if (b.a !== c || b.broken || b.b.cluster || c._n === b.b._n) continue;
+          if (b.a !== c || b.broken || b.b.cluster || !(b.b._n >= 0) || c._n === b.b._n) continue;
           const A = b.len * el.t;
           const t = [0, 1, 2].map((k) => el.u[k] * b.ux + el.v[k] * b.uy);
           const n = [0, 1, 2].map((k) => el.u[k] * b.uy - el.v[k] * b.ux);
@@ -451,6 +452,8 @@ export class Building {
         }
       }
     }
+    const tied = new Uint8Array(nodes.length); for (const B of bonds) { tied[B.i] = 1; if (B.j >= 0) tied[B.j] = 1; } // кого за это время оторвало от всех, тот в расчёте просто стоит на месте
+    for (let i = 0; i < nodes.length; i++) if (!tied[i]) bonds.push({ i, j: -1, c: [...nodes[i].pos], n: [0, 1, 0], t: [1, 0, 0], A: 1, I1: 0.1, I2: 0.1, y1: 0.3, y2: 0.3, S: STRENGTH.joint, health: 1e3, ref: { broken: true, a: { el: {} } }, joint: null, core: false });
     return { nodes, bonds };
   }
 

@@ -32,7 +32,7 @@ export const FLAT = {
       const a = r(), b = r() + 0.25, c = r(), l = Math.hypot(a, b, c) + 0.01, sp = rr(8, 42);
       this.add(x, y, z, (a / l) * sp - dx * 6, (b / l) * sp, (c / l) * sp - dz * 6, { life: rr(0.25, 1.2), s0: 0.022, s1: 0.008, c: [1, 1, 1], a: 1, t: 1, cool: 1.5, drag: 1.6, lift: -9.8, spark: 1 });
     }
-    if (S > 0.7 && smoke > 0.3) this.vol.column(x + (n ? n[0] * 0.35 : 0), y, z + (n ? n[2] * 0.35 : 0), 0.5 * S, 11 * S, 0.45, [0.062, 0.058, 0.054], 0.62, 0.3, !n || Math.abs(n[1]) >= 0.5);
+    if (S > 0.7 && smoke > 0.3) this.vol.column(x + (n ? n[0] * 0.35 : 0), y, z + (n ? n[2] * 0.35 : 0), 0.5 * S, this.rise || 11 * S, 0.45, [0.062, 0.058, 0.054], 0.62, 0.3, !n || Math.abs(n[1]) >= 0.5);
   },
 
   burst(x, y, z, k, { hard = false, snow = false } = {}) {
@@ -48,7 +48,7 @@ export const FLAT = {
     for (let i = N(9 * D); i > 0; i--) { const w = rr(0.26, 0.34); this.add(x + r() * 6 * q, rr(0.5, 4) * q, z + r() * 6 * q, r(), 0.3, r(), { wait: rr(0.6, 2), life: rr(9, 17), s0: 2 * q, s1: rr(5, 8) * q, c: [w, w * 0.95, w * 0.87], a: 0.16, drag: 0.6, lift: 0.05, swirl: 0.8 }); }
     if (k > 0.45) this.ring(x, y + 1.5 * q, z, 3.2 * q, 10.5 * q, 0.95);
     this.sparks(x, y + 0.2, z, N(70), { dir: [0, 0.5, 0], speed: 44 * q, size: 0.026, life: 1.3, cool: 1.1 });
-    this.vol.column(x, y, z, (k > 0.42 ? 1.3 : 0.8) * q, (k > 0.42 ? 15 : 10) * q, k > 0.42 ? 1 : 0.35, [0.062, 0.058, 0.054], k > 0.42 ? 0.85 : 0.5, 0.2);
+    this.vol.column(x, y, z, (k > 0.42 ? 1.3 : 0.8) * q, this.rise || (k > 0.42 ? 15 : 10) * q, k > 0.42 ? 1 : 0.35, [0.062, 0.058, 0.054], k > 0.42 ? 0.85 : 0.5, 0.2);
   },
 
   fireball(x, y, z, S) {
@@ -83,7 +83,7 @@ export const FLAT = {
     // дымка, которая долго не оседает
     for (let i = N(16); i > 0; i--) { const a = rr(0, 6.28), d = rr(3, 20) * k, w = rr(0.36, 0.44); this.add(x + Math.cos(a) * d, rr(1, 7), z + Math.sin(a) * d, r() * 1.2, rr(0, 0.25), r() * 1.2, { wait: rr(1, 4), life: rr(20, 34), s0: 5, s1: rr(9, 14), c: [w, w * 0.93, w * 0.82], a: 0.10, drag: 0.5, lift: 0, swirl: 0.6, spin: 0.15 }); }
     this.sparks(x, y, z, N(150), { speed: 46 * k, size: 0.035, life: 2.2, cool: 0.8 });
-    this.vol.column(x, low ? 0 : y, z, 2.9 * k, 27 * k * (0.7 + 0.3 * q0), 1, [0.062, 0.056, 0.05], 1, 0.8);
+    this.vol.column(x, low ? 0 : y, z, 2.9 * k, this.rise || 27 * k, 1, [0.062, 0.056, 0.05], 1, 0.8);
   },
 };
 

@@ -4,7 +4,7 @@
 
 import * as THREE from 'three';
 import { pointInPoly } from '../destruction/poly.js';
-import { clamp, hash, quatRotate } from '../core/math.js';
+import { clamp, hash, noise2, quatRotate } from '../core/math.js';
 import { SUN_DIR } from './mood.js';
 
 const H = 0.5, SH = 0.25, BOUNCE = 0.78;
@@ -182,6 +182,23 @@ export class LightVolume {
     if (x1 < x0 || y1 < y0 || z1 < z0) return;
     const B = this.box, a = B.min, b = B.max; a.x = Math.min(a.x, x0); a.y = Math.min(a.y, y0); a.z = Math.min(a.z, z0); b.x = Math.max(b.x, Math.floor(x1) + 1); b.y = Math.max(b.y, Math.floor(y1) + 1); b.z = Math.max(b.z, Math.floor(z1) + 1);
     this.sootDirty = true;
+  }
+
+  /**
+   * Огненный шар лизнул фасад: стена обуглена пятнами, гуще у самого взрыва и выше него, краска и штукатурка облезли. part из of — полоса фасада.
+   */
+  sear(p, r, k = 1, part = 0, of = 1) {
+    const [nx, ny, nz] = this.sn, M = this.min, { len, depth, TE = 0.3 } = this.b.size, S = this.soot, s = (this.seed ??= Math.random() * 90); if (k > 0.05) this.b.scarred = true;
+    const X0 = Math.max(0, Math.floor((p[0] - r - M[0]) / SH)), X1 = Math.min(nx - 1, Math.ceil((p[0] + r - M[0]) / SH)), a = Math.floor(X0 + ((X1 - X0 + 1) * part) / of), b = Math.floor(X0 + ((X1 - X0 + 1) * (part + 1)) / of) - 1, y0 = Math.max(0, Math.floor((p[1] - r - M[1]) / SH)), y1 = Math.min(ny - 1, Math.ceil((p[1] + r * 1.7 - M[1]) / SH)); if (b < a || y1 < y0) return;
+    const box = this.box; for (const side of [1, -1]) {
+      if (p[2] * side < depth - 3.2) continue; const f = depth * side, dz = Math.abs(p[2] * side - depth), z0 = Math.max(0, Math.floor((Math.min(f - side * 0.3, f + side * 1.6) - M[2]) / SH)), z1 = Math.min(nz - 1, Math.ceil((Math.max(f - side * 0.3, f + side * 1.6) - M[2]) / SH));
+      for (let y = y0; y <= y1; y++) for (let x = a; x <= b; x++) {
+        const wx = M[0] + (x + 0.5) * SH, wy = M[1] + (y + 0.5) * SH, dy = wy - p[1], e = ((wx - p[0]) ** 2 + (dy > 0 ? dy * 0.6 : dy) ** 2 + dz * dz) / (r * r); if (e >= 1) continue;
+        const g = (1 - e) ** 0.55, n = 0.5 + 0.9 * noise2(wx * 0.34 + s, wy * 0.16, 5) + 0.6 * noise2(wx * 1.3, wy * 0.7 + s, 6), v = Math.max(0, g * (0.35 + n) - 0.28 * (1 - g)) * k; if (v < 0.02) continue;
+        const A = Math.min(255, v * 215), C = n > 0.72 ? Math.min(190, (n - 0.72) * g * 420 * k) : 0; for (let z = z0; z <= z1; z++) { const i = ((z * ny + y) * nx + x) * 2; if (S[i] < A) S[i] = A; if (S[i + 1] < C) S[i + 1] = C; }
+      }
+      box.min.x = Math.min(box.min.x, a); box.min.y = Math.min(box.min.y, y0); box.min.z = Math.min(box.min.z, z0); box.max.x = Math.max(box.max.x, b + 1); box.max.y = Math.max(box.max.y, y1 + 1); box.max.z = Math.max(box.max.z, z1 + 1); this.sootDirty = true;
+    }
   }
 
   /** Под открытым небом ли эта ячейка копоти: у дома сложной формы двор попадает в его габариты. */
