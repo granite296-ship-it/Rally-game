@@ -6,6 +6,7 @@
 import * as THREE from 'three';
 import { makeRng, clamp } from '../core/math.js';
 import { L, LAYERS } from '../world/layers.js';
+import { BURNS, SEARED } from './pocks.js';
 import { RAG, WOOL, shade } from './rag.js';
 
 const rgb = (hex) => [((hex >> 16) / 255) ** 2, (((hex >> 8) & 255) / 255) ** 2, ((hex & 255) / 255) ** 2];
@@ -26,6 +27,13 @@ const SPAN = 0.36, LATE = 0.9, G0 = 9.81, NOW = { value: 0 }; // сколько 
 /** Путь за t секунд с сопротивлением k: смещение или скорость по оси. g — ускорение по этой оси. */
 const gone = (v, k, t, g) => (k > 0.01 ? ((v - g / k) * (1 - Math.exp(-k * t)) + g * t) / k : v * t + (g / 2) * t * t);
 const fast = (v, k, t, g) => (k > 0.01 ? (v - g / k) * Math.exp(-k * t) + g / k : v + g * t);
+
+/** Обломки возле взрыва серые от пыли, часть обуглена. */
+function dusted(sh) {
+  sh.uniforms.uBurns = BURNS.at; sh.uniforms.uBurnN = BURNS.n;
+  sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nflat varying vec2 vFb;${SEARED}`).replace('#include <project_vertex>', '#include <project_vertex>\nvFb = uBurnN > 0 ? seared(instanceMatrix[3].xyz, vec3(0.)) : vec2(0.); vFb.x *= step(.45, fract(float(gl_InstanceID)*.618));');
+  sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nflat varying vec2 vFb;').replace('#include <roughnessmap_fragment>', 'diffuseColor.rgb = mix(mix(diffuseColor.rgb, vec3(.19,.18,.165)*(.55 + dot(diffuseColor.rgb, vec3(.9))), vFb.y*.62), vec3(.022,.019,.017), vFb.x*.8);\n#include <roughnessmap_fragment>');
+}
 
 /** Научить материал полёту. aFly — скорость и когда вылетел (меньше нуля — лежит), aSpin — вращение, сопротивление и сколько лететь. */
 function airborne(mat) {
@@ -76,6 +84,7 @@ export class Rubble {
           transformed*=.82+.34*vec3(fract(id),fract(id*1.7+.3),fract(id*2.3+.6)); transformed+=n*.20*sin(n.yzx*3.1+id*vec3(5.,7.,9.)); vec3 cut=normalize(sin(id*vec3(12.9,78.2,37.7))); float over=dot(transformed,cut)-.34; if(over>0.) transformed-=cut*over; }`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vO; varying vec3 vN2; uniform highp sampler2DArray uAlbedo;')
         .replace('#include <color_fragment>', '#include <color_fragment>\nvec2 q=abs(vN2.y)>.6?vO.xz:abs(vN2.x)>.6?vO.zy:vO.xy; vec3 tt=texture(uAlbedo,vec3(q*.16,1.)).rgb; diffuseColor.rgb*=tt*tt*2.3; float pb=texture(uAlbedo,vec3(q*.9+.3,1.)).g; diffuseColor.rgb*=mix(.72,1.3,smoothstep(.50,.72,pb));');
+      dusted(sh);
     };
     // доски, жесть, обои, кафель: слой общей текстуры в метрах, слой задан у каждого куска
     const skin = new THREE.MeshStandardMaterial({ roughness: 0.85, side: THREE.DoubleSide });
@@ -86,6 +95,7 @@ export class Rubble {
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vO, vON; flat varying float vLay, vSky; uniform highp sampler2DArray uAlbedo; ${RAG} uniform vec2 uScale[${LAYERS.length}]; vec4 gT;`)
         .replace('#include <color_fragment>', '#include <color_fragment>\nvec3 an=abs(vON); vec2 cu=an.y>an.x&&an.y>an.z?vO.zx:an.x>an.z?vO.zy:vO.yx; float la=floor(vLay), bu=fract(vLay)/.9; gT=texture(uAlbedo,vec3(cu*uScale[int(la+.5)],la)); diffuseColor.rgb*=gT.rgb*gT.rgb; if(bu>.02) diffuseColor.rgb=charred(diffuseColor.rgb,eaten(cu,2.,bu,-.1),bu);')
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=gT.a;'); sh.fragmentShader = shade(sh.fragmentShader, 'vSky');
+      dusted(sh);
     };
     // клок обоев: сетка, которую шейдер гнёт, мнёт и обрывает по-своему для каждого куска
     const rag = new THREE.MeshStandardMaterial({ roughness: 0.92, side: THREE.DoubleSide });
@@ -101,6 +111,7 @@ export class Rubble {
           bool wl=vLay>29.5; if(wl&&d<.07*rn(vQ*vec2(60.,19.)+sd)+.05*rn(vQ*44.+sd)) discard; vec3 gT=wl?vec3(1.):texture(uAlbedo,vec3((m+sd*.1)*uScale[min(int(vLay+.5),21)],vLay)).rgb; if(wl) diffuseColor.rgb*=woolly(m+sd*.1,vS.z)*(.6+.4*smoothstep(0.,.09,d)); else diffuseColor.rgb=gl_FrontFacing?mix(vec3(.50,.47,.40),diffuseColor.rgb*gT*gT,smoothstep(.006,.03,d)):backing(m,vS.z);
           if(vS.w>.01){ float q=eaten(m,vS.z,vS.w,.12-d*.7); if(q>0.) discard; diffuseColor.rgb=wl?molten(diffuseColor.rgb,q,vS.w):charred(diffuseColor.rgb,q,vS.w); }`);
       sh.fragmentShader = shade(sh.fragmentShader, 'vSky');
+      dusted(sh);
     };
     const glass = new THREE.MeshStandardMaterial({ roughness: 0.04, metalness: 0.1, envMapIntensity: 2.4, transparent: true, opacity: 0.5, side: THREE.DoubleSide, forceSinglePass: true, depthWrite: false });
     const bar = () => new THREE.TubeGeometry(new THREE.CatmullRomCurve3([[-0.5, 0, 0], [-0.2, 0.03, 0.02], [0.1, 0.0, -0.03], [0.34, 0.09, 0.02], [0.45, 0.24, 0.05]].map((v) => new THREE.Vector3(...v))), 9, 0.011, 5).toNonIndexed();

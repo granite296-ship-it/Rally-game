@@ -8,7 +8,7 @@ import { clamp } from '../core/math.js';
 import { L } from '../world/layers.js';
 import { SNOW, LAMP, BOUNCE, SHARE } from './mood.js';
 import { DELVE, RELIEF, deepOf } from './relief.js';
-import { HITS, POCKS, SHARD } from './pocks.js';
+import { BURNS, HITS, POCKS, SEARED, SHARD } from './pocks.js';
 import { paneMaterial } from './glass.js';
 
 const PARS = /* glsl */`
@@ -32,12 +32,12 @@ float chips(vec2 u, float a){ // отделка отстаёт крупными 
     float r=.06+.26*pow(h2(c+2.7),3.), cr, e=shard(g-c-.2-.6*vec2(h2(c+1.3),h2(c+4.1))+wp*(.05+r*.5),c,r,h2(c+14.2),cr); m=max(m,(1.-e)*r); }
   return max(q, m*.42);
 }
-${POCKS}`;
+${POCKS}${SEARED}`;
 
 /** Общий материал здания: слой текстуры, трещины, сколы, копоть и затенение берутся из атрибутов и объёмов. */
 export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, shadowSide: THREE.FrontSide });
-  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uRoom: { value: 0.14 }, uPad: { value: new THREE.Vector3() }, uSnow: SNOW, uLamp: LAMP, uLit: SHARE, uBounce: BOUNCE, uRelief: RELIEF, uHits: HITS.at, uHitN: HITS.n, uHome: { value: invMatrix.clone().invert() }, ...volume.uniforms() };
+  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uRoom: { value: 0.14 }, uPad: { value: new THREE.Vector3() }, uSnow: SNOW, uLamp: LAMP, uLit: SHARE, uBounce: BOUNCE, uRelief: RELIEF, uHits: HITS.at, uHitN: HITS.n, uBurns: BURNS.at, uBurnN: BURNS.n, uHome: { value: invMatrix.clone().invert() }, ...volume.uniforms() };
   mat.userData.uniforms = uni;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uni);
@@ -82,6 +82,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         vec3 tint = vTint; float lip = 1., raw = 0., grime = 0., wool = 0.;
         bool inner = li >= 5 && li <= 8, outer = li == 2 || li == 3 || li == 0, wood = li == 12 || li == 9, skin = li == ${L.SHEET} || li == ${L.METAL}, cloth = li == ${L.FABRIC} || li == ${L.CARPET};
         vec3 hurt = uHitN > 0 ? struck(normalize(vHn), inner || wood || cloth ? uRoom : 1.) : vec3(0.); dmg.g = max(dmg.g, .55*smoothstep(12., 90., hurt.z)); // совсем рядом отделка отлетает пластами
+        vec2 fb = uBurnN > 0 ? seared(vHome, normalize(vHn)) : vec2(0.); if (fb.y > .01) { if (!outer && vKind < 2.5) fb *= smoothstep(.03, .2, texture(uVis, (vVisP - uVolMin)*uVisInv).r); dmg.r = max(dmg.r, fb.x*.72); } // целую закрытую комнату огонь не достал
         float web = vKind > 1.1 && vKind < 1.5 ? vEdge : vKind > 3.4 ? 1. : 0., webPx = fwidth(pu.x) + fwidth(pu.y); // насколько кладка растрескалась
         if (web > .3 && li != 3 && li != 4) dmg.g = max(dmg.g, .60*smoothstep(.35, 1., web)); // вокруг пролома отделка облетает лоскутами
         // у кромки излома отделка отбита — видно тело стены
@@ -176,6 +177,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         else ash = .93;
         col = mix(col, col*vec3(.58,.40,.24), smoothstep(0., .45, singe)); col = mix(col, vec3(.020,.016,.013), smoothstep(.55, .95, singe)); // ожог и чёрная кайма
         soot = max(soot*ash, clamp(ch, 0., 1.)*.93);
+        col = mix(col, vec3(.185,.175,.16)*mix(.65, 1.2, mac), fb.y*.72); // бетонная пыль
         col = mix(col, vec3(.018,.016,.015), soot); rgh = mix(rgh, .97, soot);
         // тлеющие угли, пока вещь ещё горит
         if (vChar > .2 && vChar < .99) { float e = smoothstep(.60, .72, n2(vTuv*21.)*.6 + n2(vTuv*55.)*.4 + (vChar-.6)*.35); gGlow = vec3(1.,.20,.03)*e*3.2; }

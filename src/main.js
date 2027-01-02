@@ -12,7 +12,7 @@ import { Rays } from './render/rays.js';
 import { Torch } from './player/torch.js';
 import { MOOD, VIEW, setMood, SUN_COLOR, LAMP } from './render/mood.js';
 import { RELIEF } from './render/relief.js';
-import { HITS } from './render/pocks.js';
+import { BURNS, HITS } from './render/pocks.js';
 import { BLAST, TNT, plume, scaled, scorch, surge } from './blast.js';
 import { Shards } from './render/glass.js';
 import { Herd } from './render/herd.js';
@@ -158,7 +158,7 @@ class Game {
     this.busy = true;
     await say('Отстраиваю дома');
     this.D.reset();
-    this.rubble.clear(); this.shards.clear(); this.fire.clear(); this.fx.clear(); this.vol.clear(); this.rpg.clear(); this.peels.clear(); this.wells.clear(); this.strike.clear(); this.charges.clear(); this.guns.clear(); HITS.clear(); this.drone.stop(false); this.rpg.mags = {}; this.after.clear(); this.hold = this.chores.length = 0;
+    this.rubble.clear(); this.shards.clear(); this.fire.clear(); this.fx.clear(); this.vol.clear(); this.rpg.clear(); this.peels.clear(); this.wells.clear(); this.strike.clear(); this.charges.clear(); this.guns.clear(); HITS.clear(); BURNS.clear(); this.drone.stop(false); this.rpg.mags = {}; this.after.clear(); this.hold = this.chores.length = 0;
     this.env.reset();
     await this.build(); this.settle();
     say('');
@@ -414,7 +414,7 @@ class Game {
     if (B.fx && id !== 'tbg' && id !== 'tank') { if (earth) this.fx.burst(p.x, p.y, p.z, 0.27 * B.fx * k, { hard: stony, snow: MOOD.season === 2 && !stony }); else this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8, [n.x, n.y, n.z]); }
     const o = scaled(B, k); o.born = D.time; // дома, которые проснутся от взрыва позже, догонят ту же волну
     const aim = [dir.x, dir.y, dir.z], burst = (only) => { if (B.bomb) D.bomb(P, aim, { ...o, frames: 2.9 * kg ** (1 / 3) }, only); else D.explode(P, aim, o, only); const force = Math.min(3, o.push ** 0.5); if (B.vent) D.vent(P, aim, B.vent * k * vent, force, only); if (B.wave) D.wave(P, aim, B.wave * k, force, only, B.bomb ? o.core : 0, B.fog); }, burn = (b, v) => { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, !B.bomb ? 0.95 : id === 'odab' ? 0.8 : 0.5, 0], [B.scar * k * (B.bomb ? 1.35 : 1), B.bomb ? 0.5 : 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2), hide = !ch && v.volume.within(q); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m, hide)); };
-    const lick = scorch(kg), sear = (b, v) => { if (lick && v) for (let i = 0; i < 5; i++) this.chores.push(() => v.volume.sear(b.toRest(P), lick, B.fog ? 1.1 : 0.95, i, 5)); }; if (lick) for (const [b, v] of this.city.near(P, lick)) sear(b, v);
+    const lick = scorch(kg); if (lick) BURNS.add(p.x, p.y, p.z, lick * (B.fog ? 1.15 : 1)); const sear = (b, v) => { if (lick && v) for (let i = 0; i < 5; i++) this.chores.push(() => v.volume.sear(b.toRest(P), lick * 0.8, B.fog ? 0.95 : 0.7, i, 5)); }; if (lick) for (const [b, v] of this.city.near(P, lick)) sear(b, v);
     for (const [b, v] of this.city.near(P, B.soot * k + 1)) { burn(b, v);
       if (B.bomb || Math.abs(n.y) > 0.5 || B.soot < 1 || id === 'tbg' && !hit) continue; // пробоина в фасаде: чёрная гарь вокруг и языки копоти вверх по стене
       const q = b.toRest(P), r = B.soot * k; this.chores.push(() => { v.volume.burn(q, r * 1.15, 1, 1); for (let i = 1; i < 5; i++) v.volume.burn([q[0] + rr(-0.3, 0.3) * r, q[1] + i * 0.55 * r, q[2]], r * (0.95 - i * 0.13), 0.95 - i * 0.16, 0); }); }
