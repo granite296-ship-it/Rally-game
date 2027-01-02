@@ -621,7 +621,7 @@ class Game {
       if (['Space', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.code)) e.preventDefault();
       P.keys.add(e.code);
       if (e.repeat) return;
-      const num = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (num >= 0) { if (this.war.me) this.war.pick(num); else this.settings.set('slot', num); }
+      const num = /^Digit[1-9]$/.test(e.code) ? +e.code[5] - 1 : -1; if (num >= 0) { if (this.war.me) this.war.pick(num); else if (num < 4) this.settings.set('slot', num); }
       if (e.code === 'KeyE') this.act(true);
       if (e.code === 'KeyT') this.slow = !this.slow;
       if (e.code === 'KeyF') this.torch.toggle();

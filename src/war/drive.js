@@ -47,11 +47,11 @@ export class Tank extends Unit {
   /** Сколько держится на гусеницах, пружины и тяга. Один шаг физики. */
   step(h) {
     if (this.dead && this.rb.isSleeping()) return; const { I, rb, legs } = this, want = Math.abs(this.gas) > 0.03 || Math.abs(this.turn) > 0.03; if (rb.isSleeping()) { if (!want) return; rb.wakeUp(); }
-    const H = this.harm, run = H.ok('engine') ? (H.hp('engine') < 0.5 ? 0.55 : 1) : 0, okR = H.ok('trackR'), okL = H.ok('trackL'), legsOk = (okR + okL) / 2; if (!run) this.gas = this.turn = 0;
+    this.beat = (this.beat || 0) + 1; const H = this.harm, run = H.ok('engine') ? (H.hp('engine') < 0.5 ? 0.55 : 1) : 0, okR = H.ok('trackR'), okL = H.ok('trackL'), legsOk = (okR + okL) / 2; if (!run) this.gas = this.turn = 0;
     this.read(); const M = I.mass, n = I.wheels.length * 2, k = M * 9.81 / (n * SINK), c = 2 * 0.5 * Math.sqrt(k * M / n), w = rb.angvel(), W = this.wv ??= new V(), O = this.o ??= new V(), D = this.d ??= new V(), com = this.com ??= new V(), N = this.n ??= new V(); W.set(w.x, w.y, w.z); D.copy(this.up).negate(); com.copy(this.up).multiplyScalar(0.95).add(this.pos); N.set(0, 0, 0); let on = 0;
     const over = this.up.y < 0.4; if (over !== this.over) { this.over = over; for (const c of this.cols) if (c.low) c.setCollisionGroups(over ? ARMOR : HULL); } // перевернулся — лежит бортом на земле
     const T = 1.55; for (const q of legs) {
-      O.set(q.x, T, q.z).applyQuaternion(this.q).add(this.pos); let r = this.cast(O, D, T + SINK + 0.05); if (r && T - r.timeOfImpact > 0.72) r = null; /* это уже стена, а не ступенька */ let y = r ? T - r.timeOfImpact : -SINK; if (r) this.under(r.collider, q, O, D, r.timeOfImpact, h);
+      O.set(q.x, T, q.z).applyQuaternion(this.q).add(this.pos); let r = this.cast(O, D, T + SINK + 0.05); if (r && T - r.timeOfImpact > 0.72) { const c = this.g.env.cars.byHandle.get(r.collider.handle); if (c?.K) this.squash(c, h); r = null; } /* это уже стена, а не ступенька; легковушка — подминаем */ let y = r ? T - r.timeOfImpact : -SINK; if (r) this.under(r.collider, q, O, D, r.timeOfImpact, h);
       q.y = y = Math.min(y, 0.75); const press = y - q.low + (q.i < 0 ? 0 : SINK); if (!r || press <= 0) continue;
       O.addScaledVector(D, T - q.low); const rx = O.x - com.x, ry = O.y - com.y, rz = O.z - com.z, vx = this.vel.x + W.y * rz - W.z * ry, vy = this.vel.y + W.z * rx - W.x * rz, vz = this.vel.z + W.x * ry - W.y * rx, up = vx * this.up.x + vy * this.up.y + vz * this.up.z;
       const F = clamp(k * press * q.w - c * up, 0, k * SINK * 4.2), nx = lerp(this.up.x, r.normal.x, 0.35), ny = lerp(this.up.y, r.normal.y, 0.35), nz = lerp(this.up.z, r.normal.z, 0.35); rb.applyImpulseAtPoint({ x: nx * F * h, y: ny * F * h, z: nz * F * h }, { x: O.x, y: O.y, z: O.z }, true);
@@ -75,9 +75,10 @@ export class Tank extends Unit {
     if (k.vol < 0.45) D.grind(k); else { k.cool = D.time + 0.4; D.wreck(k, [[lerp(q.x, p.x, 0.4), lerp(q.y, p.y, 0.4), lerp(q.z, p.z, 0.4)]], 7); } D.poke(4); return true;
   }
   squash(c, h) {
-    const C = this.g.env.cars, K = c.K, P = [this.pos.x, this.pos.y, this.pos.z]; let s = this.cars.get(c);
+    const C = this.g.env.cars, K = c.K, P = [this.pos.x, this.pos.y, this.pos.z]; let s = this.cars.get(c); if (s?.beat === this.beat) return; // катков много, а машина одна
     if (!s) { C.soften(c); C.breakGlass(c, [0, 1.5, 0]); this.cars.set(c, (s = { low: c.squat ?? 1, t: 0, next: 0 })); for (let i = 1; i <= 6; i++) if (R1() < 0.35) C.tear(c, i, P, 3); C.hooks.clang([c.rb.translation().x, 0.8, c.rb.translation().z], 9000); this.g.player.shake(0.12, 0.4); }
-    s.t = 0; s.low = c.squat = Math.max(0.30, s.low - h * 2.1); c.rb.setLinearDamping(3); c.rb.setAngularDamping(3); const G = K.dims, tall = Math.max(0.12, (G.belt - G.sill) * s.low / 2); const [a, b] = c.cols2 ??= [0, 1].map((i) => c.rb.collider(i));
+    s.beat = this.beat; s.t = 0; s.low = c.squat = Math.max(0.30, s.low - h * 2.6); if (s.low > 0.31) this.slow(0.996); c.rb.setLinearDamping(3); c.rb.setAngularDamping(3); const G = K.dims, tall = Math.max(0.12, (G.belt - G.sill) * s.low / 2); const [a, b] = c.cols2 ??= [0, 1].map((i) => c.rb.collider(i));
+    c.mesh.cabin.scale.y = clamp(s.low * 1.15 - 0.08, 0.2, 1); const lie = clamp((0.8 - s.low) * 2.4, 0, 1.25); c.wheels.forEach((w, i) => { const e = K.wheels[i], k = Math.sign(e[2]); s.bend ??= [0, 1, 2, 3].map(() => rr(0.75, 1.1)); const q = lie * s.bend[i]; w.rotation.x = q; w.position.y = lerp(e[1], 0.16, Math.min(1, q)) - 0.55; w.position.z = e[2] + k * 0.16 * q; }); // сиденья и колёса приплюснуло вместе с кузовом
     try { const E = a.halfExtents(); a.setHalfExtents({ x: E.x, y: Math.max(0.05, tall - 0.08), z: E.z }); a.setTranslationWrtParent({ x: 0, y: G.sill - 0.55 + tall, z: 0 }); const ch = Math.max(0.03, (G.top - G.belt) / 2 * Math.max(0, s.low * 1.4 - 0.4)); b.setHalfExtents({ x: G.cab[1], y: ch, z: G.cab[2] }); b.setTranslationWrtParent({ x: G.cab[0], y: G.sill - 0.55 + tall * 2 + ch, z: 0 }); } catch { /* тело уже убрали */ }
   }
   /** Отпечаток гусениц на кузове: что попало под них, не выше земли под катком. */
@@ -103,7 +104,7 @@ export class Tank extends Unit {
       if (c?.isProp) { D.removeProp(c, true, { from, power: 0.9 }); continue; } if (c?.el) { if (c.cluster) { if (chew > 0 && this.crush(c.cluster, q, 0.05)) chew--; continue; } const t = c0.projectPoint(q, true)?.point; if (!t) continue; const m = Math.hypot(t.x - q.x, (t.y - q.y) * 0.6, t.z - q.z); if (!wall || m < wall.m) wall = { P: [t.x, t.y, t.z], el: c.el, m }; continue; }
       const it = g.env.street.byHandle.get(H); if (it) { if (it.kind === 'pole') { if (power > 0.6) g.env.street.topple(it, { x: from[0], y: 0, z: from[2] }, 0.7); } else if (power > 0.6 || (it.push = (it.push || 0) + 0.06) > 0.4) g.env.street.smash(it, from, 0.35 + power * 0.06); this.slow(0.985); continue; }
       const tree = g.env.copse.byHandle.get(H); if (tree?.rb) { const m = tree.rb.mass(), w = tree.rb.linvel(), want = power + 0.6; if (w.x * d.x + w.z * d.z < want) tree.rb.applyImpulse({ x: d.x * m * 0.5, y: m * 0.06, z: d.z * m * 0.5 }, true); continue; } if (tree) { if (!tree.rb && (power > 1.2 || (tree.push = (tree.push || 0) + 0.05) > 0.5)) { const C = g.env.copse; if (R1() < 0.45) C.uproot(tree, { x: d.x, z: d.z }, 1 + power * 0.06); else if (C.snap(tree, 0.45, { x: d.x, z: d.z }, 1 + power * 0.06) && tree.col) { C.byHandle.delete(tree.col.handle); g.world.removeCollider(tree.col, true); tree.col = null; } /* пень броню не держит */ g.player.shake(0.1, 0.3); this.slow(0.9); } continue; }
-      if (this.war.byHandle.has(H) || g.env.cars.byHandle.has(H)) continue; if (g.city.poke(H, 1000)) { fixed = true; continue; } const b = c0.parent(); if (!b || b.isFixed()) fixed = true;
+      const car = g.env.cars.byHandle.get(H); if (car) { if (car.K && power > 0.5) this.squash(car, 0.05); continue; } if (this.war.byHandle.has(H)) continue; if (g.city.poke(H, 1000)) { fixed = true; continue; } const b = c0.parent(); if (!b || b.isFixed()) fixed = true;
     }
     this.ramT = 0.05; if (!wall) { if (!fixed) this.press = Math.max(0, this.press - 0.1); return; }
     this.press += 0.05 * (0.4 + Math.abs(this.gas)) + power * 0.05; if (power < 1.3 && this.press < 0.55) return;
@@ -114,7 +115,7 @@ export class Tank extends Unit {
   }
   /** Всё, что набилось под днище, перемалывается: иначе танк сядет брюхом на кучу. */
   grind() {
-    const { I, g, D = g.D } = this, S = this.flat ??= new this.R.Cuboid(I.L / 2 * 0.42, 0.40, I.W / 2 - 0.05), b = I.box[0], L = []; S.halfExtents.x = b[3] - 0.1; g.world.intersectionsWithShape(this.at([b[0], 0.42, 0], this.o), this.q, S, (c) => { const k = D.byCollider.get(c.handle); if (k) L.push(k); return L.length < 60; }, undefined, undefined, undefined, this.rb); let n = 4;
+    const { I, g, D = g.D } = this, S = this.flat ??= new this.R.Cuboid(I.L / 2 * 0.42, 0.40, I.W / 2 - 0.05), b = I.box[0], L = []; S.halfExtents.x = b[3] - 0.1; g.world.intersectionsWithShape(this.at([b[0], 0.42, 0], this.o), this.q, S, (c) => { const k = D.byCollider.get(c.handle), car = !k && g.env.cars.byHandle.get(c.handle); if (k) L.push(k); else if (car?.K) this.squash(car, 0.1); return L.length < 60; }, undefined, undefined, undefined, this.rb); let n = 4;
     for (const c of L) { if (n <= 0) break; if (c.isProp) { D.removeProp(c, true, { from: [this.pos.x, this.pos.y + 0.5, this.pos.z], power: 0.7 }); n--; } else if (c.cluster) { const p = c.cluster.body.translation(); if (this.crush(c.cluster, p, 0.1)) n--; } else if (c.el && (this.stuck = (this.stuck || 0) + 0.1) > 0.5) { this.stuck = 0; const q = c.collider.projectPoint(this.at([b[0], 0.5, 0], this.tmp), true)?.point; if (q) D.explode([q.x, q.y, q.z], [this.fwd.x * Math.sign(this.gas), -0.2, this.fwd.z * Math.sign(this.gas)], { R: 0.95, jet: 0.2, glass: 0.8, decor: 0.3, push: 0.25, bias: 1.6, props: 1 }); n -= 2; } }
   }
   slow(k) { const v = this.rb.linvel(); this.rb.setLinvel({ x: v.x * k, y: v.y, z: v.z * k }, true); }
@@ -168,12 +169,12 @@ export class Heli extends Unit {
     if (this.dead) { this.drag(h); if (!this.down) this.fall(h); else this.keep(); return; }
     const land = !this.crew && this.rev > 0; if (!this.crew && this.rev <= 0) return; rb.wakeUp(); this.alt = this.high();
     const g0 = this.g; if (!H.ok('rotor')) { this.rev = Math.max(0, this.rev - h * 0.7); rb.setGravityScale(1, true); this.alt = this.high(); this.drag(h); this.keep(); return; } // лопастей нет: машина просто тяжёлая и падает
-    const two = H.ok('engL') + H.ok('engR'), live = (this.crew || this.alt > 0.35) && two > 0, v = this.vel, hv = Math.hypot(v.x, v.z); let [f, s, up] = this.ctl;
+    const two = H.ok('engL') + H.ok('engR'), v = this.vel, hv = Math.hypot(v.x, v.z), slow = hv + Math.abs(v.y); this.sat = this.crew || this.alt > 4 ? 0 : slow < 0.35 ? (this.sat || 0) + h : this.sat > 1.2 && slow < 3 ? this.sat : 0; const set = this.sat > 1.2, live = (this.crew || this.alt > 0.35 && !set) && two > 0; let [f, s, up] = this.ctl; // set — без лётчика уже стоит, пусть и на чьей-то машине: моторы глушим
     // без моторов винт крутит встречный поток: пока снижаешься, обороты держатся, а взял шаг — тормозишь ими же у самой земли
     this.rev = clamp(this.rev + (live ? h / 2.4 : two ? -h / 5 : h * (clamp(-v.y / 9, 0, 1) * (0.05 + hv * 0.002) - 0.05 - Math.max(0, up) * 0.16)), 0, 1);
     if (!this.aloft) { rb.setGravityScale(1, true); this.pull = 0; return; }
     const B = this.boost ? 1.55 : 1, land0 = land && this.alt > 6; if (land) { f = s = 0; up = land0 ? -0.75 : -0.24; }
-    if (this.alt < 0.3 && up <= 0 && Math.abs(f) + Math.abs(s) < 0.1) { rb.setGravityScale(1, true); this.pull = lerp(this.pull || 0, 0.42, h * 3); const w = rb.angvel(); rb.setAngvel({ x: w.x * 0.9, y: w.y * 0.9, z: w.z * 0.9 }, true); return; }
+    if ((this.alt < 0.3 || set) && up <= 0 && Math.abs(f) + Math.abs(s) < 0.1) { rb.setGravityScale(1, true); this.pull = lerp(this.pull || 0, 0.42, h * 3); const w = rb.angvel(); rb.setAngvel({ x: w.x * 0.9, y: w.y * 0.9, z: w.z * 0.9 }, true); return; }
     // куда просят лететь → каким должно быть ускорение → как для этого наклониться
     const cs = Math.cos(this.yaw), sn = -Math.sin(this.yaw), low = clamp(this.alt / 4, 0.3, 1), F = f * (f > 0 ? 31 : 13) * B * low, S = s * 14 * B * low, [hx, hz] = this.war.edge, px = this.pos.x, pz = this.pos.z; let gx = cs * F - sn * S, gz = sn * F + cs * S, gy = up * (up > 0 ? 9 : this.boost ? 12 : 6.6) * (up < 0 ? clamp(this.alt / 5, 0.2, 1) : 1); if (this.pos.y > TOP && gy > 0) gy = 0; if (Math.abs(px) > hx) gx = -Math.sign(px) * 12; if (Math.abs(pz) > hz) gz = -Math.sign(pz) * 12;
     const soft = 0.35 + 0.65 * H.hp('ctrl'), sway = H.hp('ctrl') < 0.5 || (this.id === 'ka52' && H.tailOff) ? 1 : 0; if (sway) { gx += Math.sin(this.t * 1.3) * 3.2; gz += Math.cos(this.t * 1.7) * 3.2; }
