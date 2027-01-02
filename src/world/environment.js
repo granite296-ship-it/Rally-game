@@ -65,7 +65,7 @@ export class Environment {
     // копоть (R) и бетонная пыль (G) — дорисовываются по ходу игры
     this.mN = MAP.marks; this.marks = new Uint8Array(this.mN * this.mN * 2);
     this.markTex = new THREE.DataTexture(this.marks, this.mN, this.mN, THREE.RGFormat, THREE.UnsignedByteType);
-    this.markTex.minFilter = this.markTex.magFilter = THREE.LinearFilter; this.markTex.unpackAlignment = 2; this.markTex.needsUpdate = true;
+    this.markTex.minFilter = this.markTex.magFilter = THREE.LinearFilter; this.markTex.unpackAlignment = 2; this.markTex.needsUpdate = true; this.markTex.onUpdate = (t) => { t.sent = true; };
   }
 
   surface(x, z) {
@@ -340,6 +340,6 @@ export class Environment {
     this.quarter.around?.spread(dt); this.time.value += dt; this.cars.update(dt); WAVE.value.z += dt; this.birds.update(dt);
     DUSTY.value += ((this.silt || 0) - DUSTY.value) * Math.min(1, dt * 0.07);
     if (this.grid < 3) { this.grid += dt; this.power(this.grid > 1.6 ? 0 : Math.sin(this.grid * 31) + Math.sin(this.grid * 47) > 0.2 ? 1 : 0.1); }
-    if (this.markDirty) { this.markDirty = false; const T = this.markTex, N = this.mN, a = this.markLo ?? 0, b = this.markHi ?? N - 1; T.clearUpdateRanges(); if (this.markLo !== undefined && a <= b) T.addUpdateRange(a * N * 2, (b - a + 1) * N * 2); T.needsUpdate = true; this.markLo = this.markHi = undefined; } // заливаем только тронутые строки
+    if (this.markDirty) { this.markDirty = false; const T = this.markTex, N = this.mN, a = this.markLo ?? 0, b = this.markHi ?? N - 1; T.clearUpdateRanges(); if (T.sent && this.markLo !== undefined && b - a < 240) for (let j = a; j <= b; j++) T.addUpdateRange(j * N * 4, N * 4); /* three.js считает точку за четыре числа, хотя у нас их два; кусок — не длиннее строки, иначе видеочип его отвергает */ T.needsUpdate = true; this.markLo = this.markHi = undefined; } // заливаем только тронутые строки
   }
 }

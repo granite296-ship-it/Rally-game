@@ -8,8 +8,8 @@
 <meta name="theme-color" content="#14130f">
 <meta name="mobile-web-app-capable" content="yes">
 <link rel="icon" href="data:,">
-  <script type="module" crossorigin src="./assets/index-KOPY0De9.js"></script>
-  <link rel="stylesheet" crossorigin href="./assets/index-DjgEQvqC.css">
+  <script type="module" crossorigin src="./assets/index-D3gU8wT7.js"></script>
+  <link rel="stylesheet" crossorigin href="./assets/index-DIXuI98r.css">
 </head>
 <body>
 <canvas id="view"></canvas>
@@ -37,15 +37,32 @@
   <canvas id="atlasMap"></canvas>
 </section>
 
+<div id="tool" role="group" aria-label="Режим тулгана" hidden></div>
+
+<section id="spawn" aria-label="Спавн" hidden>
+  <header><h2>Спавн</h2><nav id="spawnTabs" aria-label="Разделы"></nav><button id="spawnClose" type="button">Закрыть</button></header>
+  <div id="spawnList"></div>
+</section>
+
 <section id="bag" aria-label="Инвентарь" hidden>
   <header><h2>Инвентарь</h2><button id="bagFuse" type="button"></button><button id="bagClose" type="button">Закрыть</button></header>
   <div id="bagBody"><div id="bagSlots" role="group" aria-label="Быстрые ячейки"></div><div id="bagList"></div></div>
 </section>
 
+<div id="ride" hidden>
+  <svg id="rideNet" viewBox="-500 -500 1000 1000" aria-hidden="true"><path fill="#050505" fill-rule="evenodd" d="M-2500-2500H2500V2500H-2500ZM-440 0A440 440 0 1 0 440 0A440 440 0 1 0-440 0Z"/><path d="M-300 0H-40M40 0H300M0 40V260M-16 0L0-16L16 0M-10 60H10M-16 110H16M-10 165H10M-16 225H16M-120-9V9M-200-9V9M120-9V9M200-9V9"/></svg>
+  <svg id="rideCrack" viewBox="-500 -500 1000 1000" preserveAspectRatio="xMidYMid slice" aria-hidden="true"><path d="M-60 40L-420-310M-60 40L-240 330L-210 480M-60 40L180-90L470-60M180-90L260-400M-60 40L90 300L330 440M-60 40L-400 90L-500 60M-180-77L-70-150L60-25M-150 185L15 170L90 300M180-90L210 130L90 300M-180-77L-235 65L-150 185"/></svg>
+  <i id="rideEye"></i><i id="rideDot"></i>
+  <div id="rideState"><div id="rideHp"><i></i></div><div id="rideLoad"><i></i></div><pre id="rideInfo"></pre></div>
+  <div id="ridePlan"></div>
+  <div id="rideBar" role="group" aria-label="Оружие машины"></div>
+</div>
+
 <div id="touch" hidden>
   <div id="pad"></div>
   <div id="stick"><i></i></div>
   <div id="tTop">
+    <button id="tSpawn" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 3l8 4.500v9L12 21l-8-4.500v-9zM4 7.500l8 4.500 8-4.500M12 12v9"/></svg><span>Спавн</span></button>
     <button id="tSlow" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 7v5l3 2M12 3a9 9 0 1 0 0 18 9 9 0 0 0 0-18"/></svg><span>Время</span></button>
     <button id="tTorch" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M8 3h8l-1.500 6v11h-5V9zM12 13v2"/></svg><span>Фонарик</span></button>
     <button id="tFly" type="button"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 20V5M6 11l6-6 6 6M5 20h14"/></svg><span>Полёт</span></button>
@@ -57,6 +74,8 @@
   <button id="tFire" class="act-btn" type="button" aria-label="Огонь"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 21l5-5M7 13l4 4L20 8l1-5-5 1zM4.500 14.500L9 15l.5 4.500"/></svg></button>
   <button id="tAim" class="act-btn" type="button" aria-label="Прицел"><svg viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="7"/><path d="M12 2v7M12 15v7M2 12h7M15 12h7"/></svg></button>
   <button id="tBoom" class="act-btn" type="button" hidden>Подрыв</button>
+  <button id="tRide" type="button" hidden></button>
+  <button id="tCab" type="button" hidden>Кабина</button>
   <button id="tJump" class="act-btn" type="button" aria-label="Прыжок, в полёте вверх"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l7-7 7 7M12 6v14"/></svg></button>
   <button id="tCrouch" class="act-btn" type="button" aria-label="Присесть, в полёте вниз"><svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 11l7 7 7-7M12 4v14"/></svg></button>
 </div>
@@ -107,6 +126,10 @@
       <div><dt>Прицел</dt><dd>оптика или мушка, нажать ещё раз, чтобы убрать</dd></div>
       <div><dt>Справа вверху</dt><dd>«Время» замедляет всё вокруг, «Фонарик» светит, «Полёт» поднимает в воздух, «Заново» отстраивает дома, «Затушить» гасит весь огонь на карте</dd></div>
       <div><dt>Миникарта</dt><dd>нажми на неё, откроется карта района; нажми на место, и окажешься там</dd></div>
+      <div><dt>Техника</dt><dd>подойди к танку или вертолёту и нажми «Сесть»; стик едет, взгляд наводит, оружие машины слева вверху, прицел приближает. Вертолёт поднимают и опускают стрелки</dd></div>
+      <div><dt>Спавн</dt><dd>кнопка вверху открывает список: техника, машины, взрывчатка, мебель. Выбранное попадает в тулган: рамка показывает место, огонь ставит</dd></div>
+      <div><dt>Тулган</dt><dd>«Взять»: держи огонь и неси, «Прицел» швыряет. «Удалить» стирает, «Починить» чинит машины, танки и вертолёты</dd></div>
+      <div><dt>Двери и свет</dt><dd>подойди к двери или выключателю, внизу появится кнопка</dd></div>
       <div><dt>Стрелки</dt><dd>прыжок и присед, в полёте вверх и вниз</dd></div>
       <div><dt>Наклон</dt><dd>точная наводка телефоном, включается в настройках управления</dd></div>
     </dl>
@@ -114,11 +137,15 @@
       <div><dt>W A S D</dt><dd>идти, Shift бежать</dd></div>
       <div><dt>ЛКМ</dt><dd>выстрел; автомат и пулемёт бьют очередью, пока держишь</dd></div>
       <div><dt>ЛКМ с дроном</dt><dd>запуск; W газ, S тормоз, мышь поворачивает, ЛКМ ещё раз взрывает</dd></div>
+      <div><dt>E у двери</dt><dd>открыть или закрыть; у выключателя включить или погасить свет</dd></div>
       <div><dt>1–4, колесо</dt><dd>быстрые ячейки</dd></div>
+      <div><dt>Q</dt><dd>спавн: техника, машины, взрывчатка, мебель; выбранное попадает в тулган, ЛКМ ставит</dd></div>
+      <div><dt>G с тулганом</dt><dd>режим: взять, создать, удалить, починить. Взятое ПКМ швыряет, колесо двигает ближе и дальше</dd></div>
       <div><dt>M</dt><dd>карта: нажми на место, и окажешься там</dd></div>
       <div><dt>I или Tab</dt><dd>инвентарь: всё оружие, выбранное ложится в ячейку</dd></div>
       <div><dt>ЛКМ с лазером</dt><dd>бомба, ракета или самолёт прилетит через несколько секунд, отойди подальше</dd></div>
       <div><dt>Заряд, затем E</dt><dd>заряд прилипает к стене; E рвёт все по очереди</dd></div>
+      <div><dt>E у техники</dt><dd>сесть и выйти; W A S D — ехать или лететь, мышь наводит, 1–7 оружие, V — кабина, ПКМ прицел; вертолёт: пробел вверх, C вниз, Shift быстрее</dd></div>
       <div><dt>ПКМ</dt><dd>прицел: оптика или мушка</dd></div>
       <div><dt>Пробел</dt><dd>прыжок, C присесть; в полёте вверх и вниз</dd></div>
       <div><dt>F</dt><dd>фонарик</dd></div>
