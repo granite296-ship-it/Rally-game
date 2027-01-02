@@ -5,10 +5,10 @@ import * as THREE from 'three';
 
 /** Взрывы, осколки которых видны на стенах: место в мире и сколько тяжёлых осколков. */
 const MAX = 16;
-export const HITS = { at: { value: Array.from({ length: MAX }, () => new THREE.Vector4()) }, n: { value: 0 },
+export const HITS = { at: { value: Array.from({ length: MAX }, () => new THREE.Vector4()) }, n: { value: 0 }, each: false, // each — на стенах следы ставит каждый осколок сам (hail.js); такие взрывы хранятся с минусом, и дом их не рисует
   add(x, y, z, N) {
-    const A = this.at.value, n = this.n.value; let best = -1, m = n < MAX ? 4 : 1e9; for (let i = 0; i < n; i++) { const d = Math.hypot(A[i].x - x, A[i].y - y, A[i].z - z); if (d < m) { m = d; best = i; } }
-    if (best >= 0) A[best].w = Math.min(60000, A[best].w + N * (m < 4 ? 1 : 0.3)); else A[this.n.value++].set(x, y, z, N); // места кончились — новые следы прибавятся к ближайшим
+    const A = this.at.value, n = this.n.value, s = this.each ? -1 : 1; let best = -1, m = n < MAX ? 4 : 1e9; for (let i = 0; i < n; i++) { if (A[i].w * s < 0) continue; const d = Math.hypot(A[i].x - x, A[i].y - y, A[i].z - z); if (d < m) { m = d; best = i; } }
+    if (best < 0 && n >= MAX) best = (Math.random() * MAX) | 0, A[best].w = 0; if (best >= 0) A[best].w = s * Math.min(60000, Math.abs(A[best].w) + N * (m < 4 ? 1 : 0.3)); else A[this.n.value++].set(x, y, z, s * N); // места кончились — новые следы прибавятся к ближайшим
   },
   clear() { this.n.value = 0; } };
 
@@ -49,11 +49,14 @@ float shard(vec2 d, vec2 c, float r, float kind, out float cr){ float t = h2(c +
 
 /** Нужны varying vec3 vHome (точка стены в мире) и функция h2. Нормаль даёт вершина: из производных вблизи она дрожит. */
 export const POCKS = /* glsl */`
+#ifndef OWN
+#define OWN(w) max(w, 0.)
+#endif
 uniform vec4 uHits[16]; uniform int uHitN;
 // Сколько осколков пришлось на квадратный метр этой точки стены: крупных, средних, мелких.
 // Они летят во все стороны шаром: вдвое дальше — вчетверо реже, вскользь — почти не цепляют. Крупные бывают только у бомб.
 vec3 struck(vec3 n, float room){ vec3 a = vec3(0.);
-  for (int i = 0; i < 16; i++) { if (i >= uHitN) break; vec3 d = uHits[i].xyz - vHome; float l = max(1., length(d)), N = uHits[i].w, k = N*max(0., dot(n, d)/l)/(12.57*l*l)*(1. - smoothstep(30., 70., l));
+  for (int i = 0; i < 16; i++) { if (i >= uHitN) break; vec3 d = uHits[i].xyz - vHome; float l = max(1., length(d)), N = OWN(uHits[i].w), k = N*max(0., dot(n, d)/l)/(12.57*l*l)*(1. - smoothstep(30., 70., l));
     a += k*vec3(.045*smoothstep(1500., 9000., N), .22, .9); }
   return a*room; }
 // Выбоины трёх размеров: от ореха до таза. a — сколько их на квадратный метр. >0 — внутри, растёт вглубь.
@@ -80,7 +83,9 @@ export function pocked(mat, metal = 0, own = true) { // own — у каждог�
       #endif
       vHome = (modelMatrix*hp).xyz; vOwn = position; vHn = mat3(modelMatrix)*hn; }`);
     sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vHome, vOwn, vHn; flat varying float vNo;
-      float hPk(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }${(SHARD + POCKS).replaceAll('h2(', 'hPk(')}${SEARED}`)
+      float hPk(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
+#define OWN(w) abs(w)
+${(SHARD + POCKS).replaceAll('h2(', 'hPk(')}${SEARED}`)
       .replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
       if (uHitN > 0) { vec3 hurt = struck(normalize(vHn)*(gl_FrontFacing ? 1. : -1.), 1.); if (hurt.z > .02) {
         vec3 on = abs(cross(dFdx(vOwn), dFdy(vOwn))); vec2 pu = on.y > on.x && on.y > on.z ? vOwn.xz : on.x > on.z ? vOwn.zy : vOwn.xy; pu += vNo*vec2(7.3, 3.1) + (on.y > on.x && on.y > on.z ? 11. : on.x > on.z ? 37. : 0.);

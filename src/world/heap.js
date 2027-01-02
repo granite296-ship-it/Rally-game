@@ -34,7 +34,7 @@ export class Heap {
   base(o, t = this.tile(o, true)) {
     if (!this.land.hard[o]) return this.land.h[o]; const at = this.at; if (t.b[at] === t.b[at]) return t.b[at];
     const i = o % this.W, j = (o - i) / this.W, r = this.ray, by = this.D.byCollider; r.origin.x = this.X0 + i * this.STEP; r.origin.y = 2.3; r.origin.z = this.Z0 + j * this.STEP; r.dir.x = r.dir.z = 0; r.dir.y = -1;
-    const h = this.world.castRay(r, 3.5, true, undefined, undefined, undefined, undefined, (c) => { const q = by.get(c.handle); return !q || !!(q.el && !q.cluster); }); return t.b[at] = !h ? 0 : h.timeOfImpact < 1e-3 ? WALL : clamp(2.3 - h.timeOfImpact, -1, 1.6); // узел внутри стены: туда ничего не насыпать
+    const h = this.world.castRay(r, 3.5, true, undefined, undefined, undefined, undefined, (c) => { const q = by.get(c.handle); return q ? !!(q.el && !q.cluster) : !this.D.pebbles?.has(c.handle); }); return t.b[at] = !h ? 0 : h.timeOfImpact < 1e-3 ? WALL : clamp(2.3 - h.timeOfImpact, -1, 1.6); // узел внутри стены: туда ничего не насыпать
   }
 
   /**
@@ -120,7 +120,7 @@ export class Heap {
    */
   drop(p, v, vol, brick = 0, r = 0.8, slid = false) {
     if (vol < 0.002 || this.air.length > 900) return; const ray = this.ray, by = this.D.byCollider; let [x, y, z] = p; const fall = Math.sqrt(Math.max(0.05, y) / 4.9), go = Math.hypot(v[0], v[2]) * fall * 0.3;
-    const solid = (c) => { const q = by.get(c.handle); return !q || !!(q.el && (!q.cluster || q.cluster.frozen)); };
+    const solid = (c) => { const q = by.get(c.handle); return q ? !!(q.el && (!q.cluster || q.cluster.frozen)) : !this.D.pebbles?.has(c.handle); };
     if (go > 0.3) { const l = Math.hypot(v[0], v[2]), d = Math.min(go, 4.5); ray.origin.x = x; ray.origin.y = y; ray.origin.z = z; ray.dir.x = v[0] / l; ray.dir.y = 0; ray.dir.z = v[2] / l; const h = this.world.castRay(ray, d, true, undefined, undefined, undefined, undefined, solid), s = h ? Math.max(0, h.timeOfImpact - 0.25) : d; x += (v[0] / l) * s; z += (v[2] / l) * s; }
     ray.origin.x = x; ray.origin.y = y; ray.origin.z = z; ray.dir.x = ray.dir.z = 0; ray.dir.y = -1; const h = this.world.castRay(ray, 90, true, undefined, undefined, undefined, undefined, solid); if (!h) return;
     const Y = y - h.timeOfImpact, q = by.get(h.collider.handle), t = Math.sqrt(Math.max(0, y - Y) / 4.9); // выше полутора метров — это ещё чей-то этаж
@@ -133,7 +133,7 @@ export class Heap {
   slide(b, x, y, z, vol, brick, r) {
     if (Math.random() < 0.15) return false; const S = b.size, p = b.toRest([x, y, z]), { ray } = this; let d = 4.4, a = 0, s = 0; for (const [q, i, k] of [[p[0], 0, -1], [S.len - p[0], 0, 1], [p[2] + S.depth, 2, -1], [S.depth - p[2], 2, 1]]) if (q >= -0.5 && q < d) { d = q; a = i; s = k; }
     if (!s) return false; d = Math.max(0, d); const w = [0, 0, 0], u = b.toWorld([0, 0, 0]); w[a] = s; const o = b.toWorld(w), ex = o[0] - u[0], ez = o[2] - u[2], go = d + 0.7;
-    ray.origin.x = x; ray.origin.y = y + 0.55; ray.origin.z = z; ray.dir.x = ex; ray.dir.y = 0; ray.dir.z = ez; if (this.world.castRay(ray, go, true, undefined, undefined, undefined, undefined, (c) => { const q = this.D.byCollider.get(c.handle); return !q || (!!q.el && !q.cluster); })) return false;
+    ray.origin.x = x; ray.origin.y = y + 0.55; ray.origin.z = z; ray.dir.x = ex; ray.dir.y = 0; ray.dir.z = ez; if (this.world.castRay(ray, go, true, undefined, undefined, undefined, undefined, (c) => { const q = this.D.byCollider.get(c.handle); return q ? !!q.el && !q.cluster : !this.D.pebbles?.has(c.handle); })) return false;
     const l = go + Math.random() * (0.6 + Math.sqrt(y) * 0.5), side = (Math.random() - 0.5) * 1.6, X = x + ex * l - ez * side, Z = z + ez * l + ex * side; this.onSlide?.(x + ex * go, y + 0.2, z + ez * go, brick); this.drop([X, y + 0.3, Z], [0, 0, 0], vol, brick, Math.min(1.4, r + 0.3), true); return true;
   }
 

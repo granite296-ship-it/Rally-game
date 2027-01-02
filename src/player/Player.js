@@ -67,10 +67,10 @@ export class Player {
       // шаг физики бывает не в каждом кадре — держим капсулу там, где игрок на самом деле
       const at = this.body.translation(), W = this.physics.world;
       if (Math.abs(at.x - this.pos.x) + Math.abs(at.y - this.pos.y - MID) + Math.abs(at.z - this.pos.z) > 1e-4) { this.body.setTranslation({ x: this.pos.x, y: this.pos.y + MID, z: this.pos.z }, true); W.propagateModifiedBodyPositionsToColliders(); }
-      const by = this.physics.D.byCollider;
+      const by = this.physics.D.byCollider, bits = this.physics.D.pebbles; // отдельные кирпичи под ногами не держат, капсула их расталкивает
       // под лестничным маршем низко: шагаем настолько, насколько хватает места над головой, иначе на ступеньку не подняться
       if (ground && l && (f || s)) { const o = this.up.origin; o.x = this.pos.x; o.y = this.pos.y + MID; o.z = this.pos.z; const h = W.castRay(this.up, HALF + R + STEP + 0.24, true, undefined, undefined, this.collider), q = h ? clamp(h.timeOfImpact - HALF - R - 0.22, 0.2, STEP) : STEP; if (Math.abs(q - this.step) > 0.02) this.ctl.enableAutostep(this.step = q, 0.12, true); }
-      this.ctl.computeColliderMovement(this.collider, { x: this.vel.x * dt, y: this.vy * dt, z: this.vel.z * dt }, undefined, undefined, (c) => { const o = by.get(c.handle); return !(c === this.collider || (o && ((o.cluster && o.cluster.vol < 0.018) || (o.isProp && (o.flat || o.door?.soft))))); });
+      this.ctl.computeColliderMovement(this.collider, { x: this.vel.x * dt, y: this.vy * dt, z: this.vel.z * dt }, undefined, undefined, (c) => { const o = by.get(c.handle); return !(c === this.collider || bits?.has(c.handle) || (o && ((o.cluster && o.cluster.vol < 0.018) || (o.isProp && (o.flat || o.door?.soft))))); });
       const m = this.ctl.computedMovement(), g = this.ctl.computedGrounded();
       this.pos.x += m.x; this.pos.y += m.y; this.pos.z += m.z;
       if (g) { if (this.air > 0.25) { this.landDip = Math.min(0.5, -this.vy * 0.045); this.onStep(1); } this.air = 0; if (this.vy < 0) this.vy = -0.5; } else this.air += dt;

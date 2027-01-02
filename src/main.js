@@ -13,6 +13,7 @@ import { Torch } from './player/torch.js';
 import { MOOD, VIEW, setMood, SUN_COLOR, LAMP } from './render/mood.js';
 import { RELIEF } from './render/relief.js';
 import { BURNS, HITS } from './render/pocks.js';
+import { Hail } from './hail.js';
 import { JOLT } from './depot.js';
 import { BLAST, TNT, plume, scaled, scorch, surge } from './blast.js';
 import { Shards } from './render/glass.js';
@@ -118,7 +119,7 @@ class Game {
     this.player.onStep = (k) => { const q = this.camera.position, [a, c] = this.env.surface(q.x, q.z), out = !this.env.inHouse(q.x, q.z); this.audio.step(k, !out ? 'step' : MOOD.season === 2 ? 'snow' : a > 90 || c > 90 ? 'step' : 'soft'); }; this.rubble.skip = this.shards.skip = this.player.body;
     this.yardHooks(); this.strands = new Strands(this.scene); this.wells = new Wells({ scene: this.scene, time: this.env.time, fx: this.fx, audio: this.audio, land: this.env.land, quench: (...a) => this.fire.quench(...a) });
     this.rpg = new RPG7({ scene: this.scene, camera: this.camera, physics: this.physics, player: this.player, fx: this.fx, audio: this.audio, onHit: (h) => this.boom(h) });
-    this.rpg.onPass = (a, b) => this.throughGlass(a, b); this.player.floor = this.rubble.floor; this.D.skip = this.player.body;
+    this.rpg.onPass = (a, b) => this.throughGlass(a, b); this.player.floor = this.rubble.floor; this.D.skip = this.player.body; this.hail = new Hail(this); this.D.pebbles = this.rubble.owned;
     this.strike = new Strike(this); this.charges = new Charges(this); this.guns = new Guns(this); this.drone = new Drone(this); this.war = new War(this); this.toolgun = new Toolgun(this); this.home = new Home(this); this.after = new Aftermath(this);
     this.rpg.onTool = (id) => ({ laser: () => this.strike.call(), charge: () => this.charges.throw(this.rpg.weapon), toss: () => this.guns.toss(this.rpg.hold), fpv: () => this.drone.start() })[id]();
     this.rpg.onGun = (w) => this.guns.fire(w);
@@ -166,7 +167,7 @@ class Game {
     this.busy = true;
     await say('Отстраиваю дома');
     this.toolgun.clear(); this.D.reset();
-    this.rubble.clear(); this.shards.clear(); this.fire.clear(); this.fx.clear(); this.vol.clear(); this.rpg.clear(); this.peels.clear(); this.wells.clear(); this.strike.clear(); this.charges.clear(); this.guns.clear(); HITS.clear(); BURNS.clear(); this.drone.stop(false); this.war.reset(); this.rpg.mags = {}; this.after.clear(); this.falls.clear(); this.scree.clear(); this.hold = this.chores.length = 0;
+    this.rubble.clear(); this.shards.clear(); this.fire.clear(); this.fx.clear(); this.vol.clear(); this.rpg.clear(); this.peels.clear(); this.wells.clear(); this.strike.clear(); this.charges.clear(); this.guns.clear(); this.hail.clear(); HITS.clear(); BURNS.clear(); this.drone.stop(false); this.war.reset(); this.rpg.mags = {}; this.after.clear(); this.falls.clear(); this.scree.clear(); this.hold = this.chores.length = 0;
     this.env.reset();
     await this.build(); this.settle();
     say('');
@@ -469,7 +470,7 @@ class Game {
     const far = this.env.quarter.scar(p, (B.bomb ? 4.2 : B.R) * k) || (wall && Math.hypot(n.x, n.z) > 0.5 ? { p: P, n: [n.x, 0, n.z] } : null); // соседний дом стоит, но стену выщербило
     if (far) for (let i = Math.round(clamp(26 * B.R * k, 14, 90)); i > 0; i--) { const s = rr(0.03, 0.16), v = rr(2, 8), q = rr(0.35, 0.6); Q.emit('concrete', far.p[0] + far.n[0] * 0.2, far.p[1] + rr(-0.5, 0.5), far.p[2] + far.n[2] * 0.2, far.n[0] * v + rr(-2.5, 2.5), rr(-1, 4), far.n[2] * v + rr(-2.5, 2.5), s, s * rr(0.5, 1), s, [q, q * 0.96, q * 0.9]); }
     this.chores.push(() => this.shards.blow(P, clamp(1.6 * o.push ** 0.5, 1.2, 6)));
-    if (B.bomb) this.litter(p, k); if (shards) { HITS.add(p.x, p.y, p.z, shards); this.chores.push(() => this.riddle(P, shards)); }
+    if (B.bomb) this.litter(p, k); if (shards) { HITS.add(p.x, p.y, p.z, shards); this.chores.push(() => this.riddle(P, shards)); } if (this.hail.on) this.hail.burst(p, n, shards || B.rays * 6, kg);
     const stir = () => this.heap.stir(p.x, p.z, 9 * Math.max(1, k)); stir(); for (const t of [1.1, 3, 7]) D.after(t, stir); if (p.y < 4) { const r = 1.1 * B.yard ** 0.6 * k; this.scree.blast(p.x, p.y, p.z, r * 1.3, (x, y, z, s) => this.rubble.burst({ pos: [x, y, z], vel: [(x - p.x) * 2.2, 5 + 4 * R1(), (z - p.z) * 2.2], spread: s * 0.3, count: 5, kind: 'concrete', size: 0.1 + s * 0.07, fan: 3 })); this.heap.dig(p.x, p.z, r, 0.6 * B.yard ** 0.6 * k); } this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9), () => this.felt(P, B.scar * k)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
     Q.unsettle(p.x, p.y, p.z, 4.5 * k, 5 * k); this.war.blast(p, kg); if (!this.env.inHouse(p.x, p.z)) this.env.snow.blast(p.x, p.z, kg, Math.max(0, p.y - this.env.height(p.x, p.z)));
     this.audio.explosion(P, B.yard * k);
@@ -676,7 +677,7 @@ class Game {
     if (has('rays')) this.rays.setLevel(v.rays);
     if (has('gi') && this.glow.level !== v.gi) { this.glow.setLevel(v.gi); relit = true; }
     if (relit) { this.glow.refresh(!this.playing); for (const V of this.views.values()) V.volume.relight(); }
-    RELIEF.value = v.relief; this.env.snow.setLevel(v.snow);
+    this.hail.enable(v.hail); this.rubble.setSolid(v.bits); RELIEF.value = v.relief; this.env.snow.setLevel(v.snow);
     if (has('grass') && this.grassLvl !== v.grass) {
       this.grassLvl = v.grass; this.env.setGrass(GRASS[v.grass]);
     }
@@ -799,7 +800,7 @@ class Game {
     this.fire.update(sim, cam); this.fx.update(sim, cam); if (this.vol.update(sim, cam, this.fx.wind)) this.fx.visible = true;
     if (this.fire.hurt > 0 && !P.fly) { this.hurt = Math.max(this.hurt || 0, Math.min(0.6, this.fire.hurt)); }
     if ((this.playing || this.demo) && !this.busy && !this.bag) this.city.update(dt, rpg.aim > 0.5 || this.fireHeld || !rpg.weapon.gun); this.city.breathe(sim || (this.playing ? 0 : dt));
-    this.env.cars.eye = cam.position; const busy = this.rubble.update(sim, this.spent) || rolled; this.shards.update(sim, cam.position);
+    this.env.cars.eye = cam.position; this.hail.update(); const busy = this.rubble.update(sim, this.spent) || rolled; this.shards.update(sim, cam.position);
     let moved = this.env.sync(sim) || busy; if (!this.busy && this.tick % 7 === 0) for (const [, v] of this.city.live) if (v?.batch?.tidy(now * 1000)) break; // улёгшееся склеиваем, по одной странице за раз
     if (!this.busy) for (const [, v] of this.city.live) { if (v.sync()) moved = true; v.volume.update(dt); if (this.tick % 3 === 0) v.refine(); } // пока дома отстраиваются, старые модели уже разобраны
     this.flash.intensity *= Math.exp(-sim * this.flashK); if (this.flash.intensity < 0.5) this.flash.intensity = 0;

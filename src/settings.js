@@ -100,6 +100,8 @@ export const SCHEMA = [
     { k: 'tall', label: 'Высота дыма', hint: '×1 — по массе взрывчатки, как в жизни: ФАБ-250 метров на 260, ФАБ-3000 на километр. Чем выше, тем дольше дым набирает высоту', type: 'range', min: 0, max: TALLS.length - 1, step: 1, fmt: (v) => `×${String(TALLS[v]).replace('.', ',')}` },
     { k: 'debris', label: 'Обломки в движении', hint: 'Сколько кусков честно падает и сталкивается', type: 'seg', opts: LVL },
     { k: 'litter', label: 'Мусор на земле', hint: 'Сколько осколков остаётся навсегда. Когда место кончается, редеют самые плотные кучи', type: 'range', min: 0, max: 5, step: 1, fmt: (v) => ['3 тыс.', '8 тыс.', '20 тыс.', '40 тыс.', '80 тыс.', 'без лимита'][v] },
+    { k: 'hail', label: 'Каждый осколок', hint: 'Для мощного ПК. Каждый осколок летит сам и оставляет на стене свой след: у гранаты сотни, у ФАБ-3000 двадцать шесть тысяч', type: 'switch', warn: 'После каждой бомбы считаются десятки тысяч осколков, и у каждого свой след на стене.' },
+    { k: 'bits', label: 'Каждый кирпичик', hint: 'Для мощного ПК. Обломки и кирпичи стали твёрдыми телами: катятся, стукаются, ложатся друг на друга, по ним можно стрелять', type: 'switch', warn: 'Каждый кирпич и каждый обломок крупнее спичечного коробка считается как отдельное твёрдое тело, их будут тысячи.' },
     { k: 'view', label: 'Дальность отрисовки', hint: 'Как далеко видно дома, деревья, машины и мелочи. Без лимита дымки почти нет и видно до горизонта, но видеочипу в разы тяжелее', type: 'range', min: 0, max: VIEWS.length - 1, step: 1, fmt: (v) => (VIEWS[v] === Infinity ? 'без лимита' : `×${`${VIEWS[v]}`.replace('.', ',')}`) },
     { k: 'grass', label: 'Трава', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редкая' }, { v: 2, t: 'Густая' }, { v: 3, t: 'Ультра' }] },
     { k: 'snow', label: 'Объёмный снег', hint: 'Зимой: сугробы, следы ног и гусениц; снег сдувает взрывом, огонь его топит', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Рядом' }, { v: 2, t: 'Далеко' }] },
@@ -139,7 +141,7 @@ export const SCHEMA = [
 const COMMON = {
   autoRes: 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
-  vol: 85, amb: 60, siren: false, crackle: false, dust: 1, linger: 1, tall: 3, view: 3, mini: true,
+  vol: 85, amb: 60, siren: false, crackle: false, dust: 1, hail: false, bits: false, linger: 1, tall: 3, view: 3, mini: true,
   artS: 0, artN: 8, artR: 9, artT: 0.5,
   slots: KIT, each: '', slot: 0, fuse: 1, daze: true, season: 0, time: 0, lit: 2, fall: true,
   power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, creep: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
@@ -166,6 +168,9 @@ export const alive = {
   get dead() { try { const t = +localStorage.getItem('khr.run'); return t > 0 && Date.now() - t < 36e5; } catch { return false; } },
   set(on) { try { if (on) localStorage.setItem('khr.run', Date.now()); else localStorage.removeItem('khr.run'); } catch { /* без хранилища */ } },
 };
+
+/** Телефон или слабый компьютер: перед тяжёлой настройкой предупредим. */
+export const frail = (S) => isTouch || S.auto === 'low' || S.auto === 'mid' || (navigator.deviceMemory || 8) < 8 || (navigator.hardwareConcurrency || 8) < 6;
 
 export class Settings {
   constructor(gl, forced) {

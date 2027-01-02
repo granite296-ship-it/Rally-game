@@ -22,6 +22,7 @@ const ROCK = { concrete: [0.46, 0.445, 0.41], brick: [0.62, 0.53, 0.45] };
 const S = 10, PAGE = 1 << S, MASK = PAGE - 1, CELL = 2;
 const R1 = Math.random;
 const rr = (a, b) => a + (b - a) * R1();
+const SOLID = { all: 9000, awake: 3500, groups: 0x10001f01 }; // сколько твёрдых тел держать и сколько из них может двигаться разом; сталкиваются с домом, землёй, техникой и друг с другом
 const SPAN = 0.36, LATE = 0.9, G0 = 9.81, NOW = { value: 0 }; // сколько секунд полёта считаем наперёд, сколько ещё можно лететь, если процессор опоздал
 
 /** Путь за t секунд с сопротивлением k: смещение или скорость по оси. g — ускорение по этой оси. */
@@ -130,6 +131,7 @@ export class Rubble {
     }
     this.m = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.dq = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.s = new THREE.Vector3(); this.c = new THREE.Color(); this.e = new THREE.Euler();
     this.soot = () => 0; this.sky = () => 1; this.live = []; this.zones = []; this.touched = new Set(); this.floor = null; // floor(x, z) — высота земли: в воронке она ниже нуля
+    this.owned = new Map(); this.solid = false; this.beat = 0; // «каждый кирпичик»: у крупной крошки свои твёрдые тела, owned — коллайдер → кусок
     this.cols = new Map(); this.lag = 0; this.scan = { k: 0, i: 0 }; this.skip = undefined; // skip — тело игрока: об него крошка не останавливается
   }
 
@@ -148,7 +150,7 @@ export class Rubble {
     if (live) this.maxLive = live; this.max = n; if (this.total <= n) return;
     for (const k in KINDS) { // урезали на ходу: оставляем самое свежее
       const P = this.pools[k], keep = Math.floor(P.items.length * n / this.total), items = keep ? P.items.slice(-keep) : [], cut = new Set(P.items); items.forEach((it) => cut.delete(it));
-      for (const it of cut) if (it.rest) this.unfile(it); this.live = this.live.filter((it) => !cut.has(it)); P.items = items; P.calm = items.filter((it) => it.rest).length;
+      for (const it of cut) { if (it.rb) this.free(it); if (it.rest) this.unfile(it); } this.live = this.live.filter((it) => !cut.has(it)); P.items = items; P.calm = items.filter((it) => it.rest).length;
       for (const G of P.pages) { G.n = 0; G.im.count = 0; } items.forEach((it, i) => { it.i = i; this.store(it); this.paint(it); });
     }
     this.total = Object.values(this.pools).reduce((a, P) => a + P.items.length, 0); this.prune();
@@ -186,7 +188,7 @@ export class Rubble {
   /** Низкоуровневый выпуск: размеры sx,sy,sz, цвет [r,g,b] линейный, слой текстуры. */
   emit(kind, x, y, z, vx, vy, vz, sx, sy, sz, col, layer = 0, q = null, spin = 24, burn = 0) {
     const P = this.pools[kind], room = this.total < this.max || P.items.length < 64, i = room ? P.items.length : this.spare(P);
-    let it = P.items[i];
+    let it = P.items[i]; if (it?.rb) this.free(it);
     if (!it) { it = P.items[i] = { P, i, p: [0, 0, 0], v: [0, 0, 0], c: [0, 0, 0], la: 0, q: new THREE.Quaternion(), w: new THREE.Vector3(), sx, sy, sz, rest: false, cell: null, ci: 0, at: 0, end: 0, due: 0 }; this.total++; this.live.push(it); }
     it.p[0] = x; it.p[1] = y; it.p[2] = z; it.v[0] = vx; it.v[1] = vy; it.v[2] = vz; it.c[0] = col[0]; it.c[1] = col[1]; it.c[2] = col[2]; it.la = layer; it.bu = burn; it.sky = P.lays ? this.sky(x, y, z) : 1;
     if (q) it.q.set(q.x, q.y, q.z, q.w); else it.q.set(R1() - 0.5, R1() - 0.5, R1() - 0.5, R1() - 0.5).normalize();
@@ -207,7 +209,7 @@ export class Rubble {
    * Норма на высыпание. Один выстрел получает всё, что просил, а когда рушится целый подъезд, каждому куску достаётся
    * меньше крошки, зато она крупнее. Без этого одна бомба забивала весь лимит и вытесняла старые кучи.
    */
-  ration(n) { const k = 1 / (1 + (this.flow / (this.maxLive * 0.9)) ** 1.6), q = Math.floor(n * k + R1()); this.flow += q; this.fat = Math.min(1.6, k ** -0.3); return q; }
+  ration(n) { if (this.solid && this.owned.size < SOLID.all) { this.fat = 1; return Math.floor(n + R1()); } const k = 1 / (1 + (this.flow / (this.maxLive * 0.9)) ** 1.6), q = Math.floor(n * k + R1()); this.flow += q; this.fat = Math.min(1.6, k ** -0.3); return q; }
 
   burst({ pos, vel = [0, 0, 0], spread = 0.3, count = 6, kind = 'concrete', size = 0.06, fan = 2.4 }) {
     count = this.ration(count); size *= kind === 'glass' ? 1 : this.fat;
@@ -222,7 +224,7 @@ export class Rubble {
    * kit — чем она сложена: силикатный кирпич белый, красный внутри стены.
    */
   bricks({ pos, vel = [0, 0, 0], vol, kit, spread = 0.16, fan = 1.5, q = null }) {
-    const all = vol / 0.0023, n = this.ration(Math.min(26, Math.max(2, all * 0.62))), E = this.e, face = rgb(kit.tint);
+    const all = vol / 0.0023, n = this.ration(this.solid ? Math.min(160, Math.max(2, all * 0.9)) : Math.min(26, Math.max(2, all * 0.62))), E = this.e, face = rgb(kit.tint);
     for (let i = 0; i < n; i++) {
       const lay = kit.lays[Math.floor(R1() * kit.lays.length)], white = lay === L.SILICATE, k = rr(0.75, 1.12), part = R1() < 0.42 ? 1 : R1() < 0.6 ? 0.5 : 0.28, h = white ? 0.082 : 0.062, c = white ? [1.42 * k * face[0], 1.42 * k * face[1], 1.30 * k * face[2]] : [0.86 * k, 0.33 * k, 0.20 * k];
       const a = rr(-1, 1), b = rr(-1, 1), d = rr(-1, 1), s = rr(0.55, 1.25);
@@ -312,7 +314,7 @@ export class Rubble {
   update(dt, spent = 0) {
     const touched = this.touched, all = this.live;
     if (dt <= 0) return false; this.lod(); this.flow *= Math.exp(-dt * 0.8);
-    this.recheck(dt);
+    this.recheck(dt); if (this.owned.size) this.follow();
     this.turn = (this.turn + 1) % 3; NOW.value = this.clock += dt; const now = this.clock, late = now - 0.07;
     const t0 = performance.now(), cap = Math.max(1.5, 3.5 - spent * 0.15); let n = this.from ?? 0, done = 0;
     for (let c = all.length; c > 0 && all.length; c--, n--) {
@@ -329,6 +331,7 @@ export class Rubble {
 
   /** Отрезок пути пройден: сдвинуть кусок в его конец, отбить от преграды и рассчитать следующий. true — улёгся. */
   step(it) {
+    if (it.rb) { it.due = 1e9; return false; } if (this.solid && it.age === 0 && it.end === LATE && this.embody(it)) return false;
     const { p, v, w, P } = it, k = P.drag, t = Math.min(this.clock - it.at, it.end), g = [0, -G0, 0]; let stop = it.stuck;
     for (let a = 0; a < 3; a++) { p[a] += gone(v[a], k, t, g[a]); v[a] = fast(v[a], k, t, g[a]); } it.age += t;
     const wl = w.length(); if (wl > 0.01) it.q.premultiply(this.dq.setFromAxisAngle(this.v.copy(w).divideScalar(wl), wl * t));
@@ -407,9 +410,9 @@ export class Rubble {
     if (this.zones.length < 40) this.zones.push({ x, y, z, r: r + 0.3, t: 0.06, n: 3 });
   }
 
-  rouse(it) { this.unfile(it); it.rest = false; this.live.push(it); this.launch(it); this.swap(it.P, it.i, --it.P.calm); }
+  rouse(it) { if (it.rb) { it.kick = true; if (!this.kicked) this.kicked = []; this.kicked.push(it); it.rb.wakeUp(); it.at = this.clock; } this.unfile(it); it.rest = false; this.live.push(it); this.launch(it); this.swap(it.P, it.i, --it.P.calm); }
   /** Отпустить кусок. Скорость и место могут задать сразу после этого, поэтому путь считаем в ближайшем обходе. */
-  launch(it) { it.hit = it.stuck = it.ground = it.own = false; it.out = 0; it.age = it.end = it.due = 0; it.at = this.clock; }
+  launch(it) { if (it.rb) return; it.hit = it.stuck = it.ground = it.own = false; it.out = 0; it.age = it.end = it.due = 0; it.at = this.clock; }
 
   /** Сразу положить кусок на место: q — как лежит. */
   rest(kind, x, y, z, sx, sy, sz, col, layer, q) { const it = this.emit(kind, x, y, z, 0, 0, 0, sx, sy, sz, col, layer, q, 0); if (this.live[this.live.length - 1] === it) { this.live.pop(); this.settle(it); } return it; }
@@ -431,7 +434,7 @@ export class Rubble {
 
   /** Завал под лежащими кусками вырос: выносим их на поверхность. */
   float(x, z, r, top) {
-    const late = []; this.near(x, z, r, (it) => { const { p } = it; if (Math.abs(p[0] - x) > r || Math.abs(p[2] - z) > r || p[1] > 6) return; const y = top(p[0], p[2]); if (y > 0.05 && p[1] < y - 0.02 && p[1] > y - 2.5) { p[1] = y + Math.min(0.08, it.r); late.push(it); } });
+    const late = []; this.near(x, z, r, (it) => { const { p } = it; if (Math.abs(p[0] - x) > r || Math.abs(p[2] - z) > r || p[1] > 6) return; const y = top(p[0], p[2]); if (y > 0.05 && p[1] < y - 0.02 && p[1] > y - 2.5) { p[1] = y + Math.min(0.08, it.r); it.rb?.setTranslation({ x: p[0], y: p[1], z: p[2] }, true); late.push(it); } });
     for (const it of late) this.store(it);
   }
 
@@ -442,7 +445,7 @@ export class Rubble {
   }
   /** Лежит ли кусок на чём-нибудь. Если нет — падает дальше. */
   seat(it) {
-    if (this.held(it)) return true;
+    if (it.rb || this.held(it)) return true;
     this.rouse(it); it.v[0] = it.v[2] = 0; it.v[1] = -0.2; it.w.set(rr(-3, 3), rr(-3, 3), rr(-3, 3));
     return false;
   }
@@ -453,7 +456,7 @@ export class Rubble {
     for (let i = this.zones.length - 1; i >= 0; i--) { const q = this.zones[i]; if ((q.t -= dt) > 0) continue; hot.push(q); q.t = 0.45; if (--q.n <= 0) this.zones.splice(i, 1); }
     let rays = 160; this.calm = hot.length ? 0 : (this.calm ?? 99) + dt;
     for (const q of hot) this.near(q.x, q.z, q.r, (it) => {
-      if (rays <= 0 || it.p[1] < 0.06) return; const x = it.p[0] - q.x, y = it.p[1] - q.y, z = it.p[2] - q.z; if (x * x + y * y + z * z < q.r * q.r) { rays--; this.seat(it); }
+      if (rays <= 0 || it.p[1] < 0.06) return; const x = it.p[0] - q.x, y = it.p[1] - q.y, z = it.p[2] - q.z; if (x * x + y * y + z * z < q.r * q.r) { if (it.rb) it.rb.wakeUp(); else { rays--; this.seat(it); } }
     });
     for (let n = this.calm < 12 ? 60 : 12; n > 0; n--) {
       const P = this.pools[kinds[this.scan.k]], it = P.items[this.scan.i++];
@@ -480,8 +483,37 @@ export class Rubble {
     });
   }
 
+  // ---------------------------------------------------------------- каждый кирпичик
+  /** Включить твёрдые тела для крошки. Выключили — все лежат как лежали, просто больше не считаются. */
+  setSolid(on) { if (on === this.solid) return; this.solid = on; if (!on) for (const it of [...this.owned.values()]) { const live = !it.rest; this.free(it); if (live) this.launch(it); } }
+  /** Дать куску тело. Плоские ошмётки, стекло и то, что мельче спичечного коробка, летают по-старому. */
+  embody(it) {
+    const { P, p, v, q, w } = it, round = P.k === 'concrete' || P.k === 'brick', f = round ? 0.68 : 0.47, x = it.sx * f, y = it.sy * f, z = it.sz * f, vol = x * y * z * 8;
+    if (!(round || P.k === 'block' || P.k === 'piece' || P.k === 'shard') || vol < 3e-5 || this.owned.size >= SOLID.all && !this.retire() || this.awake > SOLID.awake) return false;
+    const R = this.R, rb = this.world.createRigidBody(R.RigidBodyDesc.dynamic().setTranslation(p[0], p[1], p[2]).setRotation(q).setLinvel(v[0], v[1], v[2]).setAngvel({ x: w.x, y: w.y, z: w.z }).setLinearDamping(0.06).setAngularDamping(0.5).setSoftCcdPrediction(0.3));
+    const c = this.world.createCollider(R.ColliderDesc.cuboid(x, Math.max(y, 0.006), z).setDensity(P.k === 'piece' ? 600 : 1900).setFriction(0.75).setRestitution(0.06).setCollisionGroups(SOLID.groups), rb);
+    it.rb = rb; it.lull = 0; it.hd = c.handle; it.beat = this.beat; it.due = 1e9; it.at = this.clock; this.owned.set(c.handle, it); this.bodies ??= new Map(); this.bodies.set(rb.handle, it); this.awake = (this.awake || 0) + 1; return true;
+  }
+  /** Отобрать тело: дальше кусок живёт как обычная крошка. */
+  free(it) { this.owned.delete(it.hd); this.bodies.delete(it.rb.handle); this.world.removeRigidBody(it.rb); it.rb = null; it.kick = false; }
+  /** Тел слишком много: самый далёкий из давно лежащих своё отдаёт, но остаётся на месте. */
+  retire() { let best = null, top = -1, n = 24; const c = this.cam; for (const it of this.owned.values()) { if (!it.rest) continue; if (n-- <= 0) break; const d = c ? Math.hypot(it.p[0] - c.x, it.p[2] - c.z) : 0; if (d > top) { top = d; best = it; } } if (!best) return false; this.free(best); return true; }
+  /** Движущиеся тела двигают свои куски. Уснуло — кусок улёгся. */
+  follow() {
+    if (this.kicked?.length) { for (const it of this.kicked) if (it.rb && it.kick) { it.kick = false; it.rb.setLinvel({ x: it.v[0], y: it.v[1], z: it.v[2] }, true); it.rb.setAngvel({ x: it.w.x, y: it.w.y, z: it.w.z }, true); } this.kicked.length = 0; }
+    const beat = ++this.beat, now = [], lost = []; this.world.forEachActiveRigidBody((b) => {
+      const it = this.bodies.get(b.handle); if (!it) return; it.beat = beat; now.push(it); const t = b.translation(), r = b.rotation(), { p } = it, d = Math.abs(t.x - p[0]) + Math.abs(t.y - p[1]) + Math.abs(t.z - p[2]); p[0] = t.x; p[1] = t.y; p[2] = t.z; it.q.set(r.x, r.y, r.z, r.w); it.v[0] = it.v[1] = it.v[2] = 0; it.w.set(0, 0, 0);
+      if (d < 0.0035) { if (++it.lull > 24) { it.lull = 0; b.sleep(); } } else it.lull = 0; // дрожит на месте — хватит, улёгся
+      if (t.y < 0 && this.floor && t.y < this.floor(t.x, t.z) - 0.25) lost.push(it); if (it.rest && d > 0.002) { this.unfile(it); it.rest = false; this.live.push(it); this.swap(it.P, it.i, --it.P.calm); } if (!it.rest) { it.at = this.clock; it.end = 0.01; it.due = 1e9; this.store(it); }
+    });
+    for (const it of lost) { const y = this.floor(it.p[0], it.p[2]) + it.r + 0.02; it.rb.setTranslation({ x: it.p[0], y, z: it.p[2] }, true); it.rb.setLinvel({ x: 0, y: 0, z: 0 }, true); } // провалился сквозь землю
+    const done = new Set(); for (const it of this.was || []) if (it.rb && !it.rest && it.beat !== beat) done.add(it); if (done.size) { const A = this.live; let k = 0; for (let i = 0; i < A.length; i++) if (!done.has(A[i])) A[k++] = A[i]; A.length = k; for (const it of done) { if (it.P.lays) { it.sky = this.sky(it.p[0], it.p[1] + 0.25, it.p[2]); this.paint(it); } this.settle(it); } }
+    this.was = now; this.awake = now.length;
+  }
+
   get count() { return this.total; }
   clear() {
+    for (const it of [...this.owned.values()]) this.free(it); this.was = null; this.awake = 0;
     this.live.length = this.zones.length = this.total = this.flow = 0; this.cells.clear(); this.scan.k = this.scan.i = 0;
     for (const k in KINDS) { const P = this.pools[k]; P.items.length = P.calm = 0; for (const G of P.pages) { G.n = 0; G.im.count = 0; G.moved = 1; } } this.prune();
   }

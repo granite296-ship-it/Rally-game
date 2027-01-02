@@ -1,6 +1,6 @@
 // Главное меню, пауза и экран настроек. Настройки строятся из схемы и применяются сразу.
 
-import { SCHEMA, isTouch } from '../settings.js';
+import { SCHEMA, frail, isTouch } from '../settings.js';
 import { NOTES, CREDITS } from './notes.js';
 import { MAP, MAPS, travel } from '../world/plan.js';
 
@@ -98,11 +98,18 @@ export class Menu {
       r.append(i, out);
       sync = (v) => { i.value = v; i.style.setProperty('--p', `${((v - it.min) / (it.max - it.min)) * 100}%`); out.textContent = it.note === 'px' ? this.resText() : it.fmt(v); };
     } else {
-      const i = el('input', 'sw'); i.type = 'checkbox'; i.id = id; i.role = 'switch'; i.onchange = () => S.set(it.k, i.checked);
+      const i = el('input', 'sw'); i.type = 'checkbox'; i.id = id; i.role = 'switch'; i.onchange = () => { if (!i.checked || !it.warn || !frail(S)) { S.set(it.k, i.checked); return; } i.checked = false; this.ask(it, () => S.set(it.k, true)); };
       r.append(i); sync = (v) => (i.checked = v);
     }
     const was = this.rows.get(it.k); this.rows.set(it.k, was ? (v) => { was(v); sync(v); } : sync);
     return r;
+  }
+
+  /** Настройка не для слабого железа: сначала спросить. */
+  ask(it, yes) {
+    const d = el('dialog', 'ask'), b = el('div', 'btns'), no = el('button', 'go', 'Не включать'), ok = el('button', '', 'Всё равно включить'), what = isTouch ? 'Телефону' : 'Этому компьютеру';
+    no.type = ok.type = 'button'; no.onclick = () => d.close(); ok.onclick = () => { d.close(); yes(); }; d.onclose = () => d.remove();
+    b.append(no, ok); d.append(el('h3', '', `${what} будет плохо`), el('p', '', `«${it.label}»: ${it.warn[0].toLowerCase()}${it.warn.slice(1)} Игра может тормозить до нескольких кадров в секунду, ${isTouch ? 'телефон нагреется, а вкладка может закрыться.' : 'а вкладка может зависнуть.'} Выключить можно здесь же.`), b); document.body.append(d); d.showModal(); no.focus();
   }
 
   sync() { for (const [k, f] of this.rows) f(this.S.v[k]); }

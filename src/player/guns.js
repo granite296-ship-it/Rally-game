@@ -74,8 +74,8 @@ export class Guns {
         const top = c.boom ? 1.5 : 5 + Math.min(14, c.m * 0.12), was = c.wear || 0, back = [p.x - d.x, p.y - d.y, p.z - d.z]; c.wear = was + dmg;
         if (c.wear > top || (c.boom && c.wear > 1.5)) { c.wear = top * 0.45; D.furniture.hurt(c, P, 0.8, { hole: true, vel: [d.x * 2, 0.6, d.z * 2] }); } else if (Math.floor((was * 2.5) / top) < Math.floor((c.wear * 2.5) / top)) D.furniture.hurt(c, P, 0.3, { hole: true, calm: true, vel: [d.x * 1.5, 0.4, d.z * 1.5] }); else if (!c.dormant) D.freeProp(c), D.shove(c.body, c.m, back, Math.min(2, dmg * 3 / c.m)); else D.wakeProps(c.building, c.building.toRest(P), 0.5); }
       } else {
-        const car = g.env.cars.byHandle.get(h.collider.handle);
-        if (car) {
+        const car = g.env.cars.byHandle.get(h.collider.handle), bit = Q.owned.get(h.collider.handle);
+        if (bit) { thick = 0.05; bit.rb.applyImpulseAtPoint({ x: d.x * dmg * 2, y: d.y * dmg * 2 + 0.3, z: d.z * dmg * 2 }, { x: p.x, y: p.y, z: p.z }, true); Q.burst({ pos: P, vel: N.map((v) => v * 2), spread: 0.02, count: 2, kind: 'brick', size: 0.015, fan: 1.4 }); } else if (car) {
           const K = g.env.cars, q = K.local(car, P); K.dent(car, q, [d.x, d.y, d.z], dmg > 5 ? 0.35 : 0.16, dmg > 5 ? 0.07 : 0.018); fx.sparks(...P, 7, { dir: N.map((v) => v * 0.8), speed: 7, size: 0.011, life: 0.45 }); audio.clang(P, 0.35);
           car.shot = (car.shot || 0) + dmg; if (q[1] > 0.95 && R1() < 0.35 + dmg * 0.1) K.breakGlass(car, [d.x * 2, 0.4, d.z * 2]); if (car.shot > 46) { car.shot = 0; car.tank = Math.min(car.tank, rr(4, 12)); g.fire.car(car, 0.35); }
         } else if (g.war.byHandle.has(h.collider.handle)) { const T = g.war.byHandle.get(h.collider.handle); fx.sparks(...P, 9, { dir: N.map((v) => v * 0.8), speed: 9, size: 0.012, life: 0.45 }); audio.clang(P, 0.4); T.harm.strike(new THREE.Vector3(...P), d.clone(), 'bullet', T.K.info.heli ? dmg * 0.6 : dmg > 10 ? 1 : 0.15); g.war.hurt(T, T.K.info.heli ? dmg * 0.003 : dmg > 10 ? 0.008 : 0); break; }
