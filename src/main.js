@@ -57,6 +57,7 @@ import { Charges } from './charges.js';
 import { Guns } from './player/guns.js';
 import { Drone } from './drone.js';
 import { War } from './war/war.js';
+import { Home } from './home.js';
 import { Toolgun, catalog } from './toolgun.js';
 import { SpawnMenu } from './ui/spawnmenu.js';
 import { Aftermath } from './aftermath.js';
@@ -118,7 +119,7 @@ class Game {
     this.yardHooks(); this.strands = new Strands(this.scene); this.wells = new Wells({ scene: this.scene, time: this.env.time, fx: this.fx, audio: this.audio, land: this.env.land, quench: (...a) => this.fire.quench(...a) });
     this.rpg = new RPG7({ scene: this.scene, camera: this.camera, physics: this.physics, player: this.player, fx: this.fx, audio: this.audio, onHit: (h) => this.boom(h) });
     this.rpg.onPass = (a, b) => this.throughGlass(a, b); this.player.floor = this.rubble.floor; this.D.skip = this.player.body;
-    this.strike = new Strike(this); this.charges = new Charges(this); this.guns = new Guns(this); this.drone = new Drone(this); this.war = new War(this); this.toolgun = new Toolgun(this); this.after = new Aftermath(this);
+    this.strike = new Strike(this); this.charges = new Charges(this); this.guns = new Guns(this); this.drone = new Drone(this); this.war = new War(this); this.toolgun = new Toolgun(this); this.home = new Home(this); this.after = new Aftermath(this);
     this.rpg.onTool = (id) => ({ laser: () => this.strike.call(), charge: () => this.charges.throw(this.rpg.weapon), toss: () => this.guns.toss(this.rpg.hold), fpv: () => this.drone.start() })[id]();
     this.rpg.onGun = (w) => this.guns.fire(w);
     LightVolume.renderer = r;
@@ -234,6 +235,9 @@ class Game {
       propAdded: (p) => V(p.building).prop(p),
       propRemoved: (p) => V(p.building).remove(p),
       propRoused: (p) => V(p.building).loose.add(p),
+      propSwung: (p) => V(p.building)?.swing(p), propStill: (p) => V(p.building)?.calm(p), door: (kind, pos, iron, k) => this.audio.door(kind, pos, iron, k),
+      knock: (pos, kind, J) => this.audio.impact(pos, J, kind),
+      fluff: (p, P, E) => { const t = p.body.translation(), pos = [t.x, t.y + 0.5, t.z]; this.rubble.flakes({ pos, vel: [0, 2.4, 0], spread: 0.5, count: Math.round(14 + 26 * E), layer: L.FABRIC, tint: 0xe9cf84, size: 0.07, fan: 2.4, thick: 0.6 }); if (!p.char) this.rubble.feathers(pos, 22, [0, 2.2, 0]); },
       spill: ({ pos, vel, vol, brick, r }) => this.heap?.drop(pos, vel, vol * 1.25, brick, r), // раскрошенное ссыпается в завал
       shards: (o) => this.rubble.burst(o), bricks: (o) => this.rubble.bricks(o),
       vacated: (p, r) => { this.rubble.disturb(p[0], p[1], p[2], r); this.shards.disturb(p[0], p[1], p[2], r); },
@@ -273,7 +277,7 @@ class Game {
       glassGone: (g, b) => V(b).dropTeeth(g),
       hole: (o) => this.hole(o),
       propBroken: (p, pos, o) => { this.spill(p.name, pos, o); if (p.boom) { const P = new THREE.Vector3(pos[0], pos[1] + 0.1, pos[2]), k = p.boom; this.D.after(rr(0.04, 0.3), () => { this.fx.fireball(P.x, P.y, P.z, 0.6 * k); this.detonate(P, new THREE.Vector3(0, -1, 0), { x: 0, y: 1, z: 0 }, 'tank', { size: k }); }); } }, // бочка, баллон, тротил
-      decorBroken: (d, w) => this.spill(d.name || d.kind, w, {}),
+      decorBroken: (d, w, b) => { this.spill(d.name || d.kind, w, {}); this.home?.broke(d, b); },
       struck: (h, J, p) => this.env.struck(h, J, p),
     };
   }
@@ -566,9 +570,11 @@ class Game {
         settings: this.settings, player: () => P, playing: () => this.playing, isAim: () => this.aimHeld,
         look: (dx, dy) => P.look(dx, dy, 0.0056 * sens()),
         fire: (on) => { this.fireHeld = on; if (on) this.fireTap = true; }, aim: () => (this.aimHeld = !this.aimHeld),
-        cabin: () => this.war.cabin(), boom: () => this.charges.blow(), slot: (i) => this.settings.set('slot', i), bag: () => this.openBag(), spawn: () => this.openSpawn(), slow: () => (this.slow = !this.slow), fly: () => { if (P.ride) return; P.fly = !P.fly; P.vy = 0; }, ride: () => this.war.toggle(), rebuild: () => this.rebuild(), douse: () => this.douse(), pause: () => this.pause(),
+        cabin: () => this.war.cabin(), boom: () => this.charges.blow(), slot: (i) => this.settings.set('slot', i), bag: () => this.openBag(), spawn: () => this.openSpawn(), slow: () => (this.slow = !this.slow), fly: () => { if (P.ride) return; P.fly = !P.fly; P.vy = 0; }, ride: () => this.act(), rebuild: () => this.rebuild(), douse: () => this.douse(), pause: () => this.pause(),
       });
     }
+    /** Действие: сесть или выйти, дверь, выключатель, подрыв зарядов. */
+    this.act = (key) => { if (this.war.me) return this.war.toggle(); if (this.home.use()) return; if ((!key || !this.charges.count) && this.war.near()) this.war.toggle(); else if (key) this.charges.blow(); };
     // инвентарь: время стоит, пока выбираешь
     this.openBag = () => { if (!this.playing || this.bag) return; this.bag = true; this.fireHeld = this.fireTap = false; this.edge.x = this.edge.y = 0; P.keys.clear(); this.hud.show(false); this.chart?.tick(false); this.touch?.show(false); this.inventory.show(true); if (document.pointerLockElement) document.exitPointerLock(); };
     this.closeBag = (back = true) => { if (!this.bag) return; this.bag = false; this.inventory.show(false); if (this.shop) { this.shop = false; this.spawnMenu.show(false); } if (this.atlas) { this.atlas = false; this.chart.show(false); } if (!back) return; this.hud.show(true); if (this.touch) this.touch.show(true); else lock(); };
@@ -610,7 +616,7 @@ class Game {
       P.keys.add(e.code);
       if (e.repeat) return;
       const num = ['Digit1', 'Digit2', 'Digit3', 'Digit4'].indexOf(e.code); if (num >= 0) { if (this.war.me) this.war.pick(num); else this.settings.set('slot', num); }
-      if (e.code === 'KeyE') { if (this.war.me || (!this.charges.count && this.war.near())) this.war.toggle(); else this.charges.blow(); }
+      if (e.code === 'KeyE') this.act(true);
       if (e.code === 'KeyT') this.slow = !this.slow;
       if (e.code === 'KeyF') this.torch.toggle();
       if (e.code === 'KeyV' && P.ride) this.war.cabin(); else if (e.code === 'KeyV') { P.fly = !P.fly; P.vy = 0; }
@@ -766,7 +772,7 @@ class Game {
     this.timeScale = lerp(this.timeScale, this.slow ? 0.16 : this.hold > 0 ? 0.3 : 1, 1 - Math.exp(-dt * (this.hold > 0 ? 25 : 6))); this.hold -= dt;
     const sim = (this.playing && !this.bag) || this.demo ? dt * this.timeScale : 0;
     this.time += sim;
-    this.toolgun.update(dt, sim);
+    this.toolgun.update(dt, sim); this.home.update(dt); if (this.D.doors.walk(P.pos, P.vel, dt) === 'lock') this.hud.hint('Заперто. Выстрели в замок, выбей с разбега или взорви', 2.2);
     if (sim > 0 && !this.busy) {
       if (this.drone.on) { if (this.fireTap && this.drone.hold < 0) this.drone.stop(); this.fireHeld = false; }
       else if (this.war.me) this.war.drive(dt, sim); else if (!this.toolgun.on && (this.fireHeld || this.fireTap) && rpg.fire()) { const G = rpg.weapon.gun; this.touch?.buzz(G && !G.shot ? 14 : 45); if (!this.settings.v.auto && !G?.auto || rpg.tool === 'fpv') this.fireHeld = false; }
@@ -795,7 +801,7 @@ class Game {
     this.hurt = (this.hurt || 0) * Math.exp(-dt * 0.9);
     const U = this.post.grade.uniforms; U.uHurt.value = this.hurt;
     // глаз привыкает: в тёмной комнате картинка светлеет, на улице возвращается
-    const c = cam.position, want = clamp(Math.max(0.035, this.skyAt(c.x, c.y, c.z)) ** -0.62, 1, 4.4);
+    const c = cam.position, sky = Math.max(0.035, this.skyAt(c.x, c.y, c.z)), want = clamp(sky ** -0.74 * (1 + 0.5 * (1 - sky)), 1, 7.5);
     this.expo = first ? want : lerp(this.expo, want, 1 - Math.exp(-dt * (want > this.expo ? 1.3 : 2.6)));
     this.vol.u.uGain.value = this.expo ** -0.6; // глаз в тёмной комнате привык к темноте, но пламя не должно слепить
     U.uExp.value = this.expo * MOOD.expo * this.settings.v.bright / 100;

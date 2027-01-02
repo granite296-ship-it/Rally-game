@@ -6,6 +6,7 @@ import { polyArea } from './poly.js';
 import { surge, ripple } from '../blast.js';
 import { noise2, quatRotate, clamp, lerp as lerpN, makeRng, smoothstep, rigidAt, mulQuat, conj } from '../core/math.js';
 import { Doors } from './doors.js';
+import { Furniture } from './furniture.js';
 import { ruin, stub } from './ruin.js';
 import { Collapse } from './collapse.js';
 
@@ -97,7 +98,7 @@ export class DestructionWorld {
     this.chips = [];               // мелкие осколки в полёте, без тел
     this.ray = new RAPIER.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
     this.props = new Set();        // вещи, которые сорвало с места; стоящие на месте — в доме, в b.dorm
-    this.doors = new Doors(this);
+    this.doors = new Doors(this); this.furniture = new Furniture(this);
     this.only = null;              // взрыв действует только на этот дом (его только что разбудили)
     this.bare = new Set(); this.byCollider = new Map();   // handle коллайдера -> Cell | prop
     this.queue = [];               // отложенные операции (взрывы/удары), чтобы не ронять кадр
@@ -722,7 +723,7 @@ export class DestructionWorld {
     const metal = d.kind === 'rail' || d.kind === 'box';
     if (near < 2.4 || this.props.size > LIMITS.props || (d.kind === 'window' && this.rng() < 0.3) || (d.trim && this.rng() < 0.6)) {
       this.hooks.shatter({ boxes: d.boxes, at: placeOf(src), q: rot, from: near < 9 ? blast.p : null, power: 1 });
-      this.hooks.decorBroken(d, w);
+      this.hooks.decorBroken(d, w, b);
       return;
     }
     const dv = near < 6 ? blast.p.map((q, i) => ((w[i] - q) / near) * (7 - near)) : [0, 0, 0];
@@ -737,7 +738,7 @@ export class DestructionWorld {
     d.gone = true; if (d.leaf) this.doors.unhinge(d.leaf);
     if (d.host) { d.host.decor.delete(d); d.host.dirtyMesh = true; d.host = null; } else this.stain(el);
     this.hooks.shatter({ boxes: d.boxes, at, q, from: P, power, char: d.char || 0 });
-    this.hooks.decorBroken(d, w);
+    this.hooks.decorBroken(d, w, b);
     for (const g of el.glass) if (g.decor === d) { if (g.broken) this.hooks.glassGone(g, b); else this.breakGlass(b, g, src === b ? null : src, P); }
   }
 
@@ -870,7 +871,7 @@ export class DestructionWorld {
       const t = p.body.translation(), d = Math.hypot(t.x - P[0], t.y - P[1], t.z - P[2]);
       if (p.door) { const k = d / Math.max(2.2, reach), E = push ** 0.7 * 1.5 * Math.max(0, 1 - k) ** 1.6 * (d > 1.2 && this.blocked(P, this.doors.mid(p), d) ? 0.3 : 1); if (E > 0.03) ops.push({ at: this.arrive(d, 0.02), run: () => this.doors.blast(p, P, E) }); continue; }
       if (d > reach) continue;
-      if (d < props || (d < props * 1.7 && !this.blocked(P, [t.x, t.y + 0.4, t.z], d))) ops.push({ at: this.arrive(d, 0.03), run: () => this.removeProp(p, true, { from: P, power: clamp(1.5 - d * 0.2, 0.5, 1.4) }) });
+      if (d < props || (d < props * 1.7 && !this.blocked(P, [t.x, t.y + 0.4, t.z], d))) ops.push({ at: this.arrive(d, 0.03), run: () => this.furniture.hurt(p, P, 1.75 * (1 - d / (props * 1.9)) * (0.75 + 0.5 * this.rng())) });
       else if (!p.dormant) ops.push({ at: this.arrive(d), run: () => { if (this.props.has(p)) { this.freeProp(p); p.hit = this.time; shove(p.body, p.m, 0.25); } } });
     }
     this.enqueue(ops);
@@ -917,7 +918,7 @@ export class DestructionWorld {
     for (const p of this.around(P, Math.max(reach, props))) {
       const t = p.body.translation(), d = Math.hypot(t.x - P[0], t.y - P[1], t.z - P[2]); if (d > reach) continue;
       if (p.door && d > core) { const E = 2.4 * (1 - d / reach) ** 1.2 * (this.blocked(P, this.doors.mid(p), d) ? 0.45 : 1); ops.push({ at: this.arrive(d, 0.1), run: () => this.doors.blast(p, P, E) }); continue; }
-      if (d < props) ops.push({ at: this.arrive(d, 0.12), run: () => this.removeProp(p, true, { from: P, power: clamp(2.2 - d * 0.15, 0.6, 2) }) });
+      if (d < props) ops.push({ at: this.arrive(d, 0.12), run: () => this.furniture.hurt(p, P, 0.35 + 2.1 * (1 - d / props) * (0.75 + 0.5 * this.rng())) });
       else if (!p.dormant) ops.push({ at: this.arrive(d), run: () => { if (this.props.has(p)) { this.freeProp(p); p.hit = this.time; this.shove(p.body, p.m, P, 10 * (1 - d / reach)); } } });
     }
     this.enqueue(ops); this.only = null;
@@ -1192,7 +1193,7 @@ outside(b, el, P) {
     let n = 0;
     for (const q of path) {
       const { obj } = q;
-      if (obj?.isProp) this.after(q.d / 900, () => this.removeProp(obj, true, { from: q.p, power: 0.8, vel: dir.map((v) => v * 5) }));
+      if (obj?.isProp) this.after(q.d / 900, () => this.furniture.hurt(obj, [q.p[0] - dir[0] * 0.3, q.p[1] - dir[1] * 0.3, q.p[2] - dir[2] * 0.3], 0.95, { vel: dir.map((v) => v * 5) }));
       else if (obj?.el) {
         const el = obj.el, k = obj.cluster, b = el.building, rad = R * 0.9 ** n++;
         this.after(q.d / 900, () => {
@@ -1298,7 +1299,7 @@ outside(b, el, P) {
       if (p.busy > 14) { if (this.below([p.collider], p.body, 0.3)) this.restProp(p); else broken.push([p, true]); }
     }
     this.stats.props = lively;
-    for (const [p, s] of broken) if (s) { p.flat = true; this.queue.push({ dist: 0, run: () => this.removeProp(p, true, { power: 0.5 }) }); } else this.removeProp(p, false);
+    for (const [p, s] of broken) if (s) { const full = p.busy > 14 || p.flat; p.hit = this.time; this.queue.push({ dist: 0, run: () => { if (full || this.stats.props > 110) this.removeProp(p, true, { power: 0.5 }); else this.furniture.hurt(p, null, 0.62); } }); } else this.removeProp(p, false);
     this.stats.awake = awake;
     const it = awake > 130 ? 2 : awake > 60 ? 3 : 4; if (it !== this.iters) this.world.integrationParameters.numSolverIterations = this.iters = it; // в большом обвале точность каждого касания не видна
     const t0 = performance.now(); for (let i = this.timers.length - 1; i >= 0; i--) if (this.timers[i].t <= this.time) { const T = this.timers[i]; this.timers[i] = this.timers[this.timers.length - 1]; this.timers.pop(); T.fn(); if (performance.now() - t0 > 3) break; } // не успели — доделаем в следующем кадре
@@ -1347,7 +1348,7 @@ outside(b, el, P) {
     const seen = new Set();
     for (const { p, other, handle } of pts) {
       if (!other) { if (handle !== undefined) this.hooks.struck(handle, J / pts.length, p); continue; }
-      if (other.isProp) { if (J > 1800 && other.alive) this.removeProp(other, true, { power: 0.6 }); continue; }
+      if (other.isProp) { if (J > 1800 && other.alive) this.furniture.hurt(other, [p[0], p[1] + 0.5, p[2]], clamp(J / 7000, 0.45, 2)); continue; }
       const el = other.el; if (!el) continue; // осевшая мелочь: с неё взять нечего
       if (other.dead || seen.has(el)) continue;
       seen.add(el);

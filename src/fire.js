@@ -233,7 +233,7 @@ export class Fire {
   /** Прогорело. */
   finish(n) {
     const { host } = n, o = host.ref; o.fire = null;
-    if (host.kind === 'prop' && o.alive) { o.char = 1; this.D.removeProp(o, true, { power: 0.15, burnt: true }); }
+    if (host.kind === 'prop' && o.alive) { this.D.furniture.burnt(o); }
     if (host.kind === 'decor' && !o.gone) { o.char = 1; this.D.breakDecor(host.q.b, host.q.el, o, null, 0.15); }
     if (host.kind === 'car') this.cars.burnout(o);
     if (n.low) this.onAsh?.(n); // выгоревшая листва: чёрное пятно

@@ -1,7 +1,7 @@
 // Отрисовка здания и его обломков (BatchedMesh постранично) плюс остекление.
 
 import * as THREE from 'three';
-import { elementMesh, clusterMesh, boxesMesh } from '../destruction/geometry.js';
+import { elementMesh, clusterMesh, boxesMesh, propMesh } from '../destruction/geometry.js';
 import { LightVolume } from './LightVolume.js';
 import { Batch, EYE, FINE } from './batch.js';
 import { clamp } from '../core/math.js';
@@ -19,7 +19,7 @@ const FPARS = /* glsl */`
 uniform mat4 uHome; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform vec2 uScale[20];
 ${DELVE}
 vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
-uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick, uRoom, uSnow, uLamp, uLit; uniform vec3 uBounce, uPad; 
+uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick, uRoom, uSnow, uLamp, uLit; uniform sampler2D uSw; uniform vec3 uBounce, uPad; 
 vec3 gNrm; float gVis, gSunIn; float gPit; vec3 gGlow;
 float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
@@ -34,10 +34,13 @@ float chips(vec2 u, float a){ // отделка отстаёт крупными 
 }
 ${POCKS}${SEARED}`;
 
+const DARK = new THREE.DataTexture(new Uint8Array(1), 1, 1, THREE.RedFormat); DARK.needsUpdate = true;
+export const SW = [80, 32]; // выключатели: комнаты по длине × две стороны дома, этажи
+
 /** Общий материал здания: слой текстуры, трещины, сколы, копоть и затенение берутся из атрибутов и объёмов. */
 export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0, shadowSide: THREE.FrontSide });
-  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uRoom: { value: 0.14 }, uPad: { value: new THREE.Vector3() }, uSnow: SNOW, uLamp: LAMP, uLit: SHARE, uBounce: BOUNCE, uRelief: RELIEF, uHits: HITS.at, uHitN: HITS.n, uBurns: BURNS.at, uBurnN: BURNS.n, uHome: { value: invMatrix.clone().invert() }, ...volume.uniforms() };
+  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uRoom: { value: 0.14 }, uPad: { value: new THREE.Vector3() }, uSnow: SNOW, uLamp: LAMP, uLit: SHARE, uSw: { value: DARK }, uBounce: BOUNCE, uRelief: RELIEF, uHits: HITS.at, uHitN: HITS.n, uBurns: BURNS.at, uBurnN: BURNS.n, uHome: { value: invMatrix.clone().invert() }, ...volume.uniforms() };
   mat.userData.uniforms = uni;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uni);
@@ -188,10 +191,10 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         gVis *= mix(.72, 1., tn.b);
         if (uSnow > .5 && vUp > .5 && vKind < 2.5) { // снег лежит на крыше, козырьках и отливах, но не на изломах
           met *= .2; float sn = smoothstep(.55, .85, vUp)*smoothstep(.55, .9, gVis)*(1. - soot)*(1. - raw)*smoothstep(.25, .45, fine + gVis*.2); col = mix(col, vec3(.80,.84,.90), sn); rgh = mix(rgh, .8, sn); }
-        if (uLamp > 0. && inner || uLamp > 0. && (li == 9 || li >= 12 && li != 18)) { // вечером в комнатах горит свет; профлист бывает только снаружи
-          float s = mod(vRest.x, 15.4), rm = s < 3.2 ? 0. : s < 6.4 ? 1. : s < 9. ? 2. : s < 12.2 ? 3. : 4., fl = floor((vRest.y - 1.05 + .1)/2.7);
-          float on = li == 8 ? .8*step(.1, uLit) : step(1. - uLit, h2(vec2(rm + floor(vRest.x/15.4)*5. + uBrick*50. + step(0., vRest.z)*17., fl*7. + 3.)));
-          float hc = fract((vRest.y - 1.05)/2.7); gGlow += col*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*(1. - soot)*(.35 + .65*hc)*.36; }
+        if (inner || li == 9 || li >= 12 && li != 18) { // вечером в комнатах горит свет; профлист бывает только снаружи
+          float s = mod(vRest.x, 15.4), rm = vRest.z > 0. ? (s < 6.2 ? 0. : s < 9.2 ? 2. : 3.) : (s < 3.4 ? 0. : s < 6.2 ? 1. : s < 9.2 ? 2. : s < 12. ? 3. : 4.), fl = floor((vRest.y - 1.05 + .1)/2.7), sec = floor(vRest.x/15.4), man = texelFetch(uSw, ivec2(int(clamp(rm + sec*5., 0., 39.)) + (vRest.z > 0. ? 40 : 0), int(clamp(fl, 0., 31.))), 0).r, lamp = man > .7 ? max(uLamp, .5) : uLamp; if (lamp > 0. && (man < .3 || man > .7)) {
+          float on = li == 8 ? .8*step(.1, uLit) : step(1. - uLit, h2(vec2(rm + sec*5. + uBrick*50. + step(0., vRest.z)*17., fl*7. + 3.))); if (man > .7) on = 1.;
+          float hc = fract((vRest.y - 1.05)/2.7); gGlow += col*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*lamp*(1. - soot)*(.35 + .65*hc)*.36; } }
         diffuseColor.rgb = col;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rgh;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = met*(1. - soot);')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= gSelf; reflectedLight.directSpecular *= gSelf;')
@@ -224,6 +227,7 @@ export class BuildingView {
     // отсеки: по шесть метров в длину, по два этажа, фасады отдельно от середины. Стены одного отсека лежат в буфере рядом и рисуются одним вызовом
     const S = building.size, sec = (el) => { const p = el.pos, z = p[2] > S.depth - 0.7 ? 2 : p[2] < 0.7 - S.depth ? 0 : 1; return (Math.max(0, Math.floor(p[1] / 5.4)) * 16 + clamp(Math.floor(p[0] / 6.2), 0, 15)) * 3 + z; };
     for (const el of building.elements) el.sec = sec(el) * 2; this.secOf = (p) => sec(p) * 2 + 1; // мебель отсека — отдельным отрезком: издали и в тени её не рисуем
+    this.sw = new Uint8Array(SW[0] * SW[1]); this.swTex = new THREE.DataTexture(this.sw, SW[0], SW[1], THREE.RedFormat); this.swTex.unpackAlignment = 1; this.swTex.needsUpdate = true; this.material.userData.uniforms.uSw.value = this.swTex; // что переключили руками: 0 — как само, 128 — темно, 255 — горит
     this.m4 = new THREE.Matrix4(); this.q = new THREE.Quaternion(); this.v = new THREE.Vector3(); this.one = new THREE.Vector3(1, 1, 1);
     this.elIds = new Map(); this.bodyIds = new Map(); this.loose = new Set(); this.crude = new Map(); /* crude — что построено только облегчённой моделью */ // loose — то, что может двигаться
     this.raising = this.raise(scene); if (!lazy) for (const _ of this.raising);
@@ -285,10 +289,14 @@ export class BuildingView {
   }
 
   prop(p) {
-    const d = p.mesh || boxesMesh(p.boxes); p.mesh = null; const h = this.upload(d, this.bodyIds.get(p), [-50, 0, 0], p.char || 0, p.dormant ? this.secOf(p) : -1, p.dormant ? 42 + Math.cbrt(p.size[0] * p.size[1] * p.size[2]) * 26 : 1e9); // мебель в целой квартире издали всё равно не разглядеть
+    const d = p.mesh || propMesh(p); p.mesh = null; const h = this.upload(d, this.bodyIds.get(p), [-50, 0, 0], p.char || 0, p.dormant ? this.secOf(p) : -1, p.dormant ? 42 + Math.cbrt(p.size[0] * p.size[1] * p.size[2]) * 26 : 1e9); // мебель в целой квартире издали всё равно не разглядеть
     this.bodyIds.set(p, h); if (!p.dormant) this.loose.add(p);
     this.place(p, h);
   }
+
+  /** Дверь качнулась. */
+  swing(p) { const h = this.bodyIds.get(p); if (!h) return; if (!p._moves) { p._moves = true; this.batch.stir(h); } this.place(p, h); }
+  calm(p) { const h = this.bodyIds.get(p); p._moves = false; if (h) { this.place(p, h); this.batch.still(h); } }
 
   /** Обуглить предмет: 0 — цел, 0..1 — горит и тлеет, 1 — потух. */
   char(p, k) { const h = this.bodyIds.get(p); p.char = k; if (h) this.batch.char(h, k); }
@@ -352,6 +360,6 @@ export class BuildingView {
     this.gone = true;     this.batch.dispose(); this.material.dispose(); for (const m of this.signs || []) scene.remove(m);
     scene.remove(this.glass); this.glass.geometry.dispose(); this.glass.dispose();
     this.glass.material.dispose();
-    this.volume.tex.dispose(); this.volume.sootTex.dispose();
+    this.volume.tex.dispose(); this.volume.sootTex.dispose(); this.swTex.dispose();
   }
 }

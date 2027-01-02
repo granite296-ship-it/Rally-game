@@ -7,7 +7,7 @@ import { pointInPoly } from '../destruction/poly.js';
 import { clamp, hash, noise2, quatRotate } from '../core/math.js';
 import { SUN_DIR } from './mood.js';
 
-const H = 0.5, SH = 0.25, BOUNCE = 0.78;
+const H = 0.5, SH = 0.25, BOUNCE = 0.91;
 const TONE = Uint8Array.from({ length: 1024 }, (_, i) => Math.min(255, (0.04 + 0.96 * Math.pow(i / 1023, 0.62)) * 255));
 const NOISE = Float32Array.from({ length: 4096 }, (_, i) => 0.55 + 0.75 * hash(i & 15, (i >> 4) & 15, i >> 8));
 

@@ -41,10 +41,10 @@ export const TEX = [256, 512, 1024];
 export const REFLECT = [0, 0.35, 0.65];
 
 export const PRESETS = {
-  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, vfx: 0, smoke: 0, shade: false, debris: 0, litter: 0, tex: 0, relief: 0, grass: 0, gi: 0, rays: 0, bloom: true, smaa: false, film: true },
-  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, vfx: 1, smoke: 1, shade: true, debris: 1, litter: 1, tex: 1, relief: 0, grass: 1, gi: 1, rays: 1, bloom: true, smaa: true, film: true },
-  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, vfx: 1, smoke: 2, shade: true, debris: 2, litter: 3, tex: 2, relief: 1, grass: 2, gi: 2, rays: 2, bloom: true, smaa: true, film: true },
-  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, vfx: 1, smoke: 3, shade: true, debris: 3, litter: 4, tex: 2, relief: 2, grass: 3, gi: 3, rays: 3, bloom: true, smaa: true, film: true },
+  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, vfx: 0, smoke: 0, shade: false, debris: 0, litter: 0, tex: 0, relief: 0, grass: 0, gi: 0, rays: 0, motes: false, bloom: true, smaa: false, film: true },
+  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, vfx: 1, smoke: 1, shade: true, debris: 1, litter: 1, tex: 1, relief: 0, grass: 1, gi: 1, rays: 1, motes: true, bloom: true, smaa: true, film: true },
+  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, vfx: 1, smoke: 2, shade: true, debris: 2, litter: 3, tex: 2, relief: 1, grass: 2, gi: 2, rays: 2, motes: true, bloom: true, smaa: true, film: true },
+  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, vfx: 1, smoke: 3, shade: true, debris: 3, litter: 4, tex: 2, relief: 2, grass: 3, gi: 3, rays: 3, motes: true, bloom: true, smaa: true, film: true },
 };
 const PRESET_KEYS = Object.keys(PRESETS.low);
 
@@ -87,6 +87,7 @@ export const SCHEMA = [
     { k: 'shadow', label: 'Тени', type: 'seg', opts: LVL },
     { k: 'gi', label: 'Глобальный свет', hint: 'Солнце отражается от земли и стен, во дворах темнее, тени видны до самого горизонта', type: 'seg', opts: LVL },
     { k: 'rays', label: 'Лучи света', hint: 'Солнце видно в самом воздухе: между деревьями, в окнах, в пыли после взрыва; ночью светятся конусы под фонарями', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Лёгкие' }, { v: 2, t: 'Средние' }, { v: 3, t: 'Ультра' }] },
+    { k: 'motes', label: 'Пыль в воздухе квартир', hint: 'В комнатах плавают пылинки и вспыхивают в солнечном луче', type: 'switch' },
     { k: 'ao', label: 'Затенение в углах', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Лёгкое' }, { v: 2, t: 'Полное' }] },
     { k: 'mirror', label: 'Отражения в лужах', type: 'seg', opts: [{ v: 0, t: 'Небо' }, { v: 1, t: 'Двор' }, { v: 2, t: 'Двор, чётко' }] },
     { k: 'tex', label: 'Текстуры', type: 'seg', opts: [{ v: 0, t: 'Низко' }, { v: 1, t: 'Средне' }, { v: 2, t: 'Высоко' }] },

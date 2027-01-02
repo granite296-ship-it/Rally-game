@@ -8,14 +8,14 @@ const q = (x, y, z, sx, sy, sz, lay, c, shape = 0, tag = 0, tilt = 0) => [x, y, 
 const dim = (c, k) => (Math.min(255, (c >> 16) * k) << 16) | (Math.min(255, ((c >> 8) & 255) * k) << 8) | Math.min(255, (c & 255) * k);
 
 /** Ручка-рычаг с накладкой: z — сторона и отступ от середины полотна. */
-const lever = (x, y, z, c) => { const s = Math.sign(z), f = s > 0 ? 'z+' : 'z-'; return [q(x, y - 0.03, z + s * 0.004, 0.042, 0.2, 0.008, L.METAL, c, f), q(x, y, z + s * 0.026, 0.02, 0.02, 0.052, L.METAL, c, 'xx'), q(x - 0.05, y, z + s * 0.052, 0.115, 0.019, 0.019, L.METAL, c, -1)]; };
+const lever = (x, y, z, c) => { const s = Math.sign(z), f = s > 0 ? 'z+' : 'z-'; return [q(x, y - 0.03, z + s * 0.004, 0.042, 0.2, 0.008, L.METAL, c, f), q(x, y, z + s * 0.026, 0.02, 0.02, 0.052, L.METAL, c, 'xx'), q(x - 0.05, y, z + s * 0.052, 0.115, 0.019, 0.016, L.METAL, c)]; };
 const hinges = (h, c) => [0.24, h - 0.26].map((y) => q(-0.006, y, 0.012, 0.022, 0.13, 0.022, L.METAL, c));
 /** Обвязка филёнчатой двери: стойки и поперечины. */
 const frame = (w, h, t, c, bars) => [q(0.055, h / 2, 0, 0.11, h, t, L.WOOD, c), q(w - 0.055, h / 2, 0, 0.11, h, t, L.WOOD, c), ...bars.map(([y, s]) => q(w / 2, y, 0, w - 0.21, s, t, L.WOOD, c))];
 /** Филёнка: тонкая фанера с приподнятой серединой. */
 const panel = (x, y, sx, sy, c) => [q(x, y, 0, sx, sy, 0.012, L.WOOD, c, 'zz', 'p'), ...[1, -1].map((s) => q(x, y, s * 0.011, sx - 0.07, sy - 0.07, 0.014, L.WOOD, c, s > 0 ? 'z+' : 'z-', 'p'))];
 
-const IRON = [0x5d3f30, 0x4a3a34, 0x3c4348, 0x6a2f28, 0x35463c, 0x6e6a62], PAD = [0x4a2618, 0x2b2623, 0x5a2a22, 0x3a2f26], OAK = [0x8c6239, 0x6e4a30, 0xa9794a, 0x5b3a26];
+const IRON = [0x8a6350, 0x75625a, 0x66727a, 0x94473c, 0x5f7a6a, 0x9a958a], PAD = [0x7a4630, 0x54494a, 0x8a4438, 0x6a5644], OAK = [0x8c6239, 0x6e4a30, 0xa9794a, 0x5b3a26];
 
 /** Полотно. kind: iron — железная квартирная, pad — обитая дерматином, wood — филёнчатая, glass — со стеклом, flush — гладкая в ванную, street — подъездная. */
 export function leafOf(kind, w, h, rng, tint) {
@@ -42,7 +42,7 @@ export function leafOf(kind, w, h, rng, tint) {
     for (let i = 0; i < 4; i++) if (rng() < 0.75) B.push(q(rng.range(0.16, w - 0.3), rng.range(1.02, 1.2) + (i & 1) * 0.72, f + 0.016, rng.range(0.1, 0.2), rng.range(0.1, 0.26), 0.003, L.WHITEWASH, rng.pick([0xf6f2e6, 0xf3e6a8, 0xdfe8f0, 0xf0c9c0]), 'zz', 0, [2, rng.range(-0.09, 0.09)]));
     return { boxes: B, t, m: 85, iron: true };
   }
-  const c = tint ?? (rng() < 0.62 ? CREAM : rng.pick(OAK)), t = 0.04, metal = rng.pick([STEEL, BRASS, 0x8a8d8e]), H = [...lever(k, 1.0, t / 2, metal), ...lever(k, 1.0, -t / 2, metal), ...hinges(h, metal)];
+  const c = tint ?? (rng() < 0.62 ? CREAM : rng.pick(OAK)), t = 0.04, metal = rng.pick([STEEL, BRASS, 0x8a8d8e]), H = [...lever(k, 1.0, t / 2, metal), ...lever(k, 1.0, -t / 2, metal)];
   if (kind === 'flush') return { boxes: [q(w / 2, h / 2, 0, w, h, 0.034, L.WOOD, c, 0, 'p'), q(w / 2, 0.2, 0.02, 0.3, 0.1, 0.008, L.METAL, 0xd9d6cc, 'z+'), ...H], t: 0.034, m: 17, iron: false };
   const iw = w - 0.2, B = [];
   if (kind === 'glass') {

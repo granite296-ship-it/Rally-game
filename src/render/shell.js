@@ -54,7 +54,7 @@ function windowMaterial(brick, many) {
       float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
       ${many ? '' : SHATTER}`)
       .replace('#include <color_fragment>', /* glsl */`
-        float s = mod(vC.x, 15.4), rm = s < 3.2 ? 0. : s < 6.4 ? 1. : s < 9. ? 2. : s < 12.2 ? 3. : 4., fl = floor((vC.y - .95)/2.7), sd = step(0., vC.z), un = h2(vec2(rm + floor(vC.x/15.4)*5. + sd*40., fl));
+        float s = mod(vC.x, 15.4), rm = vC.z > 0. ? (s < 6.2 ? 0. : s < 9.2 ? 2. : 3.) : (s < 3.4 ? 0. : s < 6.2 ? 1. : s < 9.2 ? 2. : s < 12. ? 3. : 4.), fl = floor((vC.y - .95)/2.7), sd = step(0., vC.z), un = h2(vec2(rm + floor(vC.x/15.4)*5. + sd*40., fl));
         float on = step(1. - uLit, h2(vec2(rm + floor(vC.x/15.4)*5. + uBrick*50. + sd*17., fl*7. + 3.)));
         float side = min(vQ.x, 1. - vQ.x), veil = un < .75 ? 1. - smoothstep(.16 + .14*un, .2 + .14*un, side) : .35, fold = .8 + .2*sin(vQ.x*70. + un*9.);
         vec3 cloth = (un < .25 ? vec3(.62,.56,.45) : un < .5 ? vec3(.45,.5,.42) : vec3(.6,.58,.56))*fold, room = vec3(.055,.05,.045)*(.5 + vQ.y);

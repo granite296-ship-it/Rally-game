@@ -70,7 +70,9 @@ export class Guns {
         if (!far) audio.impact(P, 900, 'concrete');
       } else if (c?.isProp) {
         thick = 0.05; if (c.metal) { fx.sparks(...P, 6, { dir: N.map((v) => v * 0.7), speed: 6, size: 0.010, life: 0.4 }); audio.clang(P, 0.3); } else Q.flakes({ pos: P, vel: N.map((v) => v * 2), spread: 0.03, count: 4, layer: L.WOOD, tint: 0xc9a274, size: 0.035, fan: 1.6 });
-        c.wear = (c.wear || 0) + dmg; if (c.wear > (c.boom ? 1.5 : 5 + Math.min(14, c.m * 0.12))) D.removeProp(c, true, { from: [p.x - d.x, p.y - d.y, p.z - d.z], power: 0.7, vel: [d.x * 2, 0.6, d.z * 2] }); else if (!c.dormant) D.freeProp(c), D.shove(c.body, c.m, [p.x - d.x, p.y - d.y, p.z - d.z], Math.min(2, dmg * 3 / c.m)); else D.wakeProps(c.building, c.building.toRest(P), 0.5);
+        if (c.door) { const k = D.doors.shot(c, P, [d.x, d.y, d.z], dmg); if (k === 'lock') g.hud.hint('Замок отстрелен', 1.5); if (c.door.iron && dmg < 2.5) left = 0; } else {
+        const top = c.boom ? 1.5 : 5 + Math.min(14, c.m * 0.12), was = c.wear || 0, back = [p.x - d.x, p.y - d.y, p.z - d.z]; c.wear = was + dmg;
+        if (c.wear > top || (c.boom && c.wear > 1.5)) { c.wear = top * 0.45; D.furniture.hurt(c, P, 0.8, { hole: true, vel: [d.x * 2, 0.6, d.z * 2] }); } else if (Math.floor((was * 2.5) / top) < Math.floor((c.wear * 2.5) / top)) D.furniture.hurt(c, P, 0.3, { hole: true, calm: true, vel: [d.x * 1.5, 0.4, d.z * 1.5] }); else if (!c.dormant) D.freeProp(c), D.shove(c.body, c.m, back, Math.min(2, dmg * 3 / c.m)); else D.wakeProps(c.building, c.building.toRest(P), 0.5); }
       } else {
         const car = g.env.cars.byHandle.get(h.collider.handle);
         if (car) {

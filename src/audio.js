@@ -2,7 +2,7 @@
 
 import { clamp, lerp } from './core/math.js';
 
-const SND = { boom: 3, crack: 3, far: 2, fall: 0, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, reload: 2, click: 5, rifle: 3, mg: 3, sniper: 2, shotgun: 2, thump: 0, motor: 0, geran: 0, tank: 0, track: 0, heli: 0, cannon: 3, auto: 2 }; // сколько вариантов, 0 — один файл
+const SND = { boom: 3, crack: 3, far: 2, fall: 0, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, reload: 2, click: 5, rifle: 3, mg: 3, sniper: 2, shotgun: 2, thump: 0, motor: 0, geran: 0, tank: 0, track: 0, heli: 0, cannon: 3, auto: 2, latch: 0, shut: 2, iron: 0, locked: 0, flick: 0 }; // сколько вариантов, 0 — один файл
 
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.85; this.amb = 0.6; this.voices = 0; this.pos = { x: 0, y: 0, z: 0 }; this.right = { x: 1, z: 0 }; this.last = {}; }
@@ -102,6 +102,12 @@ export class Audio {
 
   gun(p) { if (!this.ctx) return; const { t, pan } = this.at([p.x, p.y, p.z]); this.play('shot', t - 0.6, { g: 0.5, rate: 0.8, pan, wet: 0.5, cut: 4200 }); }
   glass(p) { if (!this.ctx || !this.gate('gl', 0.03)) return; const { t, pan, att } = this.at(p); this.play('glass', t, { g: 0.75 * att, pan, rate: 0.85 + Math.random() * 0.35 }); }
+  /** Дверь: open — щёлкнул замок, shut — закрылась, slam — грохнула, lock — заперта. */
+  door(kind, p, iron, k) {
+    if (!this.ctx || !this.gate('door', 0.05)) return; const { t, pan, att } = this.at(p), r = 0.94 + Math.random() * 0.12; if (kind === 'open' || kind === 'lock') { this.play(kind === 'open' ? 'latch' : 'locked', t, { g: 0.7 * att, pan, rate: r * (iron ? 0.82 : 1), wet: 0.25 }); return; }
+    const g = (kind === 'slam' ? 0.55 + 0.7 * k : 0.25 + 0.4 * k) * att; this.play(iron ? 'iron' : 'shut', t, { g, pan, rate: r * (kind === 'slam' ? 0.9 : 1.04), wet: kind === 'slam' ? 0.5 : 0.25 }); if (kind === 'slam' && k > 0.6) this.play('thud', t, { g: g * 0.7, pan });
+  }
+  flick() { if (this.ctx) this.play('flick', this.ctx.currentTime, { g: 0.55, wet: 0.1 }); }
   /** Удар по железу. */
   clang(p, k) { if (!this.ctx || !this.gate('clang', 0.06)) return; const { t, pan, att } = this.at(p); this.play('metal', t, { g: 0.95 * k * att, pan, rate: 0.8 + Math.random() * 0.3, wet: 0.35 }); }
   /** Удар обломка: вес слышен по высоте и по тому, глухо ли бухнуло. */
