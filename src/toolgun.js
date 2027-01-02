@@ -34,14 +34,15 @@ const BUILD = {
   tyre: ['Покрышка', 'горит долго и чадит', () => ({ name: 'tyre', fuel: 60, size: [0.66, 0.2, 0.66], m: 12, boxes: [[0, 0.1, 0, 0.66, 0.2, 0.66, L.FABRIC, 0x1a1a1a, 0, -2], [0, 0.1, 0, 0.36, 0.206, 0.36, L.METAL, 0x080808, 0, -2]] })],
 };
 const HOME = { sofa: 'Диван', bed: 'Кровать', wardrobe: 'Шкаф', shelf: 'Книжный шкаф', table: 'Стол', chair: 'Стул', tv: 'Телевизор', cabinet: 'Тумба', fridge: 'Холодильник', stove: 'Плита', washer: 'Стиральная машина', tub: 'Ванна', toilet: 'Унитаз' };
-const YARD = { bench: 'Лавка', bin: 'Мусорный бак', rack: 'Перекладина', pole: 'Фонарь', tank: 'Цистерна с горючим', tp: 'Трансформатор', garage: 'Гараж', kiosk: 'Киоск', play: 'Горка', swing: 'Качели', sand: 'Песочница', sign: 'Знак', fence: 'Секция забора', jersey: 'Бетонный отбойник' };
+const YARD = { bench: 'Лавка', pole: 'Фонарь', bin: 'Мусорный бак', rack: 'Перекладина', slide: 'Горка', swing: 'Качели', sand: 'Песочница', merry: 'Карусель', seesaw: 'Качалка', rocket: 'Ракета-лазалка', monkey: 'Рукоход', goal: 'Ворота', stall: 'Торговая палатка', kiosk: 'Киоск', stop: 'Остановка', tp: 'Трансформаторная будка', shed: 'Сарай', green: 'Теплица', logs: 'Поленница', fence: 'Деревянный забор', wall: 'Бетонный забор', tank: 'Цистерна с горючим', slabs: 'Штабель плит', rings: 'Кольца ЖБИ' };
+const keyOf = (o) => o.key || (o.kind === 'pole' && !o.head ? '' : o.kind);
 
 /** Список меню: [раздел, [{ id, name, note }]]. */
 export function catalog(g) {
-  const yard = new Map(); for (const o of g.env.street.items) if (!o.made && !yard.has(o.kind) && (YARD[o.kind] || o.title)) yard.set(o.kind, o);
+  const have = new Set(g.env.street.items.filter((o) => !o.made).map(keyOf));
   return [['Техника', FLEET.map(([id, name, note]) => ({ id: `war:${id}`, name, note, pic: `war/${id}.webp` }))], ['Машины', MODELS.map((id) => ({ id: `car:${id}`, name: CAR_NAMES[id], note: 'цвет случайный' }))],
     ['Взрывчатка и стройка', Object.entries(BUILD).map(([id, [name, note]]) => ({ id: `prop:${id}`, name, note }))], ['Мебель', Object.entries(HOME).map(([id, name]) => ({ id: `prop:${id}`, name, note: '' }))],
-    ['Двор', [...yard].map(([kind, o]) => ({ id: `yard:${kind}`, name: o.title || YARD[kind], note: '' }))]].filter(([, a]) => a.length);
+    ['Двор', Object.entries(YARD).filter(([k]) => have.has(k)).map(([k, name]) => ({ id: `yard:${k}`, name, note: k === 'tank' ? 'рванёт огненным шаром' : '' }))]].filter(([, a]) => a.length);
 }
 const TOUGH = { barrel: 14, fuel: 13, gas: 14, tnt: 12, crate: 7, bricks: 6.5, block: 15, plate: 8, beam: 90, pipe: 90, hedge: 90, tyre: 90 }; // при каком ударе, м/с, разбивается
 const thing = (id) => (BUILD[id] ? { ...BUILD[id][2](), tough: TOUGH[id] } : F[id](pick(['sofa', 'bed'].includes(id) ? CLOTH : WOOD), rng));
@@ -130,7 +131,7 @@ export class Toolgun {
 
   // ---------------------------------------------------------------- создать
   size(id = this.what) {
-    const { g } = this, [k, n] = id.split(':'); if (k === 'war') return n === 'm1' || n === 't90' ? [7.4, 2.5, 3.6] : [13.5, 4.6, 5]; if (k === 'car') { const K = g.env.cars.K[n]; return [K.L || 4.4, K.dims.top, K.W || 1.8]; } if (k === 'yard') { const o = g.env.street.items.find((q) => q.kind === n); return o ? [o.box[0] * 2, o.cy + o.box[1], o.box[2] * 2] : [1, 1, 1]; } return (this.sizes ??= {})[n] ??= thing(n).size;
+    const { g } = this, [k, n] = id.split(':'); if (k === 'war') return n === 'm1' || n === 't90' ? [7.4, 2.5, 3.6] : [13.5, 4.6, 5]; if (k === 'car') { const K = g.env.cars.K[n]; return [K.L || 4.4, K.dims.top, K.W || 1.8]; } if (k === 'yard') { const o = g.env.street.items.find((q) => keyOf(q) === n); return o ? [o.box[0] * 2, o.cy + o.box[1], o.box[2] * 2] : [1, 1, 1]; } return (this.sizes ??= {})[n] ??= thing(n).size;
   }
   place() {
     const a = this.aim(45), [lx, , lz] = this.size(), yaw = this.g.player.yaw + Math.PI / 2, p = new V(); if (!a) { const e = this.e, d = this.d, far = Math.max(7, lx); p.copy(e).addScaledVector(d, far); p.y = Math.max(this.g.env.height(p.x, p.z), p.y - 1); return { p, yaw }; }
@@ -151,14 +152,14 @@ export class Toolgun {
     const b = this.yard = new Building({ name: 'двор', pos: [0, 0, 0] }); Object.assign(b, { size: { len: 4, depth: 2, roof: 2, height: 2, TE: 0.3, TI: 0.2, H: 2.7, TS: 0.2 }, signs: [], small: true, dorm: new Set(), scarred: false, gap: () => 1e9, bodyOf: () => null }); const v = new BuildingView(b, g.tex, g.scene); v.batch.seal(); g.views.set(b, v); this.pair = [b, v]; g.city.extra = this.pair; g.city.index(); return b;
   }
   /** Утварь по образцу той, что уже стоит на карте. */
-  stand(kind, p, yaw) {
-    const S = this.g.env.street, t = S.items.find((o) => o.kind === kind && !o.made); if (!t) return null; const { mesh, boxes, box, cy, m, near, far, head, h, big, tough, title, extras } = t, o = { kind, x: p.x, z: p.z, a: yaw, h, mesh, extras, boxes, box, cy, m, near, far, big, tough, title, made: true }; if (head) o.head = head; S.items.push(o); o.state = 0; S.loosen(o, [0, 0, 0], { x: 0, y: 0, z: 0 }, Math.max(0, p.y)); S.lamps = null; return o;
+  stand(key, p, yaw) {
+    const S = this.g.env.street, t = S.items.find((o) => keyOf(o) === key && !o.made); if (!t) return null; const { kind, mesh, boxes, box, cy, m, near, far, head, h, big, tough, extras } = t, o = { kind, key, x: p.x, z: p.z, a: yaw, h, mesh, extras, boxes, box, cy, m, near, far, big, tough, made: true }; if (head) o.head = head; S.items.push(o); o.state = 0; S.loosen(o, [0, 0, 0], { x: 0, y: 0, z: 0 }, Math.max(0, p.y)); S.lamps = null; return o;
   }
   /** Убрать созданное (или любую вещь) без обломков. */
   forget(m) { const i = this.made.indexOf(m); if (i >= 0) this.made.splice(i, 1); this.erase(m.kind, m.ref); }
   erase(kind, ref, p) {
     const { g } = this, { D } = g, S = g.env.street; g.shadowDirty = true;
-    if (kind === 'prop') { if (!ref.alive) return false; ref.boom = 0; if (ref.door && ref.dormant) { D.removeProp(ref, false); return true; } D.removeProp(ref, false); return true; } if (kind === 'car') { if (!ref.rb) return false; g.env.cars.remove(ref); return true; } if (kind === 'war') { g.war.remove(ref); return true; }
+    if (kind === 'prop') { if (!ref.alive) return false; ref.boom = 0; if (ref.door && ref.dormant) { D.removeProp(ref, false); return true; } D.removeProp(ref, false); return true; } if (kind === 'car') { if (!ref.rb) return false; g.env.cars.sweep(ref); g.env.cars.remove(ref); return true; } if (kind === 'war') { g.war.remove(ref); return true; }
     if (kind === 'yard') { S.unfix(ref); if (ref.rb) { S.byHandle.delete(ref.col.handle); S.world.removeRigidBody(ref.rb); ref.rb = ref.col = null; } S.pack(ref, false); S.unbody(ref); ref.state = 2; if (ref.made) S.items.splice(S.items.indexOf(ref), 1); else if (ref.head) S.glow(S.lit || 0); return true; }
     if (kind === 'rock') { if (ref.ghost || ref.chip) return false; if (ref.resting) D.rise(ref); ref.building.destroy([...ref.cells]); D.removeCluster(ref); return true; } if (kind === 'tree') return g.env.copse.vanish(ref);
     if (kind === 'house' && ref) { const { el } = ref, b = el.building, l = el.toLocal(b.toRest([p.x, p.y, p.z])), C = [...el.cells].filter((c) => !c.cluster && Math.hypot(c.cx - l[0], c.cy - l[1]) < 1.5); if (!C.length) return false; for (const c of C) D.dropCollider(c); b.destroy(C); D.stain(el); b.dirty = true; D.due(b, 0.1); D.fixDecor([el]); return true; }
@@ -169,7 +170,7 @@ export class Toolgun {
   mend() {
     const a = this.aim(), { g } = this; this.cool = 0.35; if (!a) { this.deny('Не попал'); return; } const ok = () => { this.flashBeam(a.p); g.audio.reload(); g.fx.sparks(a.p.x, a.p.y, a.p.z, 30, { speed: 4, life: 0.5, size: 0.012 }); g.touch?.buzz(30); };
     if (a.kind === 'war') { const u = a.ref; if (u.dead || u.lost || u.harm.torn) { const q = [u.id, u.pos.x, u.pos.z, u.yaw, Math.max(g.env.height(u.pos.x, u.pos.z), u.pos.y - 1)]; g.war.remove(u); g.war.spawn(...q); } else { u.hp = 1; u.harm.heal(); for (const w of u.arms) { w.left = w.mag || 1; w.wait = 0; } } ok(); g.hud.hint('Как с завода', 1.5); return; }
-    if (a.kind === 'car') { const K = g.env.cars, c = a.ref, t = c.rb.translation(), q = c.rb.rotation(), f = quatRotate(q, 1, 0, 0, [0, 0, 0]), yaw = Math.atan2(-f[2], f[0]), id = c.spec[4], col = c.spec[3]; K.remove(c); const n = K.spawn(id, [t.x, Math.max(0, g.env.height(t.x, t.z)), t.z], yaw, col); if (n) this.made.push({ kind: 'car', ref: n }); ok(); return; } this.deny(a.kind === 'house' ? 'Дома отстраивает кнопка «Заново»' : 'Чинит машины, танки и вертолёты');
+    if (a.kind === 'car') { const K = g.env.cars, c = a.ref, t = c.rb.translation(), q = c.rb.rotation(), f = quatRotate(q, 1, 0, 0, [0, 0, 0]), yaw = Math.atan2(-f[2], f[0]), id = c.spec[4], col = c.spec[3]; K.sweep(c); K.remove(c); const n = K.spawn(id, [t.x, Math.max(0, g.env.height(t.x, t.z)), t.z], yaw, col); if (n) this.made.push({ kind: 'car', ref: n }); ok(); return; } this.deny(a.kind === 'house' ? 'Дома отстраивает кнопка «Заново»' : 'Чинит машины, танки и вертолёты');
   }
   deny(text) { this.g.hud.hint(text, 1.6); this.cool = Math.max(this.cool, 0.3); this.g.touch?.buzz(8); }
 

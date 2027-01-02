@@ -121,8 +121,10 @@ export class Vehicles {
     const sh = new THREE.Mesh(new THREE.BoxGeometry(...P.s), this.ghostMat); sh.castShadow = true; grp.add(m, sh);
     const k = v * rr(0.6, 1.3), rb = this.world.createRigidBody(this.R.RigidBodyDesc.dynamic().setTranslation(w[0] + o[0] * 0.1, w[1] + o[1] * 0.1, w[2] + o[2] * 0.1).setRotation(q).setLinvel(lv.x + o[0] * k + rr(-1, 1), lv.y + o[1] * k + rr(0, 2), lv.z + o[2] * k + rr(-1, 1)).setAngvel({ x: rr(-7, 7), y: rr(-7, 7), z: rr(-7, 7) }).setAngularDamping(0.6).setLinearDamping(0.1));
     const col = this.world.createCollider(this.R.ColliderDesc.cuboid(P.s[0] / 2, P.s[1] / 2, P.s[2] / 2).setMass(17).setFriction(0.6), rb);
-    this.parts.push({ grp, rb, col, mat }); this.scene.add(grp);
+    this.parts.push({ grp, rb, col, mat, of: c }); this.scene.add(grp);
   }
+  /** Оторванное от этой машины убрать. */
+  sweep(c) { this.parts = this.parts.filter((p) => p.of !== c || (this.drop(p), false)); }
 
   loseWheel(c, i, v = 4) {
     const w = c.wheels[i]; if (!w.visible) return; this.wake(c); w.visible = false;
