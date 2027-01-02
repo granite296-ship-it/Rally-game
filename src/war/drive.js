@@ -7,6 +7,7 @@ import { Model } from './model.js';
 import { MOOD } from '../render/mood.js';
 import { gust } from '../render/gust.js';
 import { Harm } from './harm.js';
+import { L } from '../world/layers.js';
 
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1(), V = THREE.Vector3, UP = new V(0, 1, 0);
 // Группы столкновений. Машины, упавшие стволы и кирпичную мелочь броня не замечает: танк едет по ним катками, а не упирается лбом.
@@ -31,7 +32,7 @@ class Unit {
     if ((this.eyeT = (this.eyeT || 0) - h) > 0) return; this.eyeT = 0.15; const v = this.vel, s = v.length(); if (s < 1.5) return; const d = this.sd ??= new V(), o = this.so ??= new V(); d.copy(v).divideScalar(s); for (const k of [-1, 0, 1]) { o.copy(this.pos).addScaledVector(this.right, k * 1.5); o.y += this.I.heli ? 1.8 : 1.2; const r = this.cast(o, d, 8 + s * 3); if (r) this.g.city.poke(r.collider.handle, 900); }
   }
   show() { const { root } = this.m; root.position.copy(this.pos); root.quaternion.copy(this.q); const d = this.pos.distanceTo(this.g.camera.position) * Math.min(1, this.g.camera.fov / 60); this.m.setLod(d > 42 ? 1 : 0); this.near = d; }
-  remove() { const { war, g } = this; for (const c of this.cols) war.byHandle.delete(c.handle); g.world.removeRigidBody(this.rb); if (this.lost) { g.scene.remove(this.lost.o); g.world.removeRigidBody(this.lost.rb); } this.m.dispose(); this.mute(); }
+  remove() { const { war, g } = this; for (const c of this.cols) war.byHandle.delete(c.handle); g.world.removeRigidBody(this.rb); this.cab?.dispose(); if (this.lost) { g.scene.remove(this.lost.o); g.world.removeRigidBody(this.lost.rb); } this.m.dispose(); this.mute(); }
   mute() { for (const s of Object.values(this.snd || {})) s?.stop(); this.snd = null; }
 }
 
@@ -166,18 +167,29 @@ export class Heli extends Unit {
     const { I, rb, harm: H } = this; this.read(); if (this.sent) { const g = rb.gravityScale() * 9.81 * h, x = this.vel.x - this.sent.x, y = this.vel.y - this.sent.y + g, z = this.vel.z - this.sent.z, dv = Math.hypot(x, y, z); if (dv > 1.7) this.crash(dv, this.v0 ??= new V(), x, y, z); this.sent = null; } this.cool = (this.cool || 0) - h; this.scout(h); this.ram(h);
     if (this.dead) { this.drag(h); if (!this.down) this.fall(h); else this.keep(); return; }
     const land = !this.crew && this.rev > 0; if (!this.crew && this.rev <= 0) return; rb.wakeUp(); this.alt = this.high();
-    if (!H.ok('rotor')) { this.rev = Math.max(0, this.rev - h * 0.7); rb.setGravityScale(1, true); this.alt = this.high(); this.drag(h); this.keep(); return; } // лопастей нет: машина просто тяжёлая и падает
-    const two = H.ok('engL') + H.ok('engR'), live = (this.crew || this.alt > 0.35) && two > 0; this.rev = clamp(this.rev + (live ? h / 2.4 : two ? -h / 5 : -h / 26), 0, 1); // без моторов винт ещё крутится по инерции: можно дотянуть до земли
- if (!this.aloft) { rb.setGravityScale(1, true); return; }
-    // скорость, о которой просят
-    let [f, s, up] = this.ctl; const pw = two === 2 ? 1 : two ? 0.6 : 0.5; if (two < 2 && up > 0) up *= two ? 0.45 : 0; if (!two) up = Math.min(up, this.alt > 5 ? -0.85 : -0.45 - 0.2 * (1 - this.rev)); if (land) f = s = 0, up = this.alt > 6 ? -0.7 : -0.28; if (this.alt < 0.3 && up <= 0 && Math.abs(f) + Math.abs(s) < 0.1) { rb.setGravityScale(1, true); const w = rb.angvel(); rb.setAngvel({ x: w.x * 0.9, y: w.y * 0.9, z: w.z * 0.9 }, true); this.acc.multiplyScalar(0.9); this.pitch *= 0.95; this.bank *= 0.95; return; }
-    rb.setGravityScale(0, true); const cs = Math.cos(this.yaw), sn = -Math.sin(this.yaw), B = this.boost ? 1.45 : 1, low = clamp(this.alt / 4, 0.25, 1), F = f * (f > 0 ? 26 : 13) * B * low * pw, S = s * 13 * B * low * pw, [hx, hz] = this.war.edge, px = this.pos.x, pz = this.pos.z; let gx = cs * F - sn * S, gz = sn * F + cs * S, gy = up * (up > 0 ? 9 : 8) * (up < 0 ? clamp(this.alt / 5, 0.22, 1) : 1); if (this.pos.y > TOP && gy > 0) gy = 0; if (Math.abs(px) > hx) gx = -Math.sign(px) * 10; if (Math.abs(pz) > hz) gz = -Math.sign(pz) * 10;
-    const soft = 0.35 + 0.65 * H.hp('ctrl'), sway = H.hp('ctrl') < 0.5 || (this.id === 'ka52' && H.tailOff) ? 1 : 0; if (sway) { gx += Math.sin(this.t * 1.3) * 3.2; gz += Math.cos(this.t * 1.7) * 3.2; } const k = (v, t, a) => clamp((t - v) * 1.9 * soft, -a * soft, a * soft), ax = k(this.vel.x, gx, 9), az = k(this.vel.z, gz, 9), ay = k(this.vel.y, gy + Math.sin(this.t * 1.1) * 0.10, 8); this.acc.set(ax, ay, az); rb.setLinvel({ x: this.vel.x + ax * h, y: this.vel.y + ay * h, z: this.vel.z + az * h }, true);
-    // нос идёт за взглядом, крен — туда, куда разгоняемся
-    const turn = Math.atan2(Math.sin(this.head - this.yaw), Math.cos(this.head - this.yaw)), spun = this.id === 'ah64' && !H.ok('tail'), wy = spun ? (this.whirl = lerp(this.whirl || 0, 3.4, h * 0.9)) : land ? 0 : clamp(turn * 2.4, -I.turn, I.turn) * soft, fa = ax * cs + az * sn, sa = -ax * sn + az * cs, fv = this.vel.x * cs + this.vel.z * sn, sv = -this.vel.x * sn + this.vel.z * cs;
-    const P = clamp(-(fa * 0.035 + fv * 0.0085), -0.42, 0.36), K = clamp(sa * 0.045 + sv * 0.012 - wy * fv * 0.012, -0.5, 0.5); this.pitch = lerp(this.pitch, P, 1 - Math.exp(-h * 3)); this.bank = lerp(this.bank, K, 1 - Math.exp(-h * 3));
-    const E = this.eu ??= new THREE.Euler(0, 0, 0, 'YZX'), G = this.gq ??= new THREE.Quaternion(); E.set(this.bank, this.yaw + wy * 0.16, this.pitch); G.setFromEuler(E).multiply(this.tq ??= new THREE.Quaternion().copy(this.inv)); G.setFromEuler(E).multiply(this.inv); if (G.w < 0) G.set(-G.x, -G.y, -G.z, -G.w); const a = 6.2; rb.setAngvel({ x: G.x * 2 * a, y: spun ? wy : G.y * 2 * a, z: G.z * 2 * a }, true); if (spun) this.head = this.yaw;
-    this.sweep(h); this.keep();
+    const g0 = this.g; if (!H.ok('rotor')) { this.rev = Math.max(0, this.rev - h * 0.7); rb.setGravityScale(1, true); this.alt = this.high(); this.drag(h); this.keep(); return; } // лопастей нет: машина просто тяжёлая и падает
+    const two = H.ok('engL') + H.ok('engR'), live = (this.crew || this.alt > 0.35) && two > 0, v = this.vel, hv = Math.hypot(v.x, v.z); let [f, s, up] = this.ctl;
+    // без моторов винт крутит встречный поток: пока снижаешься, обороты держатся, а взял шаг — тормозишь ими же у самой земли
+    this.rev = clamp(this.rev + (live ? h / 2.4 : two ? -h / 5 : h * (clamp(-v.y / 9, 0, 1) * (0.05 + hv * 0.002) - 0.05 - Math.max(0, up) * 0.16)), 0, 1);
+    if (!this.aloft) { rb.setGravityScale(1, true); this.pull = 0; return; }
+    const B = this.boost ? 1.55 : 1, land0 = land && this.alt > 6; if (land) { f = s = 0; up = land0 ? -0.75 : -0.24; }
+    if (this.alt < 0.3 && up <= 0 && Math.abs(f) + Math.abs(s) < 0.1) { rb.setGravityScale(1, true); this.pull = lerp(this.pull || 0, 0.42, h * 3); const w = rb.angvel(); rb.setAngvel({ x: w.x * 0.9, y: w.y * 0.9, z: w.z * 0.9 }, true); return; }
+    // куда просят лететь → каким должно быть ускорение → как для этого наклониться
+    const cs = Math.cos(this.yaw), sn = -Math.sin(this.yaw), low = clamp(this.alt / 4, 0.3, 1), F = f * (f > 0 ? 31 : 13) * B * low, S = s * 14 * B * low, [hx, hz] = this.war.edge, px = this.pos.x, pz = this.pos.z; let gx = cs * F - sn * S, gz = sn * F + cs * S, gy = up * (up > 0 ? 9 : this.boost ? 12 : 6.6) * (up < 0 ? clamp(this.alt / 5, 0.2, 1) : 1); if (this.pos.y > TOP && gy > 0) gy = 0; if (Math.abs(px) > hx) gx = -Math.sign(px) * 12; if (Math.abs(pz) > hz) gz = -Math.sign(pz) * 12;
+    const soft = 0.35 + 0.65 * H.hp('ctrl'), sway = H.hp('ctrl') < 0.5 || (this.id === 'ka52' && H.tailOff) ? 1 : 0; if (sway) { gx += Math.sin(this.t * 1.3) * 3.2; gz += Math.cos(this.t * 1.7) * 3.2; }
+    const stop = Math.abs(f) + Math.abs(s) < 0.06 ? 1 : 0, wantA = stop ? 6 : 5.6 * Math.min(B, 1.25); let ax = (gx - v.x) * 0.95, az = (gz - v.z) * 0.95; { const l = Math.hypot(ax, az), m = wantA * soft; if (l > m) { ax *= m / l; az *= m / l; } }
+    // тяга: у земли помогает подушка, на ходу — набегающий поток, в своей струе винт проваливается
+    const cushion = 0.16 * clamp(1 - this.alt / 9, 0, 1), ride = 0.20 * clamp((hv - 6) / 14, 0, 1) - 0.10 * clamp((hv - 42) / 20, 0, 1), sink = -v.y > 7.4 && hv < 8 && this.alt > 5 && two; this.ring = lerp(this.ring || 0, sink ? 1 : 0, h * (sink ? 1.1 : 2.2)); if (this.ring > 0.3 && this === this.war.me && !this.warned) { this.warned = true; g0.hud.hint('Вихревое кольцо: лети вперёд или сбавь снижение', 3); } if (this.ring < 0.05) this.warned = false;
+    const most = 9.81 * this.rev ** 2 * ((two === 2 ? 1.36 : two ? 0.90 : 0.62 + clamp(-v.y / 10, 0, 0.5)) + cushion + ride) * (0.55 + 0.45 * H.hp('rotor')) * (1 - 0.42 * this.ring), uy = Math.max(0.35, this.up.y), ayw = clamp((gy - v.y) * 1.7, -5.5, 5.5), T = clamp((9.81 + ayw) / uy, 1.2, most); this.pull = lerp(this.pull || 0, T / 9.81, h * 6);
+    rb.setGravityScale(0, true); const fv = v.x * cs + v.z * sn, sv = -v.x * sn + v.z * cs, df = -fv * (0.018 + Math.abs(fv) * 0.0014), ds = -sv * (0.06 + Math.abs(sv) * 0.006), R = this.ring * 5; // лоб обтекаемый, бортом машина парусит
+    rb.setLinvel({ x: v.x + (this.up.x * T + df * cs - ds * sn + rr(-R, R)) * h, y: v.y + (this.up.y * T - 9.81 - v.y * 0.02 + rr(-R, R)) * h, z: v.z + (this.up.z * T + df * sn + ds * cs + rr(-R, R)) * h }, true); this.acc.set(this.up.x * T, this.up.y * T - 9.81, this.up.z * T);
+    // наклон: нос и борт тянет к нужному углу моментом, масса не даёт дёрнуться
+    const turn = Math.atan2(Math.sin(this.head - this.yaw), Math.cos(this.head - this.yaw)), spun = this.id === 'ah64' && !H.ok('tail'), wy = spun ? (this.whirl = lerp(this.whirl || 0, 3.4, h * 0.9)) : land ? 0 : clamp(turn * 2.4, -I.turn, I.turn) * soft, lead = wy * fv * 0.5, hold = 0.018 * clamp(fv / 30, -1, 1);
+    const fa = ax * cs + az * sn - df, sa = -ax * sn + az * cs - ds - lead, P = clamp(-Math.atan2(fa, 9.81 + ayw * 0.5) - hold, -0.5, 0.42), K = clamp(Math.atan2(sa, 9.81 + ayw * 0.5), -0.62, 0.62);
+    const gust_ = 0.006 + 0.010 * clamp(hv / 30, 0, 1) + 0.05 * this.ring, E = this.eu ??= new THREE.Euler(0, 0, 0, 'YZX'), G = this.gq ??= new THREE.Quaternion(); E.set(K + Math.sin(this.t * 0.83) * gust_ + Math.sin(this.t * 2.1) * gust_ * 0.5, this.yaw, P + Math.sin(this.t * 0.71 + 1) * gust_); G.setFromEuler(E).multiply(this.inv); if (G.w < 0) G.set(-G.x, -G.y, -G.z, -G.w);
+    const w = rb.angvel(), kp = 13 * soft, kd = 5.6, am = 3.6, q = (e, r) => clamp(2 * e * kp - r * kd, -am, am); this.pitch = P; this.bank = K;
+    rb.setAngvel({ x: w.x + q(G.x, w.x) * h, y: spun ? wy : w.y + clamp((wy - w.y) * 4.5 + (this.id === 'ah64' ? (this.pull - (this.pull0 ??= 1)) * 6 : 0), -3, 3) * h, z: w.z + q(G.z, w.z) * h }, true); this.pull0 = lerp(this.pull0 ?? 1, this.pull, h * 3); if (spun) this.head = this.yaw;
+    if (this.ring > 0.2 && this === this.war.me) g0.player.shake(0.12 * this.ring, 0.3); this.sweep(h); this.keep();
   }
   /** Винт задевает дом или дерево. */
   sweep(h) {
@@ -258,13 +270,27 @@ export class Heli extends Unit {
   tip(p, o = new V()) { const m = this.m.mesh.gun, { I } = this; m.updateWorldMatrix(true, false); return m.localToWorld(o.set(p[0] - I.gun[0], p[1] - I.gun[1], p[2] - I.gun[2])); }
   bore(o = new V()) { const m = this.m.mesh.gun; m.updateWorldMatrix(true, false); return o.set(1, 0, 0).transformDirection(m.matrixWorld); }
 
+  /** Струя от винта: бьёт в землю, расходится кольцом, на краю заворачивается вверх. Чем ниже, тем гуще; на земле почти ничего не видно. */
+  stir(dt) {
+    const { g } = this, { fx, env } = g, sx = this.pos.x - this.up.x * this.alt * 0.5, sz = this.pos.z - this.up.z * this.alt * 0.5, near = 1 - this.alt / 22, k = near ** 1.5 * this.rev ** 2 * clamp(this.pull || 0.3, 0.25, 1.3), gy = this.pos.y - this.alt; if (k < 0.01) return;
+    if ((this.wash = (this.wash || 0) - dt) < 0) { this.wash = 0.15; gust({ x: sx, y: gy, z: sz }, 2.3 * k); } const snow = MOOD.season === 2, near0 = this.near < 130; if (!near0) return;
+    const wet = MOOD.rain || 0, put = (x, z, a, v, o) => { const y = env.height(x, z); if (Math.abs(gy - y) > 1.6) return; const [A, C] = env.surface(x, z), hard = A > 90 || C > 90, c = snow ? [0.84, 0.86, 0.90] : hard ? [0.50, 0.475, 0.43] : [0.43, 0.36, 0.27], q = rr(0.9, 1.1); fx.add(x, y + o.up, z, Math.cos(a) * v, o.vy, Math.sin(a) * v, { life: o.life, s0: o.s0, s1: o.s1, c: c.map((t) => t * q), a: o.a * (hard && !snow ? 0.62 : 1) * (1 - wet * 0.8), drag: o.drag, lift: o.lift, swirl: o.swirl }); };
+    this.puff = (this.puff || 0) + dt * 60 * fx.mult * k; const wall = clamp(4 + this.alt * 0.35, 4, 10);
+    while (this.puff > 0) { this.puff -= 0.42; const a = R1() * 6.283, t = R1();
+      if (t < 0.5) { const r = rr(3.5, 7.5); put(sx + Math.cos(a) * r, sz + Math.sin(a) * r, a, rr(9, 17) * (0.5 + k * 0.6), { up: 0.15, vy: rr(0, 0.8), life: rr(0.7, 1.6), s0: 0.5, s1: rr(2, 3.6), a: 0.20 + 0.16 * k, drag: 1.5, lift: 0.15, swirl: 1.1 }); } // стелется по земле
+      else if (t < 0.9) { const r = wall + rr(4, 9); put(sx + Math.cos(a) * r, sz + Math.sin(a) * r, a, rr(3, 8) * (0.5 + k * 0.6), { up: rr(0.3, 1.2), vy: rr(1.5, 4.2) * (0.5 + k), life: rr(2.2, 5), s0: 1.3, s1: rr(4.5, 8.5), a: 0.19 + 0.17 * k, drag: 1.15, lift: 0.5, swirl: 1.6 }); } // вал на краю
+      else if (this.alt < 5) { const r = rr(0, 5); put(sx + Math.cos(a) * r, sz + Math.sin(a) * r, a, rr(2, 6), { up: rr(0.5, 2.5), vy: rr(0.5, 2), life: rr(1, 2.4), s0: 1, s1: rr(3, 6), a: 0.14 * k, drag: 1, lift: 0.3, swirl: 2 }); } } // заворачивает обратно под винт
+    // сор, листва, камешки
+    if (this.alt < 12 && R1() < dt * 34 * k * fx.mult) { const a = R1() * 6.283, r = rr(3, 9), x = sx + Math.cos(a) * r, z = sz + Math.sin(a) * r, y = env.height(x, z), v = rr(7, 15) * (0.5 + k * 0.5); if (Math.abs(gy - y) < 1.6) { const leaf = R1() < (MOOD.season === 0 ? 0.9 : 0.35), t = R1(), green = MOOD.season === 1; if (snow) fx.add(x, y + 0.1, z, Math.cos(a) * v, rr(2, 5), Math.sin(a) * v, { life: rr(0.5, 1.2), s0: 0.05, s1: 0.03, c: [0.9, 0.92, 0.95], a: 0.9, drag: 0.6, lift: -4 }); else if (leaf) g.rubble.emit('paper', x, y + 0.1, z, Math.cos(a) * v, rr(2, 6), Math.sin(a) * v, rr(0.03, 0.055), 1, rr(0.04, 0.07), green ? [0.04 + 0.05 * t, 0.09 + 0.08 * t, 0.015] : [0.30 + 0.35 * t, 0.12 + 0.2 * t, 0.012], L.WHITEWASH, null, 9); else fx.add(x, y + 0.05, z, Math.cos(a) * v, rr(1, 3), Math.sin(a) * v, { life: 0.8, s0: 0.03, s1: 0.03, c: [0.2, 0.17, 0.13], a: 0.9, drag: 0.5, lift: -6 }); } }
+    if (this === this.war.me && this.alt < 4) g.player.shake(0.05 * k, 0.2);
+  }
+
   update(dt) {
     const { m, I, g } = this, { mesh } = m; this.read(); this.show(); this.harm.update(dt); if (this.up.y < 0.5 && this.rev > 0.2 && this.harm.ok('rotor') && this.alt < 2.5) this.harm.damage('rotor', 2); // лёг на бок — винты в землю
     const w = this.rev ** 1.5 * 32; this.ang += w * dt; I.rotors.forEach((r, i) => { const q = mesh[r.part], d = this.discs[i]; if (q.visible) q.rotation.y = this.ang * r.dir; d.visible = q.visible && this.rev > 0.35 && (this.harm.cutoff || 0) < 2; d.material.uniforms.uA.value = clamp((this.rev - 0.35) * 1.6, 0, 1); d.material.uniforms.uT.value = this.ang; }); if (mesh.tail) mesh.tail.rotation.z = this.ang * 4.3;
     mesh.gun.rotation.y = this.gy; mesh.gun.rotation.z = this.gp; if (mesh.eye) { const a = this.look; if (a) { const q = this.tmp.copy(a).applyQuaternion(this.inv); mesh.eye.rotation.y = lerp(mesh.eye.rotation.y, clamp(Math.atan2(-q.z, q.x), -2, 2), Math.min(1, dt * 10)); mesh.eye.rotation.z = lerp(mesh.eye.rotation.z, clamp(Math.asin(clamp(q.y, -1, 1)), -1.3, 0.4), Math.min(1, dt * 10)); } }
     if (mesh.gear) { const up = this.alt > 5 && !this.dead ? 1 : 0; this.fold = lerp(this.fold || 0, up, 1 - Math.exp(-dt * 1.5)); mesh.gear.position.y = this.fold * 0.75; mesh.gear.visible = this.fold < 0.93; }
-    if (this.rev > 0.6 && this.alt < 16 && !this.dead) { // струя от винта гонит пыль по земле
-      const k = (1 - this.alt / 16) * this.rev; if ((this.wash = (this.wash || 0) - dt) < 0) { this.wash = 0.16; gust(this.pos, 1.1 * k); } for (let i = Math.round(2 * g.fx.mult * k + R1()); i > 0; i--) { const a = R1() * 6.283, r = rr(3, 7), x = this.pos.x + Math.cos(a) * r, z = this.pos.z + Math.sin(a) * r, y = g.env.height(x, z), [sa, sc] = g.env.surface(x, z), hard = sa > 90 || sc > 90, v = rr(6, 13) * k; if (Math.abs(this.pos.y - this.alt - y) > 1.5) continue; g.fx.add(x, y + 0.2, z, Math.cos(a) * v, rr(0.3, 1.4), Math.sin(a) * v, { life: rr(0.9, 2.2), s0: 0.5, s1: rr(1.6, 3.4), c: MOOD.season === 2 ? [0.82, 0.84, 0.88] : hard ? [0.46, 0.44, 0.41] : [0.38, 0.32, 0.24], a: 0.20 * k, drag: 1.3, lift: 0.25, swirl: 1 }); } }
+    if (this.rev > 0.5 && this.alt < 22 && !this.dead) this.stir(dt);
     return this.rev > 0 || !this.rb.isSleeping();
   }
 }

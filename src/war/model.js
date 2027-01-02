@@ -2,13 +2,14 @@
 
 import * as THREE from 'three';
 import { dusty } from '../render/gust.js';
+import { CAB } from './cab.js';
 
 const M4 = new THREE.Matrix4(), A4 = new THREE.Matrix4(), P3 = new THREE.Vector3(), Q4 = new THREE.Quaternion(), S3 = new THREE.Vector3(1, 1, 1), ZERO = new THREE.Matrix4().makeScale(0, 0, 0), ZX = new THREE.Vector3(0, 0, 1), YX = new THREE.Vector3(0, 1, 0);
 const cache = new Map();
 
 /** Файл модели: заголовок и куски вершин. */
 export function load(id, base = import.meta.env?.BASE_URL || './') {
-  if (!cache.has(id)) cache.set(id, fetch(`${base}war/${id}.bin`).then((r) => { if (!r.ok) throw new Error(`модель ${id}: ${r.status}`); return r.arrayBuffer(); }).then(unpack).catch((e) => { cache.delete(id); throw e; }));
+  if (!cache.has(id)) cache.set(id, fetch(`${base}war/${id}.bin`).then((r) => { if (!r.ok) throw new Error(`модель ${id}: ${r.status}`); return r.arrayBuffer(); }).then(unpack).then((K) => { K.id = id; return K; }).catch((e) => { cache.delete(id); throw e; }));
   return cache.get(id);
 }
 function unpack(buf) {
@@ -32,14 +33,15 @@ float wn(vec3 p){ vec3 i = floor(p), f = fract(p); f = f*f*(3. - 2.*f); return m
  */
 const HITS = 12;
 export function armorPaint(info, state, hits = null) {
-  const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 1 }), cols = info.paint.map((c) => new THREE.Color(c)), U = { uPa: { value: cols[0] }, uPb: { value: cols[1] }, uPc: { value: cols[2] }, uStyle: { value: info.style || 0 }, uLow: { value: info.mud ?? 1.1 }, uBurn: state.burn, uBelly: { value: new THREE.Color(info.belly ?? 0) }, uBel: { value: info.belly ? 1 : 0 }, uDust: state.dust, uHit: { value: hits?.p || Array.from({ length: HITS }, () => new THREE.Vector4()) }, uHitD: { value: hits?.d || Array.from({ length: HITS }, () => new THREE.Vector4()) }, uHitN: hits?.n || { value: 0 } };
-  m.customProgramCacheKey = () => 'armor2';
+  const m = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 1 }), cols = info.paint.map((c) => new THREE.Color(c)), U = { uPa: { value: cols[0] }, uPb: { value: cols[1] }, uPc: { value: cols[2] }, uStyle: { value: info.style || 0 }, uLow: { value: info.mud ?? 1.1 }, uBurn: state.burn, uBelly: { value: new THREE.Color(info.belly ?? 0) }, uBel: { value: info.belly ? 1 : 0 }, uDust: state.dust, uHit: { value: hits?.p || Array.from({ length: HITS }, () => new THREE.Vector4()) }, uHitD: { value: hits?.d || Array.from({ length: HITS }, () => new THREE.Vector4()) }, uHitN: hits?.n || { value: 0 }, uCab: hits ? state.cab : { value: 0 }, uCut: { value: info.cut || Array.from({ length: 8 }, () => new THREE.Vector3(9, 9, 9)) } };
+  m.customProgramCacheKey = () => 'armor3';
   m.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, U);
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec4 aCol, aMat; attribute float aTall; varying vec4 vCol, vMat; varying vec3 vOp, vOn; varying float vTall;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvCol=aCol; vMat=aMat; vOn=normal; vTall=aTall*2.54;\n#ifdef USE_INSTANCING\nvOp=(instanceMatrix*vec4(position,1.)).xyz;\n#else\nvOp=position;\n#endif');
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec4 vCol, vMat; varying vec3 vOp, vOn; varying float vTall; uniform vec3 uPa, uPb, uPc, uBelly; uniform float uStyle, uLow, uBurn, uBel, uDust; uniform vec4 uHit[${HITS}], uHitD[${HITS}]; uniform int uHitN; float gR, gM, gAO, gBump, gF; ${NOISE}`)
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec4 vCol, vMat; varying vec3 vOp, vOn; varying float vTall; uniform vec3 uPa, uPb, uPc, uBelly; uniform float uStyle, uLow, uBurn, uBel, uDust; uniform vec4 uHit[${HITS}], uHitD[${HITS}]; uniform int uHitN; uniform float uCab; uniform vec3 uCut[8]; float gR, gM, gAO, gBump, gF; ${NOISE}`)
       .replace('#include <color_fragment>', `#include <color_fragment>
-        float px = length(fwidth(vOp)), near = 1. - smoothstep(.006, .02, px), kind = floor(vMat.w*6.375 + .5), camo = vMat.x; vec3 on = normalize(vOn);
+        float px = length(fwidth(vOp)); if (uCab > .5) for (int i = 0; i < 8; i += 2) if (all(greaterThan(vOp, uCut[i])) && all(lessThan(vOp, uCut[i + 1]))) discard; // смотрим из кабины
+        float near = 1. - smoothstep(.006, .02, px), kind = floor(vMat.w*6.375 + .5), camo = vMat.x; vec3 on = normalize(vOn);
         vec3 col = vCol.rgb*vCol.rgb*(.3*vCol.rgb + .7); gR = vMat.y; gM = vMat.z; gAO = vCol.a;
         float big = wn(vOp*.9 + 7.), mid = wn(vOp*3.7), fin = near > 0. ? wn(vOp*38.)*.6 + wn(vOp*95.)*.4 : .5;
         if (camo > .01) {
@@ -90,7 +92,7 @@ function belt(C, pitch, sag) {
 /** Один экземпляр техники в сцене. Координаты частей — от центра корпуса на земле. */
 export class Model {
   constructor(scene, K, { shadow = true } = {}) {
-    Object.assign(this, { scene, K, info: K.info }); this.state = { burn: { value: 0 }, dust: { value: 0 } }; this.mat = armorPaint(K.info, this.state); this.hits = {}; this.skins = {}; for (const n of ['hull', 'turret']) if (K.parts[n]) { const V4 = () => Array.from({ length: HITS }, () => new THREE.Vector4()), h = this.hits[n] = { p: V4(), d: V4(), n: { value: 0 }, at: 0 }; this.skins[n] = armorPaint(K.info, this.state, h); } this.root = new THREE.Group(); this.body = new THREE.Group(); this.root.add(this.body); this.mesh = {}; this.inst = {}; this.lod = 0; this.roll = [0, 0]; this.slip = [0, 0]; this.spin = {};
+    if (K.id && CAB[K.id]) K.info.cut ??= CAB[K.id].cut.flatMap(([a, b]) => [new THREE.Vector3(...a), new THREE.Vector3(...b)]); Object.assign(this, { scene, K, info: K.info }); this.state = { burn: { value: 0 }, dust: { value: 0 }, cab: { value: 0 } }; this.mat = armorPaint(K.info, this.state); this.hits = {}; this.skins = {}; for (const n of ['hull', 'turret']) if (K.parts[n]) { const V4 = () => Array.from({ length: HITS }, () => new THREE.Vector4()), h = this.hits[n] = { p: V4(), d: V4(), n: { value: 0 }, at: 0 }; this.skins[n] = armorPaint(K.info, this.state, h); } this.root = new THREE.Group(); this.body = new THREE.Group(); this.root.add(this.body); this.mesh = {}; this.inst = {}; this.lod = 0; this.roll = [0, 0]; this.slip = [0, 0]; this.spin = {};
     for (const [name, P] of Object.entries(K.parts)) {
       if (name === 'link') continue;
       if (P.seats) { const im = new THREE.InstancedMesh(P.geo[0], this.mat, P.seats.length); im.frustumCulled = false; im.castShadow = im.receiveShadow = shadow; im.P = P; this.inst[name] = im; this.body.add(im); im.seats = P.seats.map((s) => [...s]); im.seats.forEach((s, i) => im.setMatrixAt(i, M4.makeTranslation(...s))); continue; }

@@ -563,7 +563,7 @@ class Game {
         settings: this.settings, player: () => P, playing: () => this.playing, isAim: () => this.aimHeld,
         look: (dx, dy) => P.look(dx, dy, 0.0056 * sens()),
         fire: (on) => { this.fireHeld = on; if (on) this.fireTap = true; }, aim: () => (this.aimHeld = !this.aimHeld),
-        boom: () => this.charges.blow(), slot: (i) => this.settings.set('slot', i), bag: () => this.openBag(), slow: () => (this.slow = !this.slow), fly: () => { if (P.ride) return; P.fly = !P.fly; P.vy = 0; }, ride: () => this.war.toggle(), rebuild: () => this.rebuild(), douse: () => this.douse(), pause: () => this.pause(),
+        cabin: () => this.war.cabin(), boom: () => this.charges.blow(), slot: (i) => this.settings.set('slot', i), bag: () => this.openBag(), slow: () => (this.slow = !this.slow), fly: () => { if (P.ride) return; P.fly = !P.fly; P.vy = 0; }, ride: () => this.war.toggle(), rebuild: () => this.rebuild(), douse: () => this.douse(), pause: () => this.pause(),
       });
     }
     // инвентарь: время стоит, пока выбираешь
@@ -607,7 +607,7 @@ class Game {
       if (e.code === 'KeyE') { if (this.war.me || (!this.charges.count && this.war.near())) this.war.toggle(); else this.charges.blow(); }
       if (e.code === 'KeyT') this.slow = !this.slow;
       if (e.code === 'KeyF') this.torch.toggle();
-      if (e.code === 'KeyV' && !P.ride) { P.fly = !P.fly; P.vy = 0; }
+      if (e.code === 'KeyV' && P.ride) this.war.cabin(); else if (e.code === 'KeyV') { P.fly = !P.fly; P.vy = 0; }
       if (e.code === 'KeyR') this.rebuild();
       if (e.code === 'KeyX') this.douse();
       if (e.code === 'Escape' && !document.pointerLockElement) this.pause();
