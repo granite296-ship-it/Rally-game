@@ -70,13 +70,13 @@ function windowMaterial(brick, many) {
 /** Всё общее для домов одного чертежа. Снимать с целого дома. */
 export class Shell {
   constructor(tex, view, geo) {
-    const b = view.b, V = view.volume, out = V.out.slice(), t = (data, n, f) => { const q = new THREE.Data3DTexture(data, ...n); q.format = f; q.type = THREE.UnsignedByteType; q.minFilter = q.magFilter = THREE.LinearFilter; q.unpackAlignment = 1; q.needsUpdate = true; return q; };
+    const b = view.b, { brick } = b, V = view.volume, out = V.out.slice(), t = (data, n, f) => { const q = new THREE.Data3DTexture(data, ...n); q.format = f; q.type = THREE.UnsignedByteType; q.minFilter = q.magFilter = THREE.LinearFilter; q.unpackAlignment = 1; q.needsUpdate = true; return q; };
     const U = V.uniforms(); U.uVis = { value: t(out, V.n, THREE.RedFormat) }; U.uSoot = { value: t(new Uint8Array(2), [1, 1, 1], THREE.RGFormat) };
     this.mat = makeBuildingMaterial(tex, { uniforms: () => U }, new THREE.Matrix4(), b.brick); this.mat.defines = { ...this.mat.defines, SHELL: '' };
     this.geo = geo; this.glass = windowMaterial(b.brick);
-    const { depth: D, len } = b.size; this.panes = b.elements.flatMap((el) => el.glass); const A = view.rest.slice();
+    const { depth: D, len } = b.size; this.panes = b.elements.flatMap((el) => el.glass.map(({ c, w, h, axis }) => ({ c, w, h, axis }))); const A = view.rest.slice();
     this.panes.forEach((g, i) => { if (!b.outer && Math.abs(g.c[2]) < D - 0.05 && g.c[0] > 0 && g.c[0] < len) A.fill(0, i * 16, i * 16 + 15); });
-    this.at = new THREE.InstancedBufferAttribute(A, 16); this.pane = new THREE.PlaneGeometry(1, 1); this.c = this.panes.map((g) => g.c); this.wh = this.panes.map((g) => [g.w, g.h]); this.make = () => { const m = makeBuildingMaterial(tex, { uniforms: () => U }, new THREE.Matrix4(), b.brick); m.defines = { ...m.defines, SHELL: '' }; return m; }; this.brick = b.brick;
+    this.at = new THREE.InstancedBufferAttribute(A, 16); this.pane = new THREE.PlaneGeometry(1, 1); this.c = this.panes.map((g) => g.c); this.wh = this.panes.map((g) => [g.w, g.h]); this.make = () => { const m = makeBuildingMaterial(tex, { uniforms: () => U }, new THREE.Matrix4(), brick); m.defines = { ...m.defines, SHELL: '' }; return m; }; this.brick = b.brick;
   }
 
   /** Модель для тени: фасады вместе со стёклами. Пустые проёмы пропускали солнце сквозь весь дом, хотя в жизни его гасят перегородки, мебель и шторы. */

@@ -14,6 +14,8 @@ import { reachOf } from '../destruction/DestructionWorld.js';
 import { ripple } from '../blast.js';
 
 const WAKE = MAP.wake, FREE = WAKE + 12, SHOW = 24, GRID = 16, NONE = []; // ближе WAKE дом просыпается, дальше FREE целый дом можно забрать для другого места
+// мало памяти: готовый дом держим, только если его место ближе KEEP (?mem=4 в адресе — для проверки)
+const MEM = +(new URLSearchParams(globalThis.location?.search || '').get('mem') || globalThis.navigator?.deviceMemory || (globalThis.matchMedia?.('(pointer: coarse)').matches ? 4 : 8)), KEEP = MEM < 8 ? 150 : Infinity;
 const R1 = Math.random;
 /** Прокрутить порциями не дольше ms; true — готово. */
 const spin = (g, ms) => { const t = performance.now(); for (;;) { const s = g.next(); if (s.done) return s; if (performance.now() - t > ms) return null; } };
@@ -39,11 +41,24 @@ export class City {
     g.views.set(b, v); yield* g.D.raise(b, false); yield; v.batch.seal(); yield; b.site = null; b.kin = K; K.copies.push(b); this.stats.made++; return b;
   }
 
+  /** Целый дом покидает участок: на нём снова оболочка, выбитые окна остаются здесь. */
+  leave(b) {
+    const v = this.g.views.get(b), old = b.site;
+    if (b.draughty && !b.scarred) { if (old) { let i = 0; for (const el of b.elements) for (const p of el.glass) { if (p.broken || p.cracked) { const jag = p.jag ?? (p.broken ? 0.9 : 0.04); old.broke.set(i, jag); old.stand.break(i, jag); } i++; } } v.mendGlass(); }
+    if (old) { old.b = null; b.site = null; old.stand.shade(true); old.stand.show(true, old.d); v.shade(true); old.hull.setEnabled(true); v.show(false); this.index(); }
+  }
+
+  /** Где памяти мало, целые дома чертежа, от всех мест которого мы далеко, разбираем. Понадобится — соберём снова. */
+  shed(K) {
+    const { g } = this; if (K.signed) return; for (const b of [...K.copies]) { if (b.scarred) continue; this.leave(b); g.D.removeBuilding(b); g.views.get(b).dispose(g.scene); g.views.delete(b); K.copies.splice(K.copies.indexOf(b), 1); } this.index(); g.shadowDirty = true;
+  }
+  /** Нужен ли запас домов чертежа K: один из участков недалеко, в него целятся или по нему прилетело. */
+  wanted(K, more = 0) { return KEEP === Infinity || K.sites.some((q) => q.d < KEEP + more || q.need > 0 || q.aim > 0 || q.calls.length); }
+
   /** Поставить дом b на участок q. */
   *move(b, q, N) {
-    const { g } = this, v = g.views.get(b), old = b.site;
-    if (b.draughty && !b.scarred) { if (old) { let i = 0; for (const el of b.elements) for (const p of el.glass) { if (p.broken || p.cracked) { const jag = p.jag ?? (p.broken ? 0.9 : 0.04); old.broke.set(i, jag); old.stand.break(i, jag); } i++; } } v.mendGlass(); } // дом уходит на другой участок: выбитые окна остаются здесь
-    if (old) { old.b = null; b.site = null; old.stand.shade(true); old.stand.show(true, old.d); v.shade(true); old.hull.setEnabled(true); v.show(false); this.index(); }
+    const { g } = this, v = g.views.get(b);
+    this.leave(b);
     for (const s of g.D.shift(b, q.pos, q.yaw, N)) { if (s === 2) { v.move(); g.fire.moved(b); } yield s; }
     this.seat(b, q); this.stats.moved++;
   }
@@ -76,12 +91,15 @@ export class City {
     for (const q of this.sites) { q.calls.length = 0; q.broke.clear(); q.aim = 0; q.stand?.heal(); if (!q.b && q.stand) { q.stand.shade(true); q.stand.show(true, q.d); q.hull.setEnabled(true); } }
     await say('Строю магазины и частные дома'); this.halls ??= HALLS.map(() => null);
     for (let i = 0; i < HALLS.length; i++) { const old = this.halls[i]; if (old && !old.gone) continue; const b = this.halls[i] = HALLS[i](), v = new BuildingView(b, g.tex, g.scene); g.views.set(b, v); D.addBuilding(b); v.batch.seal(); this.label(b); if (i % 5 === 4) await say('Строю магазины и частные дома'); }
-    let n = 0;
+    let n = 0; const here = g.camera.position;
     for (const K of this.kinds.values()) {
-      n++; if (!K.copies.some((b) => !b.scarred)) { await say(`Возвожу дома: чертёж ${n} из ${this.kinds.size}`); const m = K.making || this.make(K); K.making = null; while (!spin(m, 200)) await say(`Возвожу дома: чертёж ${n} из ${this.kinds.size}`); }
+      n++; if (K.shell) for (const q of K.sites) q.d = this.gap(q, here.x, 1, here.z); if (K.shell && !this.wanted(K, 60)) { this.shed(K); continue; }
+      if (!K.copies.some((b) => !b.scarred)) { await say(`Возвожу дома: чертёж ${n} из ${this.kinds.size}`); const m = K.making || this.make(K); K.making = null; while (!spin(m, 200)) await say(`Возвожу дома: чертёж ${n} из ${this.kinds.size}`); }
       const b = K.copies.find((c) => !c.scarred); K.size ??= b.size; if (K.own && b.signs.length && !g.views.get(b).signs) this.label(b);
-      if (!K.shell) { const v = g.views.get(b); K.shell = new Shell(g.tex, v, spin(carve(b), 1e9).value); for (const q of K.sites) { q.stand = K.shell.spawn(g.scene, q.pos, q.yaw); q.hull = this.hull(q, b.size); } if (K.sites.length > 1) K.shell.crowd(g.scene, K.sites.map((q) => q.stand)); }
+      K.signed ??= K.own && b.signs.length > 0; K.tabs ??= b.signs;
+      const fresh = !K.shell; if (fresh) { const v = g.views.get(b); K.shell = new Shell(g.tex, v, spin(carve(b), 1e9).value); for (const q of K.sites) { q.stand = K.shell.spawn(g.scene, q.pos, q.yaw); q.hull = this.hull(q, b.size); } if (K.sites.length > 1) K.shell.crowd(g.scene, K.sites.map((q) => q.stand)); }
       const near = K.sites.filter((q) => !q.b).sort((p, q) => this.gap(p, ...SPAWN) - this.gap(q, ...SPAWN))[0]; if (!b.site && near) for (const _ of this.move(b, near, 1e9));
+      if (fresh) { for (const q of K.sites) q.d = this.gap(q, ...SPAWN); if (!this.wanted(K, 60)) this.shed(K); }
     }
     this.index(); if (!this.tabs) this.plates();
   }
@@ -143,13 +161,14 @@ export class City {
       for (const b of this.signed()) { const S = this.g.views.get(b)?.signs; if (S && b.scarred) for (const m of S) if (m.visible && (m.userData.d.gone || m.userData.d.host)) m.visible = false; }
       this.tabsAt(); this.t = 0.12; const h = aiming ? this.ray(c) : null;
       for (const q of this.sites) { q.d = this.gap(q, c.x, c.y, c.z); if (q.b) this.face(q); else q.stand.look(q.d * Math.min(1, g.camera.fov / 60)); q.aim = h === q ? q.aim + 0.12 : Math.max(0, q.aim - 0.06); q.need = q.b ? 0 : Math.max(q.calls.length ? 1000 : q.want, q.d < WAKE ? 300 - q.d : 0, q.aim > 0.2 ? 200 : 0); if (q.want && q.want < 1000) q.want = Math.max(0, q.want - 20); if (q.b) q.want = 0; }
+      if (KEEP < 1e9 && !this.job && !g.D.queue.length) for (const K of this.kinds.values()) if (K.copies.length && !this.wanted(K, 60)) { this.shed(K); break; }
       if (!this.job) { const q = this.sites.reduce((m, s) => (s.need > (m?.need || 0) ? s : m), null); if (q) { const b = this.pick(q); if (b) this.job = { q, run: this.move(b, q, q.need >= 400 ? 900 : 320) }; else if (!q.kind.making) q.kind.making = this.make(q.kind); } }
     }
     if (this.job) { for (const t0 = performance.now(); ;) { const s = this.job.run.next(); if (s.done) { this.job = null; break; } if (s.value === 1 || performance.now() - t0 > 2.5) break; } return; }
     // замену повреждённому дому собираем в фоне; если её уже ждут — быстрее
     for (const K of this.kinds.values()) {
-      if (!K.making && (K.own || K.sites.some((q) => !q.b)) && !K.copies.some((b) => !b.scarred)) K.making = this.make(K); if (!K.making) continue;
-      const ms = K.sites.some((q) => q.need >= 200) ? 6 : g.D.stats.awake > 12 || g.D.queue.length ? 0 : 3; if (ms && spin(K.making, ms)) K.making = null; break; // пока рядом рушится, стройка ждёт
+      if (!K.making && (K.own || K.sites.some((q) => !q.b)) && !K.copies.some((b) => !b.scarred) && this.wanted(K)) K.making = this.make(K); if (!K.making) continue;
+      const ms = K.sites.some((q) => q.need >= 1000) ? 10 : K.sites.some((q) => q.need >= 200) ? 6 : g.D.stats.awake > 12 || g.D.queue.length ? 0 : 3; if (ms && spin(K.making, ms)) K.making = null; break; // пока рядом рушится, стройка ждёт
     }
   }
 
@@ -184,7 +203,7 @@ export class City {
   /** Вывески под жилыми домами: все одним куском, у каждого участка свои слова. */
   plates() {
     const Q = this.g.env.quarter, P = [], N = [], U = [], I = []; this.tabs = []; const v = [0, 0, 0];
-    for (const K of this.kinds.values()) { if (K.own) continue; const S = K.copies[0]?.signs || []; K.sites.forEach((q, k) => { const inv = { ...q.quat, y: -q.quat.y }; S.forEach((s, i) => {
+    for (const K of this.kinds.values()) { if (K.own) continue; const S = K.tabs || []; K.sites.forEach((q, k) => { const inv = { ...q.quat, y: -q.quat.y }; S.forEach((s, i) => {
       const [text, bg] = s.alts[(k * 5 + i * 3 + Math.abs(Math.round(q.pos[0]))) % s.alts.length], g = Q.plate(text, bg, s.w, s.h), p = g.attributes.position, uv = g.attributes.uv, n0 = P.length / 3; quatRotate(inv, 0, 0, 1, v); const nn = [...v];
       for (let j = 0; j < 4; j++) { quatRotate(inv, s.c[0] + p.getX(j), s.c[1] + p.getY(j), s.c[2], v); P.push(v[0] + q.pos[0], v[1] + q.pos[1], v[2] + q.pos[2]); N.push(...nn); U.push(uv.getX(j), uv.getY(j)); } I.push(n0, n0 + 2, n0 + 1, n0 + 2, n0 + 3, n0 + 1); this.tabs.push({ q, i, n: n0, off: false });
     }); }); }
