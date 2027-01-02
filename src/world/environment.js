@@ -18,6 +18,7 @@ import { Copse } from './copse.js';
 import { KINDS, bush, makeMaterials } from './trees.js';
 import { surge } from '../blast.js';
 import { Vehicles } from './vehicles.js';
+import { Snow } from './snow.js';
 
 const TALL = Math.sqrt(MAP.band / 290); // полоса леса на горизонте тем выше, чем она дальше
 const SPAN = MAP.span, [HX, HZ] = MAP.half, ROOMY = (HX * HZ) / 21500, LAWN = 76, CUT = 0.5; // размер карты города и сторона коврика травы вокруг игрока, м
@@ -31,7 +32,7 @@ export class Environment {
     this.street = new Street({ scene, world, RAPIER, tex }); this.cars = new Vehicles({ scene, world, RAPIER, tex }); this.cars.height = (x, z) => this.height(x, z);
     this.time = { value: 0 };
     this.paint();
-    this.ground();
+    this.snow = new Snow({ scene, env: this, tex, span: SPAN }); this.ground();
     this.trees();
     this.backdrop(); this.quarter = new Quarter({ scene, tex, world, RAPIER, street: this.street, env: this }); this.street.seal(); this.weather = new Weather(scene, this.time);
   }
@@ -89,12 +90,12 @@ export class Environment {
   ground() {
     const mat = new THREE.MeshStandardMaterial({ roughness: 1 }); this.dug = new THREE.DataTexture(new Uint8Array(Terrain.AREA[4] * Terrain.AREA[5]), Terrain.AREA[4], Terrain.AREA[5], THREE.RedFormat); this.dug.unpackAlignment = 1; this.dug.needsUpdate = true;
     mat.onBeforeCompile = (sh) => {
-      Object.assign(sh.uniforms, { uAlbedo: { value: this.tex.albedo }, uNormal: { value: this.tex.normal }, uSplat: { value: this.splatTex }, uMarks: { value: this.markTex }, uT: this.time, uDug: { value: this.dug }, uDusty: DUSTY, uSnow: SNOW, uGreen: GREEN, uRelief: RELIEF, uBurns: BURNS.at, uBurnN: BURNS.n, ...this.mirror.uniforms });
+      Object.assign(sh.uniforms, { uAlbedo: { value: this.tex.albedo }, uNormal: { value: this.tex.normal }, uSplat: { value: this.splatTex }, uMarks: { value: this.markTex }, uT: this.time, uDug: { value: this.dug }, uDusty: DUSTY, uSnow: SNOW, uThaw: { value: this.snow.thawTex }, uGreen: GREEN, uRelief: RELIEF, uBurns: BURNS.at, uBurnN: BURNS.n, ...this.mirror.uniforms });
       sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDirt; attribute vec3 aHeap; varying vec3 vH; varying vec2 vW; varying vec4 vG; varying float vY;').replace('#include <project_vertex>', '#include <project_vertex>\nvW=position.xz; vY=position.y; vG=vec4(normal,aDirt); vH=aHeap;');
       const sc = (n) => `${(1 / LAYERS[L[n]][1]).toFixed(4)}, ${L[n]}.`, deep = (n) => `gK=${(1 / LAYERS[L[n]][1]).toFixed(4)}; gId=${L[n]}.; D=${DEEP[n][0].toFixed(4)}`;
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec2 vW; varying vec3 vH; varying vec4 vG; varying float vY; uniform sampler2D uDug; uniform float uDusty, uSnow, uGreen; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform sampler2D uSplat; uniform sampler2D uMarks; uniform sampler2D uMirror; uniform mat4 uMirrorM; uniform float uMirrorOn, uMirrorLod, uT;
+          varying vec2 vW; varying vec3 vH; varying vec4 vG; varying float vY; uniform sampler2D uDug, uThaw; uniform float uDusty, uSnow, uGreen; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform sampler2D uSplat; uniform sampler2D uMarks; uniform sampler2D uMirror; uniform mat4 uMirrorM; uniform float uMirrorOn, uMirrorLod, uT;
           ${DELVE}${SEARED}
           vec4 gA, gN; float gWet; vec2 gP, gDx, gDy; bool gNear = false; int gSide = 0; const vec2 wetT = vec2(.475,.445);
           vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
@@ -142,7 +143,7 @@ export class Environment {
           float damp = smoothstep(wetT.x-.026, wetT.x, pool)*as*(1.-.9*uGreen)*(1.-uSnow); gA.rgb *= 1.-.24*damp; gA.a *= 1.-(.50-.30*gN.a)*damp; // вокруг лужи асфальт сырой и темнее
           gWet *= 1.-.75*uGreen; // летом сухо
           if (uSnow>.5) { // снег: на газоне целый, на дороге укатан и протаял, в свежих ямах его нет
-            float cv=.80+(mz-.53)*1.5+(nz-.6)*.45+(m2-.54)*.8-as*.42-pv*.36-sp.b*.2, sn=smoothstep(.30,.52,cv)*(1.-smoothstep(.05,.35,eject))*(1.-hp);
+            float cv=.80+(mz-.53)*1.5+(nz-.6)*.45+(m2-.54)*.8-as*.42-pv*.36-sp.b*.2, tw=smoothstep(.25,.7,texture(uThaw,su).r+(nz-.6)*.5+(m2-.54)*.6), sn=smoothstep(.30,.52,cv)*(1.-smoothstep(.05,.35,eject))*(1.-hp)*(1.-tw); gA.rgb*=1.-.35*tw; gA.a*=1.-.35*tw;
             vec3 sc=mix(vec3(.58,.61,.67),vec3(.82,.86,.92),smoothstep(.45,.75,cv))*mix(.90,1.06,nz); gA.rgb=mix(gA.rgb*mix(1.,.7,as),sc,sn); gA.a=mix(gA.a,.72,sn); gN=mix(gN,vec4(.5+(gN.xy-.5)*.35,gN.zw),sn); gWet*=1.-sn; }
           vec2 mk = texture(uMarks, su).rg; float so = smoothstep(.08,.8,mk.r+(nz-.6)*.5*step(.02,mk.r)), du = smoothstep(.05,.9,mk.g+uDusty*.42+(nz-.6)*.6*step(.02,mk.g+uDusty));
           gA.rgb = mix(gA.rgb, vec3(.27,.258,.235)*mix(.6,1.15,nz), du*.55); gWet *= 1.-du; float mud = smoothstep(-.9,-2.,vY+(m2-.54)*1.2)*eject; gWet = max(gWet*(1.-eject), mud*.42); // на дне ямы сыро
@@ -166,7 +167,7 @@ export class Environment {
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600, 1, 1).rotateX(-Math.PI / 2), mat);
     m.receiveShadow = true; this.groundMesh = m; this.mirror.hide.push(m);
     this.scene.add(m);
-    this.land = new Terrain({ scene: this.scene, world: this.world, R: this.R, material: mat, mask: this.dug, solids: SOLIDS });
+    this.land = new Terrain({ scene: this.scene, world: this.world, R: this.R, material: mat, mask: this.dug, solids: SOLIDS }); this.land.onBuild = (x, z, s) => this.snow.shift(x, z, x + s, z + s);
   }
 
   // ------------------------------------------------------------ деревья
@@ -300,7 +301,7 @@ export class Environment {
   /** Вмятина от обломка. На асфальте мельче, чем на газоне. */
   dent(x, z, J) {
     if (this.inHouse(x, z)) return; const [a, c] = this.surface(x, z), k = clamp(Math.sqrt(J / 90000), 0, 1.2) * (a > 90 || c > 90 ? 0.45 : 1); if (k < 0.16) return;
-    const r = 0.45 + 0.6 * k; this.land.dent(x, z, r, 0.05 + 0.24 * k); this.mow(x, z, r * 0.6);
+    const r = 0.45 + 0.6 * k; this.land.dent(x, z, r, 0.05 + 0.24 * k); this.snow.press(x, z, r * 1.1, 0, 0.05); this.mow(x, z, r * 0.6);
   }
   /** Карта покоса: четыре клетки в точке, в каждой 0 — не тронуто, 255 — срезано, между ними — новая высота земли. */
   lawnMap() {
@@ -330,7 +331,7 @@ export class Environment {
   havoc(k, p) { this.cut(); this.silt = Math.min(0.85, (this.silt || 0) + 0.34 * k); }
   /** На что-то во дворе упал обломок. */
   struck(handle, J, p) { return this.cars.struck(handle, J, p) || this.street.struck(handle, J, p) || this.copse.struck(handle, J, p); }
-  reset() { this.surf.length = 0; this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); this.copse.reset();
+  reset() { this.surf.length = 0; this.snow.reset(); this.silt = DUSTY.value = 0; this.grid = undefined; this.power(1); this.quarter.reset(); this.birds.reset(); this.copse.reset();
     this.land.clear(); if (this.mown) { this.mown = false; this.cuts.fill(0); this.cutTex.clearUpdateRanges(); this.cutTex.needsUpdate = true; } this.marks.fill(0); this.markDirty = true; this.cars.reset(); this.street.reset(); }
   sync(dt) { const a = this.cars.sync(), b = this.street.sync(), c = this.copse.sync(dt); return a || b || c; }
 

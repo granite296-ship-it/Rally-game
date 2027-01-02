@@ -283,6 +283,11 @@ class Game {
   }
 
   /** Бетонная крошка на земле вокруг удара. */
+  /** Следы в снегу: левая, правая — через каждый шаг. */
+  tread() {
+    const P = this.player, q = P.pos, S = this.env.snow, w = this.trod ??= q.clone(), dx = q.x - w.x, dz = q.z - w.z, d = Math.hypot(dx, dz); if (!S.on || P.fly || this.war.me || d > 4) { w.copy(q); return; } if (d < (P.speed > 4.5 ? 1.02 : 0.68)) return; w.copy(q);
+    if (this.env.inHouse(q.x, q.z) || q.y - this.env.height(q.x, q.z) > 0.35) return; const s = (this.foot = -(this.foot || 1)) * 0.12, a = dx / d, b = dz / d, x = q.x - b * s, z = q.z + a * s; for (const k of [-0.07, 0.07]) S.press(x + a * k, z + b * k, 0.13, 0.045, 0.022);
+  }
   smudge(p, r, k) { this.env.mark(p[0], p[2], r, 1, k * (0.35 + this.fx.dustK)); }
 
   /** Машины и утварь во дворе сообщают, что с ними случилось. */
@@ -466,7 +471,7 @@ class Game {
     this.chores.push(() => this.shards.blow(P, clamp(1.6 * o.push ** 0.5, 1.2, 6)));
     if (B.bomb) this.litter(p, k); if (shards) { HITS.add(p.x, p.y, p.z, shards); this.chores.push(() => this.riddle(P, shards)); }
     const stir = () => this.heap.stir(p.x, p.z, 9 * Math.max(1, k)); stir(); for (const t of [1.1, 3, 7]) D.after(t, stir); if (p.y < 4) { const r = 1.1 * B.yard ** 0.6 * k; this.scree.blast(p.x, p.y, p.z, r * 1.3, (x, y, z, s) => this.rubble.burst({ pos: [x, y, z], vel: [(x - p.x) * 2.2, 5 + 4 * R1(), (z - p.z) * 2.2], spread: s * 0.3, count: 5, kind: 'concrete', size: 0.1 + s * 0.07, fan: 3 })); this.heap.dig(p.x, p.z, r, 0.6 * B.yard ** 0.6 * k); } this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9), () => this.felt(P, B.scar * k)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
-    Q.unsettle(p.x, p.y, p.z, 4.5 * k, 5 * k); this.war.blast(p, kg);
+    Q.unsettle(p.x, p.y, p.z, 4.5 * k, 5 * k); this.war.blast(p, kg); if (!this.env.inHouse(p.x, p.z)) this.env.snow.blast(p.x, p.z, kg, Math.max(0, p.y - this.env.height(p.x, p.z)));
     this.audio.explosion(P, B.yard * k);
     this.fire.blast(P, B.fireR * k, B.fire, B.bomb ? undefined : { n: Math.ceil(B.fire * 6) }); if (B.bomb) this.fire.embers(P, (B.fog ? 11 : 6.5) * k, (2 + 12 * B.fire) * Math.min(1.6, k)); if (hit && !B.bomb && B.yard > 0.5 && B.fire > 0.1 && R1() < 0.35 + B.yard * 0.3) { const m = Math.abs(n.y) < 0.5 ? [-n.x, 0, -n.z] : aim; D.after(0.25, () => this.fire.lodge(P, m, B.yard * k, Math.ceil(B.fire * 4))); } if (B.yard * k > 0.5 && this.env.inHouse(p.x, p.z)) D.after(0.09, () => this.chores.push(() => this.fire.spurt(P, B.yard * k, B.fire))), D.after(0.7, () => this.chores.push(() => this.fire.seep(P, B.bomb ? 2.4 * k : k)));
     this.shock = { p: new THREE.Vector3(p.x, p.y, p.z), k: B.yard * k }; this.shockT = 0;
@@ -671,7 +676,7 @@ class Game {
     if (has('rays')) this.rays.setLevel(v.rays);
     if (has('gi') && this.glow.level !== v.gi) { this.glow.setLevel(v.gi); relit = true; }
     if (relit) { this.glow.refresh(!this.playing); for (const V of this.views.values()) V.volume.relight(); }
-    RELIEF.value = v.relief;
+    RELIEF.value = v.relief; this.env.snow.setLevel(v.snow);
     if (has('grass') && this.grassLvl !== v.grass) {
       this.grassLvl = v.grass; this.env.setGrass(GRASS[v.grass]);
     }
@@ -778,7 +783,7 @@ class Game {
       else if (this.war.me) this.war.drive(dt, sim); else if (!this.toolgun.on && (this.fireHeld || this.fireTap) && rpg.fire()) { const G = rpg.weapon.gun; this.touch?.buzz(G && !G.shot ? 14 : 45); if (!this.settings.v.auto && !G?.auto || rpg.tool === 'fpv') this.fireHeld = false; }
       this.fireTap = false; // короткое нажатие могло начаться и кончиться между кадрами
       if (this.edge.x || this.edge.y) P.turn(this.edge.x * dt * 2.2, this.edge.y * dt * 1.2);
-      const was = this.was ??= new THREE.Vector3(), up = 1.2; P.update(dt); this.simulate(sim); this.trickle(sim);
+      const was = this.was ??= new THREE.Vector3(), up = 1.2; P.update(dt); this.tread(); this.simulate(sim); this.trickle(sim);
       if (was.distanceToSquared(P.pos) > 1e-5) { if (was.distanceToSquared(P.pos) < 4) this.throughGlass({ x: was.x, y: was.y + up, z: was.z }, { x: P.pos.x, y: P.pos.y + up, z: P.pos.z }, 0.2); was.copy(P.pos); }
     }
     for (const t = performance.now(); this.chores.length && performance.now() - t < (this.chores.length > 60 ? 3.5 : 2);) this.chores.shift()(); // мелкие последствия взрыва разносим по кадрам
@@ -815,7 +820,7 @@ class Game {
     if (fitSun(this.sun, f, sh.half, sh.res, this.renderer) || first || (this.shadowDirty && this.tick % (sh.every + this.lag) === 0)) { this.renderer.shadowMap.needsUpdate = this.sun.shadow.needsUpdate = true; this.shadowDirty = false; }
     const dim = clamp((0.75 - this.skyAt(c.x, c.y, c.z)) * 2, 0, 1), beam = this.torch.update(dt, cam, dim), cones = beam ? [beam] : []; if (beam && this.tick % 2 === 0) this.renderer.shadowMap.needsUpdate = this.torch.light.shadow.needsUpdate = true;
     this.renderer.info.reset(); if (!this.busy) this.glow.update(dt, this.D.stats.awake < 24);
-    this.env.follow(cam, sh.half);
+    this.env.follow(cam, sh.half); this.env.snow.update(dt, cam.position, this.fire.nodes);
     this.fx.setShadow(this.sun); this.rays.update(this.sun, dim, this.after.seen || 0, cones); EYE.copy(cam.position); EYE.zoom = Math.min(1, 1.73 / cam.projectionMatrix.elements[5]); flush(this.renderer);
     if (first || (this.tick + 1) % 2 === 0) this.mirror.render(this.renderer, this.scene, cam); // отражению хватает половины кадров
     this.post.render(dt, this.time + performance.now() * 0.001);

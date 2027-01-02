@@ -41,10 +41,10 @@ export const TEX = [256, 512, 1024];
 export const REFLECT = [0, 0.35, 0.65];
 
 export const PRESETS = {
-  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, vfx: 0, smoke: 0, shade: false, debris: 0, litter: 0, tex: 0, relief: 0, grass: 0, gi: 0, rays: 0, motes: false, bloom: true, smaa: false, film: true },
-  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, vfx: 1, smoke: 1, shade: true, debris: 1, litter: 1, tex: 1, relief: 0, grass: 1, gi: 1, rays: 1, motes: true, bloom: true, smaa: true, film: true },
-  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, vfx: 1, smoke: 2, shade: true, debris: 2, litter: 3, tex: 2, relief: 1, grass: 2, gi: 2, rays: 2, motes: true, bloom: true, smaa: true, film: true },
-  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, vfx: 1, smoke: 3, shade: true, debris: 3, litter: 4, tex: 2, relief: 2, grass: 3, gi: 3, rays: 3, motes: true, bloom: true, smaa: true, film: true },
+  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, vfx: 0, smoke: 0, shade: false, debris: 0, litter: 0, tex: 0, relief: 0, grass: 0, snow: 0, gi: 0, rays: 0, motes: false, bloom: true, smaa: false, film: true },
+  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, vfx: 1, smoke: 1, shade: true, debris: 1, litter: 1, tex: 1, relief: 0, grass: 1, snow: 1, gi: 1, rays: 1, motes: true, bloom: true, smaa: true, film: true },
+  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, vfx: 1, smoke: 2, shade: true, debris: 2, litter: 3, tex: 2, relief: 1, grass: 2, snow: 1, gi: 2, rays: 2, motes: true, bloom: true, smaa: true, film: true },
+  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, vfx: 1, smoke: 3, shade: true, debris: 3, litter: 4, tex: 2, relief: 2, grass: 3, snow: 2, gi: 3, rays: 3, motes: true, bloom: true, smaa: true, film: true },
 };
 const PRESET_KEYS = Object.keys(PRESETS.low);
 
@@ -102,6 +102,7 @@ export const SCHEMA = [
     { k: 'litter', label: 'Мусор на земле', hint: 'Сколько осколков остаётся навсегда. Когда место кончается, редеют самые плотные кучи', type: 'range', min: 0, max: 5, step: 1, fmt: (v) => ['3 тыс.', '8 тыс.', '20 тыс.', '40 тыс.', '80 тыс.', 'без лимита'][v] },
     { k: 'view', label: 'Дальность отрисовки', hint: 'Как далеко видно дома, деревья, машины и мелочи. Без лимита дымки почти нет и видно до горизонта, но видеочипу в разы тяжелее', type: 'range', min: 0, max: VIEWS.length - 1, step: 1, fmt: (v) => (VIEWS[v] === Infinity ? 'без лимита' : `×${`${VIEWS[v]}`.replace('.', ',')}`) },
     { k: 'grass', label: 'Трава', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редкая' }, { v: 2, t: 'Густая' }, { v: 3, t: 'Ультра' }] },
+    { k: 'snow', label: 'Объёмный снег', hint: 'Зимой: сугробы, следы ног и гусениц; снег сдувает взрывом, огонь его топит', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Рядом' }, { v: 2, t: 'Далеко' }] },
     { k: 'smaa', label: 'Сглаживание', type: 'switch' },
     { k: 'bloom', label: 'Свечение огня и солнца', type: 'switch' },
     { k: 'film', label: 'Зерно и виньетка', type: 'switch' },

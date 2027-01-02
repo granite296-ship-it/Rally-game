@@ -138,7 +138,7 @@ export class Tank extends Unit {
   /** Следы на земле, примятая трава, пыль из-под гусениц. */
   marks(dt) {
     const { g, I } = this, v = Math.max(Math.abs(this.tv[0]), Math.abs(this.tv[1])); if (v < 0.3 || this.grip < 0.3) return; this.trail += v * dt; if (this.trail < 0.55) return; this.trail = 0;
-    for (const z of [I.track.z, -I.track.z]) { const p = this.at([I.sprocket[0] + 0.6, 0.1, z], this.tmp), [a, c] = g.env.surface(p.x, p.z), hard = a > 90 || c > 90; if (p.y < 1.2) { g.env.mark(p.x, p.z, 0.55, 1, hard ? 0.10 : 0.34); if (!hard) { const f = this.at([I.idler[0] - 0.4, 0.1, z], this.tmp2); g.env.mow(f.x, f.z, 0.3); g.env.mow(p.x, p.z, 0.3); } }
+    for (const z of [I.track.z, -I.track.z]) { const p = this.at([I.sprocket[0] + 0.6, 0.1, z], this.tmp), [a, c] = g.env.surface(p.x, p.z), hard = a > 90 || c > 90; if (p.y < 1.2) { g.env.mark(p.x, p.z, 0.55, 1, hard ? 0.10 : 0.34); if (!hard) { const f = this.at([I.idler[0] - 0.4, 0.1, z], this.tmp2); for (const q of [-0.18, 0.18]) for (const c of [p, f]) g.env.snow.press(c.x + this.fwd.z * q, c.z - this.fwd.x * q, 0.36, 0.03, 0.05); g.env.mow(f.x, f.z, 0.3); g.env.mow(p.x, p.z, 0.3); } }
       if (v > 2.5 && R1() < 0.8 * g.fx.mult) { const k = clamp(v / 14, 0.15, 1), snow = MOOD.season === 2; g.fx.add(p.x + rr(-0.3, 0.3), p.y + 0.15, p.z + rr(-0.3, 0.3), -this.fwd.x * v * 0.18 + rr(-0.6, 0.6), rr(0.5, 1.6), -this.fwd.z * v * 0.18 + rr(-0.6, 0.6), { life: rr(0.9, 2), s0: 0.3, s1: rr(1, 2.3) * (0.6 + k), c: snow ? [0.8, 0.82, 0.85] : hard ? [0.44, 0.42, 0.39] : [0.34, 0.28, 0.21], a: 0.26 * k, drag: 1.6, lift: 0.12, swirl: 0.5 }); } }
   }
   /** Место на машине с учётом башни и пушки. */
@@ -273,7 +273,7 @@ export class Heli extends Unit {
   /** Струя от винта: бьёт в землю, расходится кольцом, на краю заворачивается вверх. Чем ниже, тем гуще; на земле почти ничего не видно. */
   stir(dt) {
     const { g } = this, { fx, env } = g, sx = this.pos.x - this.up.x * this.alt * 0.5, sz = this.pos.z - this.up.z * this.alt * 0.5, near = 1 - this.alt / 22, k = near ** 1.5 * this.rev ** 2 * clamp(this.pull || 0.3, 0.25, 1.3), gy = this.pos.y - this.alt; if (k < 0.01) return;
-    if ((this.wash = (this.wash || 0) - dt) < 0) { this.wash = 0.15; gust({ x: sx, y: gy, z: sz }, 2.3 * k); } const snow = MOOD.season === 2, near0 = this.near < 130; if (!near0) return;
+    if ((this.wash = (this.wash || 0) - dt) < 0) { this.wash = 0.15; gust({ x: sx, y: gy, z: sz }, 2.3 * k); if (this.alt < 14) g.env.snow.blow(sx, sz, 7.5, 0.02 * k * (1 - this.alt / 14)); } const snow = MOOD.season === 2, near0 = this.near < 130; if (!near0) return;
     const wet = MOOD.rain || 0, put = (x, z, a, v, o) => { const y = env.height(x, z); if (Math.abs(gy - y) > 1.6) return; const [A, C] = env.surface(x, z), hard = A > 90 || C > 90, c = snow ? [0.84, 0.86, 0.90] : hard ? [0.50, 0.475, 0.43] : [0.43, 0.36, 0.27], q = rr(0.9, 1.1); fx.add(x, y + o.up, z, Math.cos(a) * v, o.vy, Math.sin(a) * v, { life: o.life, s0: o.s0, s1: o.s1, c: c.map((t) => t * q), a: o.a * (hard && !snow ? 0.62 : 1) * (1 - wet * 0.8), drag: o.drag, lift: o.lift, swirl: o.swirl }); };
     this.puff = (this.puff || 0) + dt * 60 * fx.mult * k; const wall = clamp(4 + this.alt * 0.35, 4, 10);
     while (this.puff > 0) { this.puff -= 0.42; const a = R1() * 6.283, t = R1();

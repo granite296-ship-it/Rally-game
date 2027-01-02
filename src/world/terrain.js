@@ -76,6 +76,7 @@ export class Terrain {
 
   /** soft — завал подрос: тот же коллайдер получает новую форму, и лежащее на нём не просыпается. */
   build(k, soft = false) {
+    this.onBuild?.(X0 + (k % TX) * TILE, Z0 + Math.floor(k / TX) * TILE, TILE);
     const { R, world, h } = this, T = this.tiles[k], a = k % TX, b = Math.floor(k / TX), n = CELLS + 1, i0 = a * CELLS, j0 = b * CELLS;
     if (!T.mesh) {
       const g = new THREE.BufferGeometry(), I = []; for (const [name, s] of [['position', 3], ['normal', 3], ['uv', 2], ['aDirt', 1], ['aHeap', 3]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * n * s), s));
