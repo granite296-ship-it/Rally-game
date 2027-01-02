@@ -23,6 +23,12 @@ export class Player {
 
   reset() { this.pos.set(...this.spawn); this.yaw = this.spawnYaw; this.pitch = 0.06; this.vel.set(0, 0, 0); this.vy = 0; this.sync(); }
   sync() { const t = { x: this.pos.x, y: this.pos.y + MID, z: this.pos.z }; this.body.setTranslation(t, true); this.body.setNextKinematicTranslation(t); }
+  /** Поставить в точку: после карты или перестройки. Если там стена — рядом, где человек помещается. */
+  put(x, y, z, W, R_) {
+    const q = { x: 0, y: 0, z: 0, w: 1 }, s = new R_.Capsule(HALF, R * 0.9), ok = (a, b, c) => !W.intersectionWithShape({ x: a, y: b + MID + 0.04, z: c }, q, s, undefined, undefined, this.collider); let hit = null;
+    for (let r = 0; r < 7 && !hit; r += r ? 0.6 : 0.4) for (let i = 0, n = r ? 10 : 1; i < n && !hit; i++) { const a = x + Math.cos((i / n) * 6.283) * r, b = z + Math.sin((i / n) * 6.283) * r, g = this.floor(a, b); for (const h of [Math.max(y, g), Math.max(y, g) + 0.35, Math.max(y, g) + 0.9]) if (ok(a, h, b)) { hit = [a, h, b]; break; } }
+    hit ??= [x, Math.max(y, this.floor(x, z)) + 3, z]; this.pos.set(...hit); this.vel.set(0, 0, 0); this.vy = 0; this.air = 0; this.sync();
+  }
   get speed() { return Math.hypot(this.vel.x, this.vel.z); }
   /** cap не даёт мелким ударам сложиться в непрерывную тряску. */
   shake(a, cap = 1) { if (this.trauma < cap) this.trauma = Math.min(cap, this.trauma + a); }

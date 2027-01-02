@@ -26,6 +26,8 @@ const F = new THREE.Frustum(), M = new THREE.Matrix4(), PL = new Float64Array(24
 const bin = new Uint8Array(MOST * 2), head = new Int32Array(BINS + 1), ord = new Int32Array(MOST * 2), from = new Int32Array(MOST * 2), till = new Int32Array(MOST * 2), full = new Int32Array(MOST * 2);
 
 /** Мельче этого (радиус на расстояние) кусок на экране не виден: для глаза, для отражения в луже. */
+/** Дальность отрисовки: far — докуда видны предметы, lod — докуда подробные модели, обе во сколько раз от обычной. */
+export const REACH = { far: 1, lod: 1 };
 export const TINY = { eye: 0.0017, mirror: 0.012, shadow: 0.075 };
 /** Где сейчас глаз: мебели в комнатах тень нужна только рядом с ним. */
 export const EYE = new THREE.Vector3(); EYE.zoom = 1; // zoom — во сколько раз прицел приближает
@@ -110,7 +112,7 @@ class Page extends THREE.BatchedMesh {
     if (this.stale) this.join();
     M.multiplyMatrices(cam.projectionMatrix, cam.matrixWorldInverse); F.setFromProjectionMatrix(M, cam.coordinateSystem, cam.reversedDepth);
     for (let i = 0; i < 6; i++) { const p = F.planes[i]; PL[i * 4] = p.normal.x; PL[i * 4 + 1] = p.normal.y; PL[i * 4 + 2] = p.normal.z; PL[i * 4 + 3] = p.constant; }
-    const e = cam.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14], fx = -e[8], fy = -e[9], fz = -e[10], flat = cam.isOrthographicCamera, tiny = cam.userData.mirror ? TINY.mirror : TINY.eye, short = cam.userData.mirror ? 0.3 : 1;
+    const e = cam.matrixWorld.elements, cx = e[12], cy = e[13], cz = e[14], fx = -e[8], fy = -e[9], fz = -e[10], flat = cam.isOrthographicCamera, mir = cam.userData.mirror, tiny = (mir ? TINY.mirror : TINY.eye) / Math.min(4, REACH.far), short = (mir ? 0.3 : 1) * REACH.far;
     const { see, rad, list, ball, kind } = this, zoom = Math.min(1, 1.73 / cam.projectionMatrix.elements[5]), S = this._multiDrawStarts, C = this._multiDrawCounts; let n = 0, m = 0; head.fill(0);
     if (kind === 1 && (flat || cam.userData.mirror)) { this._multiDrawCount = 0; return; }
     if (!this.base) { // рабочая страница: куски по порядку в буфере; уложенную рисуем от ближних клеток к дальним
@@ -118,7 +120,7 @@ class Page extends THREE.BatchedMesh {
       for (let u = 0; u < this.N; u++) {
         const i = list[u], o = i * 4, x = ball[o], y = ball[o + 1], z = ball[o + 2], r = ball[o + 3]; if (flat && r < TINY.shadow) continue;
         let out = false; for (let p = 0; p < 24; p += 4) if (PL[p] * x + PL[p + 1] * y + PL[p + 2] * z + PL[p + 3] < -r) { out = true; break; } if (out) continue;
-        const dx = x - cx, dy = y - cy, dz = z - cz; if (!flat) { const d = Math.sqrt(dx * dx + dy * dy + dz * dz); if (r < d * tiny || d > see[i] * short || kind === 1 && d * zoom - r >= FINE || kind === 2 && short === 1 && d * zoom - r < FINE) continue; }
+        const dx = x - cx, dy = y - cy, dz = z - cz; if (!flat) { const d = Math.sqrt(dx * dx + dy * dy + dz * dz); if (r < d * tiny || d > see[i] * short || kind === 1 && d * zoom - r >= FINE || kind === 2 && !mir && d * zoom - r < FINE) continue; }
         from[n] = this.from[i]; till[n] = from[n] + this.len[i]; const b = bin[n] = Math.max(0, Math.min(BINS - 1, ((dx * fx + dy * fy + dz * fz) * near) | 0)); head[b + 1]++; n++;
       }
       for (let b = 0; b < BINS; b++) head[b + 1] += head[b]; for (let k = 0; k < n; k++) ord[head[bin[k]]++] = k;

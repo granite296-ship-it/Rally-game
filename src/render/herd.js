@@ -2,6 +2,7 @@
 // дальше — простая, совсем далеко — ничего. Список пересобирается, когда камера заметно сдвинулась или повернулась.
 
 import * as THREE from 'three';
+import { REACH } from './batch.js';
 
 const V = { x: 1e9, z: 0, fx: 1, fz: 0, c: 0, s: 1, all: true, safe: 30, zoom: 1, pitch: 0, fov: 0 }, D = new THREE.Vector3(), ALL = new Set();
 
@@ -36,9 +37,9 @@ export class Herd {
     const A = this.array, L = this.levels, { r, far, n } = this, { x, z, fx, fz, c, s, all, safe, zoom } = V; for (const l of L) l.k = 0;
     if (!this.off) for (let i = 0; i < n; i++) {
       const o = i * 16; if (A[o + 5] === 0 && A[o] === 0) continue;
-      const dx = A[o + 12] - x, dz = A[o + 14] - z, d = Math.sqrt(dx * dx + dz * dz), e = d * zoom; if (e > far) continue;
+      const dx = A[o + 12] - x, dz = A[o + 14] - z, d = Math.sqrt(dx * dx + dz * dz), e = d * zoom; if (e > far * REACH.far) continue;
       if (d > safe + r && !all && Math.abs(dx * fz - dz * fx) * c - (dx * fx + dz * fz) * s > r + 1.5) continue; // не в кадре и тени сюда не бросает
-      let q = 0; while (e * Herd.haste > L[q].to && q < L.length - 1) q++;
+      let q = 0; while (e * Herd.haste > L[q].to * REACH.lod && q < L.length - 1) q++;
       const l = L[q], k = l.k++; if (l.ids[k] !== i) { l.ids[k] = i; l.new = true; }
     }
     for (const l of L) {

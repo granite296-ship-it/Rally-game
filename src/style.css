@@ -197,3 +197,13 @@ body.touch #perf { top: calc(60px + var(--st)); left: calc(12px + var(--sl)); }
 /* артудар в инвентаре */
 .arty { display: grid; grid-template-columns: 1fr 1fr; gap: 0 22px; margin-bottom: 8px; } .arty .row { min-height: 50px; } .arty .row.wide { grid-template-columns: auto 1fr; gap: 4px 14px; padding: 6px 0; } .arty .row.wide .opts span { min-height: 42px; font-size: 17px; padding: 0 8px; } .arty .row.range { grid-template-columns: minmax(0, 1fr) minmax(90px, 170px) 58px; }
 @media (max-width: 860px) { .arty { grid-template-columns: 1fr; } .arty .row.wide { grid-template-columns: 1fr; } }
+
+/* ---------- карта */
+#mini { position: fixed; z-index: 2; left: calc(16px + var(--sl)); top: calc(14px + var(--st)); width: 148px; height: 148px; border: 2px solid rgba(241, 236, 224, .55); cursor: pointer; touch-action: none; }
+body.touch #mini { left: calc(10px + var(--sl)); top: calc(58px + var(--st)); width: 104px; height: 104px; opacity: .9; }
+body.mini #perf { left: calc(180px + var(--sl)); } body.touch.mini #perf { left: calc(124px + var(--sl)); }
+#atlas { position: fixed; inset: 0; z-index: 3; display: flex; flex-direction: column; padding: var(--st) var(--sr) var(--sb) var(--sl); background: rgba(18, 17, 14, .94); } #atlas[hidden], #mini[hidden] { display: none; }
+#atlas header { flex: none; display: flex; align-items: center; gap: 6px; padding: 4px 16px; } #atlas h2 { margin: 0; font-size: 22px; } #atlas header span { flex: 1; padding-left: 10px; color: var(--dim); font-size: 16px; line-height: 1.1; }
+#atlas header button { min-width: 46px; min-height: 42px; padding: 2px 14px 4px; background: var(--fill); } #atlas #atlasClose { background: var(--accent); color: #fff; font-weight: 700; }
+#atlasMap { flex: 1; min-height: 0; width: 100%; touch-action: none; cursor: crosshair; }
+@media (max-width: 560px) { body.touch #mini { top: calc(112px + var(--st)); } #atlas header { flex-wrap: wrap; } #atlas header span { order: 9; flex-basis: 100%; padding: 0 0 6px; } #atlas h2 { flex: 1; } }

@@ -272,9 +272,9 @@ export class DestructionWorld {
    */
   bake() {
     for (const k of this.clusters) if (k.frozen && !k.hung && !k.dirtyMesh && this.time - k.iced > 9) { const t = k.body.translation(); k.spot = (Math.floor(t.x / 6) + 2048) * 4096 + Math.floor(t.z / 6) + 2048; this.clusters.delete(k); this.rest.add(k); let a = this.beds.get(k.spot); if (!a) this.beds.set(k.spot, a = new Set()); a.add(k); k.resting = true; }
-    while (this.rest.size && this.rest.size + this.ghosts.length > LIMITS.ghosts) { const k = this.rest.values().next().value; this.rise(k); k.building.destroy([...k.cells]); this.removeCluster(k); }
+    const room = Math.max(700, LIMITS.ghosts * 0.6); if (this.rest.size > room) for (const k of [...this.rest].sort((a, b) => a.vol - b.vol).slice(0, this.rest.size - room)) { this.rise(k); k.building.destroy([...k.cells]); this.removeCluster(k); } // места совсем нет — уходит самая мелочь
   }
-  rise(k) { if (!this.rest.delete(k)) return; const a = this.beds.get(k.spot); a.delete(k); if (!a.size) this.beds.delete(k.spot); k.resting = false; k.iced = this.time; this.clusters.add(k); this.hooks.stirred?.(k); }
+  rise(k) { if (!this.rest.delete(k)) return; k.look = k.still = 0; const a = this.beds.get(k.spot); a.delete(k); if (!a.size) this.beds.delete(k.spot); k.resting = false; k.iced = this.time; this.clusters.add(k); this.hooks.stirred?.(k); }
   /** Вернуть к жизни запечённое не дальше r от точки мира. */
   stir(w, r) {
     if (!this.rest.size) return; const i1 = Math.floor((w[0] + r) / 6), j1 = Math.floor((w[2] + r) / 6);
@@ -306,6 +306,7 @@ export class DestructionWorld {
   /** Остановить улёгшийся кусок и запомнить, на чём он лежит: пропадёт опора — упадёт. */
   freeze(k) {
     k.sup = this.supports([...k.cells].map((c) => c.collider), k.body.translation().y, (o) => o?.cluster === k);
+    const t = k.body.translation(), a = k.laid; k.still = a && Math.hypot(t.x - a.x, t.y - a.y, t.z - a.z) < 0.06 ? (k.still || 0) + 1 : 0; k.laid = t; if (k.still) k.look = this.time + 0.4 * 2 ** Math.min(5, k.still); // разбудили, а он лёг туда же: проверяем всё реже
     k.frozen = true; k.iced = this.time; k.slow = 0; k.body.setBodyType(this.R.RigidBodyType.Fixed, false); this.parked.add(k); this.settled(k);
   }
 
@@ -352,7 +353,7 @@ export class DestructionWorld {
     this.nextCheck = this.time + 0.25;
     let n = 0;
     for (const k of this.clusters) {
-      if (!k.frozen || !k.sup || n > 80) continue;
+      if (!k.frozen || !k.sup || n > 80 || this.time < (k.look || 0)) continue;
       if (k.sup.length ? k.sup.some((q) => !this.holds(q)) && !this.leans(k) : !this.ground(k.body.translation(), Math.cbrt(k.vol) + 0.6, k.body)) { this.wake(k); n++; }
     }
     // улёгшаяся мелочь: проверяем по кругу, чаще — пока вокруг что-то рушится
@@ -614,7 +615,7 @@ export class DestructionWorld {
   /** Дом тряхнуло. force 0..1 — насколько он после этого готов складываться: граната только дырявит, бомба роняет этажи. */
   jolt(b, force) { if (b.small) force = Math.min(force, 0.45); /* низкие дома волна валит сама, см. topple: огрызки стен потом стоят */ b.frail = clamp(Math.max(force, b.frail * 0.75 + force * 0.3), 0, 1); b.round = 0; b.shook = this.time; }
   /** Во сколько раз шов должен быть перегружен, чтобы порваться. Каменный дом держится сводом над дырой: он либо рушится сразу, либо стоит. */
-  grit(b) { return Math.min(5, 3.3 - 1.9 * b.frail - 0.6 * Math.max(0, b.frail - 0.7) / 0.3 + 0.35 * Math.max(0, Math.max(b.round, (this.time - (b.shook ?? this.time)) * 2.2) - 3 - 5 * b.frail - 6 * Math.max(0, b.frail - 0.7) / 0.3)); } // после тяжёлой ракеты полуобваленные этажи на обломке стены не висят: вес тянет их вниз
+  grit(b) { const late = Math.max(0, this.time - (b.shook ?? this.time) - 11); return (1 + 0.7 * late) * Math.min(5, 3.3 - 1.9 * b.frail - 0.6 * Math.max(0, b.frail - 0.7) / 0.3 + 0.35 * Math.max(0, Math.max(b.round, (this.time - (b.shook ?? this.time)) * 2.2) - 3 - 5 * b.frail - 6 * Math.max(0, b.frail - 0.7) / 0.3)); } // после тяжёлой ракеты полуобваленные этажи на обломке стены не висят: вес тянет их вниз
 
   /** Разделить тело на связные части, если оно распалось. */
   resplit(k, { fresh = false, ...opt } = {}) { // fresh — куска стало меньше: у остатка другие масса и центр, заводим его заново
@@ -1212,7 +1213,7 @@ outside(b, el, P) {
     this.time += dt; this.doors.step(dt);
     let awake = 0; const crowd = clamp(this.stats.awake / LIMITS.awake - 0.8, 0, 1.8); // чем теснее, тем раньше мелочь укладывается спать
     for (const k of this.clusters) {
-      if (k.frozen || k.body.isSleeping()) continue;
+      if (k.frozen) continue; if (k.body.isSleeping()) { if (!k.hung && this.time - (k.up ??= this.time) > 3) this.freeze(k); continue; }
       awake++;
       let v = k.body.linvel(); const p = k.prev;
       const dx = v.x - p.x, dy = v.y - p.y + gravity * dt, dz = v.z - p.z;

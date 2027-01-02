@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { elementMesh } from '../destruction/geometry.js';
-import { CAST, toBufferGeometry } from './batch.js';
+import { REACH, CAST, toBufferGeometry } from './batch.js';
 import { makeBuildingMaterial } from './BuildingView.js';
 import { softSun } from './sun.js';
 import { SHATTER } from './glass.js';
@@ -104,8 +104,8 @@ class Stand {
   constructor(near, far, win, broke, dark) { Object.assign(this, { near, far, win, broke, dark, on: true, own: true, hurt: false, mine: true }); this.look(0); }
   /** d — метров до камеры. */
   look(d) {
-    const q = d > FAR, mine = !(this.crowd && q && !this.hurt); if (this.crowd && (mine || !this.on) !== this.gone) { this.gone = mine || !this.on; if (this.gone) this.crowd.hide(this.i); else this.crowd.set(this.i, this.near.matrixWorld); }
-    this.near.visible = this.on && !q; this.far.visible = this.on && q && mine; this.win.visible = this.on && mine; this.dark.visible = this.own && d < DARK;
+    const q = d > FAR * REACH.lod, mine = !(this.crowd && q && !this.hurt); if (this.crowd && (mine || !this.on) !== this.gone) { this.gone = mine || !this.on; if (this.gone) this.crowd.hide(this.i); else this.crowd.set(this.i, this.near.matrixWorld); }
+    this.near.visible = this.on && !q; this.far.visible = this.on && q && mine; this.win.visible = this.on && mine; this.dark.visible = this.own && d < DARK * Math.min(2, REACH.lod);
   }
   /** Чья тень: оболочки или настоящего дома. */
   shade(own) { this.own = own; if (!own) this.dark.visible = false; }

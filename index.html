@@ -28,6 +28,13 @@
   <button type="button" data-key="I" id="bagBtn"><svg viewBox="0 0 120 40" aria-hidden="true"><path d="M30 13h60v24H30zM48 13V5h24v8h-5v-3H53v3zM54 21h12v6H54z"/></svg><span>Инвентарь</span></button>
 </div>
 
+<canvas id="mini" aria-label="Миникарта, открыть карту" role="button" hidden></canvas>
+
+<section id="atlas" aria-label="Карта" hidden>
+  <header><h2>Карта</h2><span>Нажми на место, и окажешься там</span><button id="atlasOut" type="button" aria-label="Дальше">−</button><button id="atlasIn" type="button" aria-label="Ближе">+</button><button id="atlasMe" type="button">Где я</button><button id="atlasClose" type="button">Закрыть</button></header>
+  <canvas id="atlasMap"></canvas>
+</section>
+
 <section id="bag" aria-label="Инвентарь" hidden>
   <header><h2>Инвентарь</h2><button id="bagFuse" type="button"></button><button id="bagClose" type="button">Закрыть</button></header>
   <div id="bagBody"><div id="bagSlots" role="group" aria-label="Быстрые ячейки"></div><div id="bagList"></div></div>
@@ -97,6 +104,7 @@
       <div><dt>Заряд</dt><dd>огонь бросает, он прилипает к стене; кнопка «Подрыв» рвёт все по очереди</dd></div>
       <div><dt>Прицел</dt><dd>оптика или мушка, нажать ещё раз, чтобы убрать</dd></div>
       <div><dt>Справа вверху</dt><dd>«Время» замедляет всё вокруг, «Фонарик» светит, «Полёт» поднимает в воздух, «Заново» отстраивает дома, «Затушить» гасит весь огонь на карте</dd></div>
+      <div><dt>Миникарта</dt><dd>нажми на неё, откроется карта района; нажми на место, и окажешься там</dd></div>
       <div><dt>Стрелки</dt><dd>прыжок и присед, в полёте вверх и вниз</dd></div>
       <div><dt>Наклон</dt><dd>точная наводка телефоном, включается в настройках управления</dd></div>
     </dl>
@@ -105,6 +113,7 @@
       <div><dt>ЛКМ</dt><dd>выстрел; автомат и пулемёт бьют очередью, пока держишь</dd></div>
       <div><dt>ЛКМ с дроном</dt><dd>запуск; W газ, S тормоз, мышь поворачивает, ЛКМ ещё раз взрывает</dd></div>
       <div><dt>1–4, колесо</dt><dd>быстрые ячейки</dd></div>
+      <div><dt>M</dt><dd>карта: нажми на место, и окажешься там</dd></div>
       <div><dt>I или Tab</dt><dd>инвентарь: всё оружие, выбранное ложится в ячейку</dd></div>
       <div><dt>ЛКМ с лазером</dt><dd>бомба, ракета или самолёт прилетит через несколько секунд, отойди подальше</dd></div>
       <div><dt>Заряд, затем E</dt><dd>заряд прилипает к стене; E рвёт все по очереди</dd></div>

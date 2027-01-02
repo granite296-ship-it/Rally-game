@@ -40,6 +40,8 @@ const MORNING = { sky: 'morning', az: [0.70, 0.58], el: 13, sun: [1, 0.72, 0.47]
 const DARK = { sky: 'dark', az: [0.40, 0.60], el: 40, sun: [0.6, 0.72, 1], k: 0.012, lum: 0.0042, tint: [0.82, 0.92, 1.18], disc: 0, mix: 0.3, expo: 2.1, light: 0.02, lamp: 1 };
 
 /** Состояние мира. season: 0 осень, 1 лето, 2 зима. time: 0 ясно, 1 закат, 2 ночь, 3 пасмурно, 4 туман, 5 утро, 6 глухая ночь. */
+/** Дальность отрисовки сдвигает и дымку: далёкое или видно, или уже растаяло в воздухе. */
+export const VIEW = { fog: 1 };
 export const MOOD = { season: 0, time: 0, expo: 1, light: 1, lamp: 0, mist: 0.0034, air: 1 }; // mist — густота воздуха, air — то же без поправки на размер карты
 /** Дымка теплеет к солнцу: во сколько раз она ярче в его сторону и от него. */
 export const FOG_TO = { value: new THREE.Vector3(1, 1, 1) }, FOG_OFF = { value: new THREE.Vector3(1, 1, 1) };
@@ -47,7 +49,7 @@ export const FOG_TO = { value: new THREE.Vector3(1, 1, 1) }, FOG_OFF = { value: 
 export function setMood(season, time) {
   const m = { expo: 1, light: 1, lamp: 0, mist: 0.0029, mix: 0.6, ...[DAY[season], DUSK, NIGHT, GREY, MIST, MORNING, DARK][time], season, time }, S = SKY[m.sky], a = (m.el * Math.PI) / 180, l = Math.hypot(...m.az);
   if ((time === 1 || time === 2) && season === 2) { m.light *= 1.3; m.lum *= 1.15; }
-  m.air = m.mist; if (time !== 4) m.mist *= MAP.haze || 1; // на большой карте воздух прозрачнее, иначе дальних домов не видно
+  m.air = m.mist; if (time !== 4) m.mist *= MAP.haze || 1; m.mist0 = m.mist; m.mist *= VIEW.fog; // на большой карте воздух прозрачнее, иначе дальних домов не видно
   const at = (c) => c.map((v, i) => v * m.tint[i] * m.lum), lo = at(S.hor);
   Object.assign(MOOD, m, { mean: at(S.mean), high: S.el }); SUN_DIR.set((m.az[0] / l) * Math.cos(a), Math.sin(a), (m.az[1] / l) * Math.cos(a)); SUN_COLOR.setRGB(...m.sun); FOG_COLOR.setRGB(...lo);
   FOG_TO.value.set(...S.toS.map((v, i) => 1 + (v / S.hor[i] - 1) * m.mix)); FOG_OFF.value.set(...S.off.map((v, i) => 1 + (v / S.hor[i] - 1) * m.mix));

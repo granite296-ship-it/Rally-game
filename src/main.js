@@ -10,7 +10,7 @@ import { createSky, bakeSky, fitSun } from './render/sky.js';
 import { Glow } from './render/light.js';
 import { Rays } from './render/rays.js';
 import { Torch } from './player/torch.js';
-import { MOOD, setMood, SUN_COLOR, LAMP } from './render/mood.js';
+import { MOOD, VIEW, setMood, SUN_COLOR, LAMP } from './render/mood.js';
 import { RELIEF } from './render/relief.js';
 import { HITS } from './render/pocks.js';
 import { BLAST, TNT, plume, scaled, scorch, surge } from './blast.js';
@@ -28,6 +28,7 @@ import { DestructionWorld } from './destruction/DestructionWorld.js';
 import { Player } from './player/Player.js';
 import { INDEX, slots } from './arsenal.js';
 import { Inventory } from './ui/inventory.js';
+import { Chart } from './ui/map.js';
 import { RPG7 } from './player/rpg7.js';
 import { Fire } from './fire.js';
 import { Volumes } from './render/volumes.js';
@@ -35,11 +36,11 @@ import { L } from './world/layers.js';
 import { Audio } from './audio.js';
 import { Hud } from './hud.js';
 import { Mirror } from './render/mirror.js';
-import { EYE, flush } from './render/batch.js';
+import { EYE, REACH, flush } from './render/batch.js';
 import { Menu } from './ui/menu.js';
 import { Touch } from './ui/touch.js';
 import { BOUGHS } from './world/copse.js';
-import { Settings, SHADOW, SMOKE, DEBRIS, LITTER, DUST, LINGER, TALLS, GRASS, TEX, REFLECT, isTouch, alive } from './settings.js';
+import { Settings, SHADOW, SMOKE, DEBRIS, LITTER, DUST, LINGER, TALLS, VIEWS, GRASS, TEX, REFLECT, isTouch, alive } from './settings.js';
 import { LIMITS } from './destruction/DestructionWorld.js';
 import { SolveHost } from './destruction/SolveHost.js';
 import { clamp, lerp } from './core/math.js';
@@ -147,6 +148,11 @@ class Game {
 
   /** Потушить всё на карте: пламя гаснет, дым отрывается и расходится, обугленное остаётся как есть. */
   douse() { const n = this.fire.douse(); this.vol.hush(); this.hud.hint(n ? 'Пожар потушен' : 'Ничего не горит'); }
+  /** Перенести игрока: на крышу, если нажали на дом, иначе на землю. */
+  warp(x, z) {
+    const [hx, hz] = MAP.half, P = this.player; x = clamp(x, -hx, hx); z = clamp(z, -hz, hz); const T = this.env.copse.byHandle, h = this.world.castRay(new RAPIER.Ray({ x, y: 140, z }, { x: 0, y: -1, z: 0 }), 150, true, undefined, undefined, P.collider, undefined, (c) => !T.has(c.handle) && !this.env.cars.byHandle.has(c.handle)), g = this.env.height(x, z);
+    P.put(x, h ? Math.max(g, 140 - h.timeOfImpact) : g, z, this.world, RAPIER); this.city.update?.(1, false); this.hud.hint('Ты на месте');
+  }
   async rebuild() {
     if (this.busy) return;
     this.busy = true;
@@ -156,7 +162,7 @@ class Game {
     this.env.reset();
     await this.build(); this.settle();
     say('');
-    this.player.reset();
+    { const P = this.player; P.put(P.pos.x, P.pos.y, P.pos.z, this.world, RAPIER); } this.chart?.stale(); // остаёшься там, где нажал
     this.busy = false;
     this.hud.hint('Дома отстроены');
   }
@@ -529,7 +535,10 @@ class Game {
     }
     // инвентарь: время стоит, пока выбираешь
     this.openBag = () => { if (!this.playing || this.bag) return; this.bag = true; this.fireHeld = this.fireTap = false; this.edge.x = this.edge.y = 0; P.keys.clear(); this.hud.show(false); this.touch?.show(false); this.inventory.show(true); if (document.pointerLockElement) document.exitPointerLock(); };
-    this.closeBag = (back = true) => { if (!this.bag) return; this.bag = false; this.inventory.show(false); if (!back) return; this.hud.show(true); if (this.touch) this.touch.show(true); else lock(); };
+    this.closeBag = (back = true) => { if (!this.bag) return; this.bag = false; this.inventory.show(false); if (this.atlas) { this.atlas = false; this.chart.show(false); } if (!back) return; this.hud.show(true); if (this.touch) this.touch.show(true); else lock(); };
+    this.openMap = () => { if (!this.playing || this.bag) return; this.bag = this.atlas = true; this.fireHeld = this.fireTap = false; this.edge.x = this.edge.y = 0; P.keys.clear(); this.hud.show(false); this.touch?.show(false); this.chart.show(true); if (document.pointerLockElement) document.exitPointerLock(); };
+    this.chart = new Chart({ env: this.env, D: () => this.D, player: () => P, close: () => this.closeBag(), go: (x, z) => { this.warp(x, z); this.closeBag(); } });
+    $('mini').addEventListener('pointerup', (e) => { e.preventDefault(); this.openMap(); });
     this.inventory = new Inventory({ settings: this.settings, onClose: () => this.closeBag(), row: (it) => this.menu.row(it) });
     this.start = () => {
       if (this.playing || $('play').disabled) return;
@@ -556,6 +565,7 @@ class Game {
       if (e.code === 'F3') { e.preventDefault(); this.settings.set('perf', !this.settings.v.perf); return; }
       if (!this.playing) { if (e.code === 'Escape' && !e.repeat) this.menu.view('main'); return; }
       if (e.code === 'KeyI' || e.code === 'Tab') { e.preventDefault(); if (!e.repeat) { if (this.bag) this.closeBag(); else this.openBag(); } return; }
+      if (e.code === 'KeyM') { if (!e.repeat) { if (this.atlas) this.closeBag(); else this.openMap(); } return; }
       if (this.bag) { if (e.code === 'Escape') this.closeBag(); return; }
       if (['Space', 'ArrowUp', 'ArrowDown', 'Tab'].includes(e.code)) e.preventDefault();
       P.keys.add(e.code);
@@ -619,6 +629,8 @@ class Game {
     if (has('grass') && this.grassLvl !== v.grass) {
       this.grassLvl = v.grass; this.env.setGrass(GRASS[v.grass]);
     }
+    if (has('view')) { const k = VIEWS[v.view] ?? 1, all = k === Infinity; REACH.far = all ? 40 : k; REACH.lod = clamp(k ** 0.6, 0.5, 2.5); VIEW.fog = all ? 0.06 : k ** -0.85; MOOD.mist = MOOD.mist0 * VIEW.fog; this.scene.fog.density = MOOD.mist; this.camera.far = k > 1.5 ? 3200 : 1200; this.camera.updateProjectionMatrix(); this.env.copse.touch?.(); }
+    if (has('mini')) document.body.classList.toggle('mini', v.mini);
     if (has('smoke')) { this.fx.setLevel(SMOKE[v.smoke]); this.vol.setLevel(v.smoke); } if (has('vfx')) this.vol.setFlat(!v.vfx); this.vol.shady = !!v.shade;
     if (has('litter')) { this.rubble.setLimit(LITTER[v.litter].bits); this.shards.setLimit(LITTER[v.litter].glass); LIMITS.ghosts = LITTER[v.litter].lumps; this.env.copse.keep = BOUGHS[v.litter]; }
     this.fx.dustK = DUST[v.dust]; if (has('linger')) this.vol.setLinger(LINGER[v.linger]); this.vol.tall = TALLS[v.tall] ?? 1; this.power = v.power / 100;
@@ -755,6 +767,7 @@ class Game {
     if (first || (this.tick + 1) % 2 === 0) this.mirror.render(this.renderer, this.scene, cam); // отражению хватает половины кадров
     this.post.render(dt, this.time + performance.now() * 0.001);
     this.hud.update({ tool: rpg.tool, range: this.strike.range, charges: this.charges.count, ready: rpg.status, load: rpg.refilling, left: rpg.weapon.gun && rpg.weapon.gun.mag > 1 ? rpg.left : 0, sight: rpg.weapon.gun ? rpg.weapon.gun.sight || 'iron' : rpg.tool, aim: this.drone.on ? 0 : rpg.aim, slow: this.slow, fly: P.fly, perf: this.hud.perf && this.perfText() });
+    if (this.tick % 5 === 0 || first) this.chart?.tick(this.playing && !this.bag && !this.drone.on && !!this.settings.v.mini);
     this.touch?.sync({ aim: !!this.aimHeld, torch: this.torch.on, slow: this.slow, fly: P.fly, crouch: P.keys.has('KeyC'), charges: this.charges.count });
   }
 

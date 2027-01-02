@@ -32,6 +32,7 @@ export const LITTER = [[3e3, 300, 500], [8e3, 700, 1200], [2e4, 1500, 2600], [4e
 export const DUST = [0.06, 0.3, 0.7, 1.3];
 export const TALLS = [0.3, 0.5, 0.75, 1, 1.5, 2, 3, 4]; // во сколько раз выше обычного поднимается дым
 export const LINGER = [10, 20, 30, 60, 120, 180, 300, 600, 900, 1200, 1800, 2700, 3600]; // сколько секунд дымится место удара
+export const VIEWS = [0.4, 0.6, 0.8, 1, 1.5, 2, 3, 5, Infinity]; // во сколько раз дальше обычного рисуется мир
 export const GRASS = [0, 12000, 28000, 80000];
 export const TEX = [256, 512, 1024];
 export const REFLECT = [0, 0.35, 0.65];
@@ -95,11 +96,13 @@ export const SCHEMA = [
     { k: 'tall', label: 'Высота дыма', hint: '×1 — по массе взрывчатки, как в жизни: ФАБ-250 метров на 260, ФАБ-3000 на километр. Чем выше, тем дольше дым набирает высоту', type: 'range', min: 0, max: TALLS.length - 1, step: 1, fmt: (v) => `×${String(TALLS[v]).replace('.', ',')}` },
     { k: 'debris', label: 'Обломки в движении', hint: 'Сколько кусков честно падает и сталкивается', type: 'seg', opts: LVL },
     { k: 'litter', label: 'Мусор на земле', hint: 'Сколько осколков остаётся навсегда. Когда место кончается, редеют самые плотные кучи', type: 'range', min: 0, max: 5, step: 1, fmt: (v) => ['3 тыс.', '8 тыс.', '20 тыс.', '40 тыс.', '80 тыс.', 'без лимита'][v] },
+    { k: 'view', label: 'Дальность отрисовки', hint: 'Как далеко видно дома, деревья, машины и мелочи. Без лимита дымки почти нет и видно до горизонта, но видеочипу в разы тяжелее', type: 'range', min: 0, max: VIEWS.length - 1, step: 1, fmt: (v) => (VIEWS[v] === Infinity ? 'без лимита' : `×${`${VIEWS[v]}`.replace('.', ',')}`) },
     { k: 'grass', label: 'Трава', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редкая' }, { v: 2, t: 'Густая' }, { v: 3, t: 'Ультра' }] },
     { k: 'smaa', label: 'Сглаживание', type: 'switch' },
     { k: 'bloom', label: 'Свечение огня и солнца', type: 'switch' },
     { k: 'film', label: 'Зерно и виньетка', type: 'switch' },
     { k: 'bright', label: 'Яркость', type: 'range', min: 60, max: 160, step: 5, fmt: pct },
+    { k: 'mini', label: 'Миникарта', hint: 'Нажми на неё — откроется большая карта, нажми на карту — окажешься там', type: 'switch' },
     { k: 'perf', label: 'Счётчик кадров', type: 'switch' },
   ] },
   { id: 'cam', title: 'Камера', items: [
@@ -131,7 +134,7 @@ export const SCHEMA = [
 const COMMON = {
   autoRes: 60, bright: 100, fov: isTouch ? 62 : 70, shake: 100, perf: false,
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
-  vol: 85, amb: 60, siren: false, crackle: false, dust: 1, linger: 1, tall: 3,
+  vol: 85, amb: 60, siren: false, crackle: false, dust: 1, linger: 1, tall: 3, view: 3, mini: true,
   artS: 0, artN: 8, artR: 9, artT: 0.5,
   slots: KIT, slot: 0, fuse: 1, daze: true, season: 0, time: 0, lit: 2, fall: true,
   power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, creep: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
