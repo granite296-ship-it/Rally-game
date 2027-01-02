@@ -2,10 +2,10 @@
 
 import { rated } from './blast.js';
 
-const p = (d) => `<path d="${d}"/>`, line = (d, w = 2.2) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round"/>`, r = (x, y, w, h) => p(`M${x} ${y}h${w}v${h}h-${w}z`);
+export const p = (d) => `<path d="${d}"/>`, line = (d, w = 2.2) => `<path d="${d}" fill="none" stroke="currentColor" stroke-width="${w}" stroke-linecap="round"/>`, r = (x, y, w, h) => p(`M${x} ${y}h${w}v${h}h-${w}z`);
 
 /** Ствол сбоку, дуло слева. b — где начинается ствол, s — приклад, m — магазин, o — оптика. */
-function gun({ b = 4, th = 2.4, sup = 0, fore = [26, 46], box = [44, 78], s = 'fix', m = 'horn', mx = 58, o = '', bip = 0, brake = 0, drum = 0 }) {
+export function gun({ b = 4, th = 2.4, sup = 0, fore = [26, 46], box = [44, 78], s = 'fix', m = 'horn', mx = 58, o = '', bip = 0, brake = 0, drum = 0 }) {
   let d = r(b, 19 - th / 2, box[0] - b, th) + r(box[0], 13, box[1] - box[0], 9) + r(fore[0], 15, fore[1] - fore[0], 7);
   if (sup) d += r(b, 16, sup, 6); if (brake) d += r(b, 15, 7, 8); else if (!sup) d += r(b + 2, 12, 2, 6);
   d += p(`M${box[1] - 9} 22h7l5 13h-7z`);
@@ -15,18 +15,18 @@ function gun({ b = 4, th = 2.4, sup = 0, fore = [26, 46], box = [44, 78], s = 'f
   return d;
 }
 /** Труба на плече. */
-const tube = ({ h = 9, a = 6, b = 112, bell = 0, cone = 0, grip = 46, box = 0 }) => r(a, 20 - h / 2, b - a, h) + (cone ? p(`M${a - 2} 20l12-${cone}h12l6 3v${2 * cone - 6}l-6 3h-12z`) : '') + (bell ? p(`M${b - 4} ${20 - h / 2}l8-${bell}v${h + 2 * bell}l-8-${bell}z`) : '') + p(`M${grip} ${20 + h / 2}h6l2 11h-7z`) + (box ? r(grip - 22, 20 - h / 2 - 8, 15, 8) : '');
+export const tube = ({ h = 9, a = 6, b = 112, bell = 0, cone = 0, grip = 46, box = 0 }) => r(a, 20 - h / 2, b - a, h) + (cone ? p(`M${a - 2} 20l12-${cone}h12l6 3v${2 * cone - 6}l-6 3h-12z`) : '') + (bell ? p(`M${b - 4} ${20 - h / 2}l8-${bell}v${h + 2 * bell}l-8-${bell}z`) : '') + p(`M${grip} ${20 + h / 2}h6l2 11h-7z`) + (box ? r(grip - 22, 20 - h / 2 - 8, 15, 8) : '');
 /** Ракета или бомба в полёте: нос слева. w — крылья [x, вынос, хорда], f — хвост, n — длина носа. */
-const fly = ({ h = 9, a = 4, b = 112, n = 14, w = null, f = [96, 10, 13], under = 0 }) => p(`M${a} 20C${a + n * 0.4} ${20 - h / 2} ${a + n * 0.7} ${20 - h / 2} ${a + n} ${20 - h / 2}H${b}v${h}H${a + n}C${a + n * 0.7} ${20 + h / 2} ${a + n * 0.4} ${20 + h / 2} ${a} 20z`) + (w ? p(`M${w[0]} 20l${w[1] * 0.9}-${w[1]}h${w[2] * 0.6}l-${w[1] * 0.35} ${w[1]} ${w[1] * 0.35} ${w[1]}h-${w[2] * 0.6}z`) : '') + (f ? p(`M${f[0]} ${20 - h / 2}l${f[2] * 0.6}-${f[1]}h${f[2] * 0.6}v${2 * f[1] + h}h-${f[2] * 0.6}l-${f[2] * 0.6}-${f[1]}z`) : '') + (under ? r(under, 20 + h / 2, 18, 3) : '');
+export const fly = ({ h = 9, a = 4, b = 112, n = 14, w = null, f = [96, 10, 13], under = 0 }) => p(`M${a} 20C${a + n * 0.4} ${20 - h / 2} ${a + n * 0.7} ${20 - h / 2} ${a + n} ${20 - h / 2}H${b}v${h}H${a + n}C${a + n * 0.7} ${20 + h / 2} ${a + n * 0.4} ${20 + h / 2} ${a} 20z`) + (w ? p(`M${w[0]} 20l${w[1] * 0.9}-${w[1]}h${w[2] * 0.6}l-${w[1] * 0.35} ${w[1]} ${w[1] * 0.35} ${w[1]}h-${w[2] * 0.6}z`) : '') + (f ? p(`M${f[0]} ${20 - h / 2}l${f[2] * 0.6}-${f[1]}h${f[2] * 0.6}v${2 * f[1] + h}h-${f[2] * 0.6}l-${f[2] * 0.6}-${f[1]}z`) : '') + (under ? r(under, 20 + h / 2, 18, 3) : '');
 const egg = (k = 0) => p('M48 12c8-6 18-6 24 0 8 6 8 16 0 22-6 6-18 6-24 0-8-6-8-16 0-22z') + r(54, 1, 12, 8) + line('M66 4c10 0 14 6 12 16') + (k ? line('M46 22h28') : '');
 
 // bomb(kg, ...) — авиабомба, rocket(...) — крылатая или баллистическая; kg — масса взрывчатки или боевой части
-const B = (id, name, kind, kg, far, drop, icon) => ({ id, group: 'bomb', name, kind, hand: 'laser', far, drop: { kg, way: 'steep', v: 215, eta: 4.6, size: 1, scale: 1, fuse: 'set', blast: rated(kg), ...drop }, icon });
-const R = (id, name, kind, kg, far, drop, icon) => ({ id, group: 'fly', name, kind, hand: 'laser', far, drop: { kg, size: 1, scale: 1, fuse: 'set', blast: rated(kg), ...drop }, icon });
-const low = { way: 'cruise', eta: 7, motor: true, low: 90, v: 235 }, hyper = { way: 'ballistic', eta: 4 };
-const G = (id, name, kind, hold, g, icon) => ({ id, group: 'gun', name, kind, hand: 'gun', hold, gun: { kick: 0.01, reload: 2.4, spread: 0.01, dmg: 1, mag: 30, rpm: 600, snd: 'rifle', zoom: 40, ...g }, icon });
-const T = (id, name, kind, hold, g, icon) => ({ id, group: 'rpg', name, kind, hand: 'gun', hold, gun: { rpm: 60, mag: 1, reload: 3, spread: 0.004, kick: 0.045, snd: 'launch', zoom: 30, v0: 110, k: 1, shot: id, ...g }, icon });
-const A = (id, name, kind, far, eta, arty, icon) => ({ id, group: 'art', name, kind, hand: 'laser', far, drop: { way: 'arty', eta, arty }, icon });
+export const B = (id, name, kind, kg, far, drop, icon) => ({ id, group: 'bomb', name, kind, hand: 'laser', far, drop: { kg, way: 'steep', v: 215, eta: 4.6, size: 1, scale: 1, fuse: 'set', blast: rated(kg), ...drop }, icon });
+export const R = (id, name, kind, kg, far, drop, icon) => ({ id, group: 'fly', name, kind, hand: 'laser', far, drop: { kg, size: 1, scale: 1, fuse: 'set', blast: rated(kg), ...drop }, icon });
+export const low = { way: 'cruise', eta: 7, motor: true, low: 90, v: 235 }, hyper = { way: 'ballistic', eta: 4 };
+export const G = (id, name, kind, hold, g, icon) => ({ id, group: 'gun', name, kind, hand: 'gun', hold, gun: { kick: 0.01, reload: 2.4, spread: 0.01, dmg: 1, mag: 30, rpm: 600, snd: 'rifle', zoom: 40, ...g }, icon });
+export const T = (id, name, kind, hold, g, icon) => ({ id, group: 'rpg', name, kind, hand: 'gun', hold, gun: { rpm: 60, mag: 1, reload: 3, spread: 0.004, kick: 0.045, snd: 'launch', zoom: 30, v0: 110, k: 1, shot: id, ...g }, icon });
+export const A = (id, name, kind, far, eta, arty, icon) => ({ id, group: 'art', name, kind, hand: 'laser', far, drop: { way: 'arty', eta, arty }, icon });
 const H = (id, name, kind, hand, icon, o = {}) => ({ id, group: 'hand', name, kind, hand, hold: id, icon, ...o });
 
 export const MORE = [

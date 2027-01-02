@@ -13,6 +13,7 @@ import { Torch } from './player/torch.js';
 import { MOOD, VIEW, setMood, SUN_COLOR, LAMP } from './render/mood.js';
 import { RELIEF } from './render/relief.js';
 import { BURNS, HITS } from './render/pocks.js';
+import { JOLT } from './depot.js';
 import { BLAST, TNT, plume, scaled, scorch, surge } from './blast.js';
 import { Shards } from './render/glass.js';
 import { Herd } from './render/herd.js';
@@ -378,8 +379,8 @@ class Game {
   boom(h) {
     if (this.war.landed(h)) return; const { p, dir, n, round } = h, D = this.D, V3 = THREE.Vector3; this.cause(h.by || round);
     const car = h.collider && this.env.cars.byHandle.get(h.collider.handle), cell = h.collider && D.byCollider.get(h.collider.handle);
-    const hull = h.collider && this.city.poke(h.collider.handle, 800), light = ['heat', 'rpg26', 'at4', 'rkg3'].includes(round);
-    const jet = { heat: 1, tandem: 1.25, metis: 1.5, jav: 1.45, rpg26: 0.9, at4: 0.95, rpg29: 1.35, rpg28: 1.7, nlaw: 1.3, stugna: 1.55, rkg3: 0.8 }[round], fog = { tbg: 1, shmel: 1.35, kornet: 1.56 }[round], k = this.power ** 0.42 * (jet || fog || 1);
+    const hull = h.collider && this.city.poke(h.collider.handle, 800), J = JOLT[round], light = J?.light || ['heat', 'rpg26', 'at4', 'rkg3'].includes(round);
+    const jet = { heat: 1, tandem: 1.25, metis: 1.5, jav: 1.45, rpg26: 0.9, at4: 0.95, rpg29: 1.35, rpg28: 1.7, nlaw: 1.3, stugna: 1.55, rkg3: 0.8 }[round] ?? J?.jet, fog = { tbg: 1, shmel: 1.35, kornet: 1.56 }[round] ?? J?.fog, k = this.power ** 0.42 * (jet || fog || 1);
     if (jet) {
       // струя пробивает всё по прямой, поджигая то, что за преградой
       const P = [p.x, p.y, p.z], d = [dir.x, dir.y, dir.z], path = D.pierce(P, d, { R: 0.3 * Math.min(1.5, k), reach: 14 * k, layers: Math.round(4 + 3 * this.power) });
@@ -410,6 +411,10 @@ class Game {
       D.after(0.26, () => { this.fx.fireball(q.x, q.y, q.z, 1.05 * k); this.detonate(q, dir, n, 'tbg', { size: fog }); if (car) { car.tank = Math.min(car.tank, rr(0.1, 1.2)); this.fire.car(car, 1); } });
       return;
     }
+    if (J?.act === 'screen') { this.audio.impact([p.x, p.y, p.z], 30000, 'metal'); this.guns.screen(p); return; }
+    if (J?.act === 'spill') { this.fx.fireball(p.x + n.x * 0.5, p.y + n.y * 0.5 + 0.2, p.z + n.z * 0.5, 0.6); this.audio.explosion([p.x, p.y, p.z], 0.4); this.guns.spill(p.clone().addScaledVector(new V3(n.x, n.y, n.z), 0.1), [n.x, n.y, n.z]); for (let i = 0; i < 9; i++) { const a = R1() * 6.283, s = rr(2, 6); this.guns.gobs.push({ p: p.clone().add(new V3(n.x * 0.4, n.y * 0.4 + 0.2, n.z * 0.4)), v: new V3(Math.cos(a) * s + n.x * 4, rr(1, 5), Math.sin(a) * s + n.z * 4), t: 0 }); } return; }
+    if (J?.act === 'hop' && n.y > 0.5) { this.fx.sparks(p.x, p.y, p.z, 16, { dir: [0, 1, 0], speed: 6 }); this.audio.impact([p.x, p.y, p.z], 9000, 'concrete'); const q = p.clone(); q.y += 2.1; D.after(0.22, () => this.detonate(q, new V3(0, -1, 0), { x: 0, y: 1, z: 0 }, J.blast, { hit: false, size: J.size })); return; } // подпрыгнула и рванула над землёй
+    if (J?.blast) { this.detonate(p, dir, n, J.blast, { hit: !!h.collider && !!(cell || hull), size: J.size }); if (car && R1() < 0.8) { car.tank = Math.min(car.tank, rr(3, 9)); this.fire.car(car, 0.4); } return; }
     this.detonate(p, dir, n, { carl: 'he84', ags30: 'vog', m32: 'vog' }[round] || (BLAST[round] ? round : 'frag'), { hit: !!h.collider && !!(cell || hull) });
     if (car && R1() < 0.75) { car.tank = Math.min(car.tank, rr(3, 10)); this.fire.car(car, 0.4); }
   }

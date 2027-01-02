@@ -8,8 +8,9 @@
 //   far   сколько метров советуем отойти
 
 import { MORE } from './armory.js';
+import { DEPOT, ROUNDS7 } from './depot.js';
 
-export const GROUPS = [['gun', 'Стрелковое'], ['rpg', 'Гранатомёты и ПТРК'], ['hand', 'Гранаты и заряды'], ['art', 'Артиллерия и РСЗО'], ['bomb', 'Бомбы'], ['fly', 'Ракеты, дроны и авиация'], ['tool', 'Инструменты']];
+export const GROUPS = [['gun', 'Стрелковое'], ['pg', 'Выстрелы к РПГ-7'], ['rpg', 'Гранатомёты и ПТРК'], ['hand', 'Гранаты и заряды'], ['art', 'Артиллерия и РСЗО'], ['bomb', 'Бомбы'], ['fly', 'Ракеты, дроны и авиация'], ['tool', 'Инструменты']];
 // Чем можно стрелять из пушек и установок
 export const SHELLS = ['фугас', 'кассета', 'зажигат.', 'дым'];
 
@@ -30,10 +31,10 @@ const BASE = [
   { id: 'osv', group: 'gun', name: 'ОСВ-96', kind: '12,7 мм, бьёт сквозь бетон', hand: 'gun', hold: 'osv', gun: { rpm: 75, mag: 5, reload: 3.4, spread: 0.012, dmg: 16, pierce: 4, kick: 0.060, snd: 'sniper', rate: 0.72, loud: 1.5, zoom: 6.5, sight: 'pso' }, icon: at(1, p('M0 15h10v2h32v-3h40l4 3h32v12h-8l-4-6H84l-3 9h-8l3-9H62v9H52v-9H42v-3H10v2H0z') + p('M50 5h28v6H50zM60 11h5v3h-5z') + line('M34 21l-8 13M38 21l5 13')) },
   { id: 'saiga', group: 'gun', name: 'Сайга-12', kind: 'картечь, выносит двери и мебель', hand: 'gun', hold: 'saiga', gun: { rpm: 260, mag: 8, reload: 2.4, spread: 0.012, pellets: 9, fan: 0.034, dmg: 0.9, kick: 0.038, snd: 'shotgun', zoom: 45 }, icon: at(1, p('M4 17h26l3-3h36l6 2h4l2 3 33-4v13l-30-5-4 1-3 8h-8l3-9h-7v13H52V23H33l-3-2H4z')) },
 
-  { id: 'frag', group: 'rpg', name: 'ОГ-7В', kind: 'ломает стены', v0: 120, vmax: 265, icon: at(1, p('M2 20l6-4h8l4-2.500h36L62 16h37l14-6h5l-5 10 5 10h-5L99 24H62l-6 2.500H20L16 24H8z')) },
-  { id: 'heat', group: 'rpg', name: 'ПГ-7ВЛ', kind: 'прошивает насквозь, жжёт машины', v0: 112, vmax: 295, icon: at(1, p('M2 20l9-3h6l20-7h15l12 6h35l14-6h5l-5 10 5 10h-5L99 24H64l-12 6H37L17 23h-6z')) },
-  { id: 'tbg', group: 'rpg', name: 'ТБГ-7В', kind: 'объёмный взрыв внутри комнаты', v0: 90, vmax: 205, icon: at(1, p('M2 20l8-3h5l9-6.500h42L74 16h25l14-6h5l-5 10 5 10h-5L99 24H74l-8 5.500H24L15 23h-5z')) },
-  { id: 'tandem', group: 'rpg', name: 'ПГ-7ВР', kind: 'тандем: пробил и рванул внутри', v0: 100, vmax: 200, icon: at(1, p('M2 20l7-2h7l2-3h10l16-8h16l12 7h27l14-6h5l-5 10 5 10h-5L99 26H72l-12 7H44l-16-8H18l-2-3H9z')) },
+  { id: 'frag', group: 'pg', name: 'ОГ-7В', kind: 'ломает стены', v0: 120, vmax: 265, icon: at(1, p('M2 20l6-4h8l4-2.500h36L62 16h37l14-6h5l-5 10 5 10h-5L99 24H62l-6 2.500H20L16 24H8z')) },
+  { id: 'heat', group: 'pg', name: 'ПГ-7ВЛ', kind: 'прошивает насквозь, жжёт машины', v0: 112, vmax: 295, icon: at(1, p('M2 20l9-3h6l20-7h15l12 6h35l14-6h5l-5 10 5 10h-5L99 24H64l-12 6H37L17 23h-6z')) },
+  { id: 'tbg', group: 'pg', name: 'ТБГ-7В', kind: 'объёмный взрыв внутри комнаты', v0: 90, vmax: 205, icon: at(1, p('M2 20l8-3h5l9-6.500h42L74 16h25l14-6h5l-5 10 5 10h-5L99 24H74l-8 5.500H24L15 23h-5z')) },
+  { id: 'tandem', group: 'pg', name: 'ПГ-7ВР', kind: 'тандем: пробил и рванул внутри', v0: 100, vmax: 200, icon: at(1, p('M2 20l7-2h7l2-3h10l16-8h16l12 7h27l14-6h5l-5 10 5 10h-5L99 26H72l-12 7H44l-16-8H18l-2-3H9z')) },
   { id: 'rg6', group: 'rpg', name: 'РГ-6', kind: 'револьвер на шесть гранат 40 мм', hand: 'gun', hold: 'rg6', gun: { rpm: 170, mag: 6, reload: 3.8, spread: 0.006, kick: 0.035, snd: 'thump', zoom: 40, shot: 'vog', v0: 76, k: 1 }, icon: at(1, p('M4 14h28v-4h30v4h8v3l36-3v4l6-3v14h-6l-36-7-3 10h-8l3-10H32v-4H4z') + p('M14 20h6l2 11h-7z')) },
   { id: 'shmel', group: 'rpg', name: 'РПО-А «Шмель»', kind: 'реактивный огнемёт, выжигает этаж', hand: 'gun', hold: 'shmel', gun: { rpm: 60, mag: 1, reload: 2.8, spread: 0.005, kick: 0.05, snd: 'launch', zoom: 32, shot: 'shmel', v0: 125, k: 1.35 }, icon: at(1, p('M4 13h3v14H4zM9 14h102v12H9zM113 13h3v14h-3z') + p('M38 26h6l2 10h-7zM54 26h6l2 10h-7z')) },
   { id: 'metis', group: 'rpg', name: '«Метис-М»', kind: 'летит туда, куда смотришь', hand: 'gun', hold: 'metis', gun: { rpm: 60, mag: 1, reload: 3.2, spread: 0, kick: 0.04, snd: 'launch', zoom: 14, sight: 'pgo', shot: 'metis', v0: 70, vmax: 170, guide: 'look', k: 1.5 }, icon: at(1, p('M4 10h5v14H4zM10 11h94v12H10zM105 10h5v14h-5z') + p('M52 23h22v8H52z') + line('M56 31L44 39M70 31l12 8M63 31v8')) },
@@ -74,7 +75,7 @@ const BASE = [
   { id: 'molotov', group: 'hand', name: 'Бутылка с огнём', kind: 'поджигает всё, куда разольётся', hand: 'toss', hold: 'molotov', icon: at(1, p('M36 12h34c5 0 7 3 10 5h16v7H80c-3 2-5 5-10 5H36c-3 0-4-2-4-4v-9c0-2 1-4 4-4z') + line('M97 20c6-6 9 4 14-4')) },
   { id: 'charge', group: 'hand', name: 'Заряд', kind: 'прилипает, рвётся по кнопке', hand: 'charge', icon: p('M26 15h10v16H26zM40 15h40v16H40zM84 15h10v16H84zM54 9h12v4H54z') + line('M70 11l5-8') },
 ];
-export const ARSENAL = [...BASE, ...MORE];
+export const ARSENAL = [...BASE, ...ROUNDS7, ...MORE, ...DEPOT];
 export const INDEX = Object.fromEntries(ARSENAL.map((a, i) => [a.id, i]));
 export const SLOTS = 4, KIT = 'ak74,frag,msta,fab500';
 /** Строка из настроек — в список из четырёх разных id; битое заменяем набором по умолчанию. */

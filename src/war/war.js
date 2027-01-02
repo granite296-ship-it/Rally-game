@@ -1,5 +1,6 @@
 // Техника в игре: поставить, сесть, прицелиться, выстрелить, подбить. Как она движется — в drive.js, как выглядит — в model.js.
 
+import { JOLT } from '../depot.js';
 import * as THREE from 'three';
 import { clamp, lerp } from '../core/math.js';
 import { load } from './model.js';
@@ -25,7 +26,7 @@ const ARMS = {
 const MAIN = new Set(['shell', 'dart', 'tube', 'canister']);
 export const FLEET = [['t90', 'Т-90М', 'танк, пушка 125 мм'], ['m1', 'M1A2 SEPv3', 'танк «Абрамс», пушка 120 мм'], ['ka52', 'Ка-52', '«Аллигатор», соосные винты'], ['ah64', 'AH-64E', '«Апач» с радаром над винтом']];
 /** Сколько прочности снимает: у танков лоб крепкий, корма и крыша слабые. */
-const BITE = { heat: 0.34, tandem: 0.5, metis: 0.62, jav: 0.9, rpg26: 0.28, at4: 0.3, rpg29: 0.6, rpg28: 0.75, nlaw: 0.8, stugna: 0.72, kornet: 0.6, rkg3: 0.4, fpv: 0.4, tbg: 0.16, shmel: 0.2, dart: 0.8 };
+const BITE = { heat: 0.34, tandem: 0.5, metis: 0.62, jav: 0.9, rpg26: 0.28, at4: 0.3, rpg29: 0.6, rpg28: 0.75, nlaw: 0.8, stugna: 0.72, kornet: 0.6, rkg3: 0.4, fpv: 0.4, tbg: 0.16, shmel: 0.2, dart: 0.8, ...Object.fromEntries(Object.entries(JOLT).map(([k, v]) => [k, v.war])) };
 
 export class War {
   constructor(game) {
@@ -103,12 +104,12 @@ export class War {
   canister(p, d) { const { g } = this, v = this.w; for (let i = 0; i < 46; i++) { const a = R1() * 6.283, s = R1() ** 0.5 * 0.075; v.set(Math.cos(a), Math.sin(a), 0).cross(d).normalize().multiplyScalar(s); const q = d.clone().add(v).normalize(); g.guns.bullet(p, p, q, PELLET, i % 6 === 0); } }
   /** Дымовые гранаты веером, завеса висит секунд двадцать. */
   smoke(u) {
-    const { g } = this, base = u.yaw + (u.aimYaw || 0); g.audio.launch([u.pos.x, u.pos.y + 2, u.pos.z], 0.6); for (let i = 0; i < 9; i++) { const a = base + (i - 4) * 0.34, p = u.at([1, 2.4, 0], new V()); for (let k = 0; k < 6; k++) g.fx.add(p.x, p.y, p.z, Math.cos(a) * (18 + k), 7 + k * 0.4, -Math.sin(a) * (18 + k), { life: 0.7, s0: 0.1, s1: 0.5, c: [0.7, 0.7, 0.7], a: 0.4, t: k < 2 ? 1 : 0, cool: 5, drag: 0.4, lift: -4 });
+    const { g } = this, base = u.yaw + (u.aimYaw || 0); g.audio.launch(u.pos, 0.6); for (let i = 0; i < 9; i++) { const a = base + (i - 4) * 0.34, p = u.at([1, 2.4, 0], new V()); for (let k = 0; k < 6; k++) g.fx.add(p.x, p.y, p.z, Math.cos(a) * (18 + k), 7 + k * 0.4, -Math.sin(a) * (18 + k), { life: 0.7, s0: 0.1, s1: 0.5, c: [0.7, 0.7, 0.7], a: 0.4, t: k < 2 ? 1 : 0, cool: 5, drag: 0.4, lift: -4 });
       this.jobs.push({ t: 0.75 + i * 0.03, fn: () => { const x = p.x + Math.cos(a) * 14, z = p.z - Math.sin(a) * 14, y = g.env.height(x, z); g.fx.sparks(x, y + 2.5, z, 26, { speed: 8, temp: 1.2, life: 0.6 }); for (let k = 0; k < 13; k++) { const b = R1() * 6.283, s = rr(0.5, 4.5), w = rr(0.68, 0.8); g.fx.add(x, y + rr(0.3, 2.4), z, Math.cos(b) * s, rr(-0.2, 1.1), Math.sin(b) * s, { wait: k * 0.22, life: rr(14, 24), s0: 0.6, s1: rr(3.6, 6), c: [w, w, w * 1.01], a: 0.5, drag: 1.1, lift: 0.05, swirl: 0.7 }); } } }); }
   }
   /** Тепловые ловушки: горящие шашки вниз и в стороны. */
   flare(u) {
-    const { g } = this; for (let i = 0; i < 16; i++) this.jobs.push({ t: (i >> 1) * 0.16, fn: () => { const s = i % 2 ? 1 : -1, p = u.at([-2.5, 1.6, s * 0.9], new V()), v = new V(-u.fwd.x * 6 + u.right.x * s * rr(9, 14) + u.vel.x, rr(-1, 4), -u.fwd.z * 6 + u.right.z * s * rr(9, 14) + u.vel.z); g.audio.launch([p.x, p.y, p.z], 0.25); for (let k = 0; k < 26; k++) this.jobs.push({ t: k * 0.09, fn: () => { const t = k * 0.09, x = p.x + v.x * t * 0.9, y = p.y + v.y * t - 3.6 * t * t, z = p.z + v.z * t * 0.9; if (y < g.env.height(x, z)) return; g.fx.add(x, y, z, v.x * 0.4, -2, v.z * 0.4, { life: 0.22, s0: 0.5, s1: 0.25, c: [0.9, 0.8, 0.6], a: 1, t: 2, cool: 1.5, drag: 1 }); g.fx.add(x, y, z, rr(-0.5, 0.5), rr(-0.4, 0.6), rr(-0.5, 0.5), { life: rr(2, 4.5), s0: 0.25, s1: rr(1, 2), c: [0.78, 0.78, 0.76], a: 0.3, drag: 1, lift: 0.2, swirl: 0.6 }); if (k % 5 === 0) this.flash(p.clone().set(x, y, z), 260); } }); } });
+    const { g } = this; for (let i = 0; i < 16; i++) this.jobs.push({ t: (i >> 1) * 0.16, fn: () => { const s = i % 2 ? 1 : -1, p = u.at([-2.5, 1.6, s * 0.9], new V()), v = new V(-u.fwd.x * 6 + u.right.x * s * rr(9, 14) + u.vel.x, rr(-1, 4), -u.fwd.z * 6 + u.right.z * s * rr(9, 14) + u.vel.z); g.audio.launch(p, 0.25); for (let k = 0; k < 26; k++) this.jobs.push({ t: k * 0.09, fn: () => { const t = k * 0.09, x = p.x + v.x * t * 0.9, y = p.y + v.y * t - 3.6 * t * t, z = p.z + v.z * t * 0.9; if (y < g.env.height(x, z)) return; g.fx.add(x, y, z, v.x * 0.4, -2, v.z * 0.4, { life: 0.22, s0: 0.5, s1: 0.25, c: [0.9, 0.8, 0.6], a: 1, t: 2, cool: 1.5, drag: 1 }); g.fx.add(x, y, z, rr(-0.5, 0.5), rr(-0.4, 0.6), rr(-0.5, 0.5), { life: rr(2, 4.5), s0: 0.25, s1: rr(1, 2), c: [0.78, 0.78, 0.76], a: 0.3, drag: 1, lift: 0.2, swirl: 0.6 }); if (k % 5 === 0) this.flash(p.clone().set(x, y, z), 260); } }); } });
   }
   flash(p, k) { const { g } = this; g.flash.position.copy(p); g.flash.intensity = Math.max(g.flash.intensity, k); g.flashK = 26; }
   puff(p, d, k) { const { g } = this; for (let i = Math.round(2 + k); i > 0; i--) g.fx.add(p.x, p.y, p.z, d.x * rr(1, 9) * k ** 0.5 + rr(-0.6, 0.6), d.y * rr(1, 9) * k ** 0.5 + rr(-0.3, 0.8), d.z * rr(1, 9) * k ** 0.5 + rr(-0.6, 0.6), { life: rr(0.4, 1.1), s0: 0.06 * k ** 0.4, s1: rr(0.3, 0.7) * k ** 0.5, c: [0.58, 0.57, 0.55], a: 0.24, t: i < 2 ? 1 : 0, cool: 22, drag: 5, lift: 0.3 }); }
@@ -149,21 +150,24 @@ export class War {
       const { p, dir, n } = h, c = h.collider && g.D.byCollider.get(h.collider.handle); g.cause('heat'); if (T) this.struck(T, 'he', p, dir); let q = p.clone();
       if (c?.el && c.el.t < 0.5 && !c.cluster) { g.D.pierce([p.x, p.y, p.z], [dir.x, dir.y, dir.z], { R: 0.36, reach: 0.8, layers: 1 }); q.addScaledVector(dir, c.el.t / Math.max(0.35, Math.abs(dir.x * n.x + dir.y * n.y + dir.z * n.z)) + 0.55); } // взрыватель с замедлением: рвётся уже внутри
       g.detonate(q, dir, n, 'shell', { hit: !!c, size: 0.92 }); return true; }
-    if (!T) return false; this.struck(T, h.round, h.p, h.dir); const jet = BITE[h.round] && h.round !== 'tbg' && h.round !== 'shmel'; if (!jet) return false; g.detonate(h.p, h.dir, h.n, 'heat', { hit: false }); g.fx.sparks(h.p.x, h.p.y, h.p.z, 70, { dir: [h.n.x, h.n.y, h.n.z], speed: 20, temp: 1.3, size: 0.022, life: 0.9 }); return true;
+    if (!T) return false; this.struck(T, h.round, h.p, h.dir); const jet = BITE[h.round] && h.round !== 'tbg' && h.round !== 'shmel' && (!JOLT[h.round] || JOLT[h.round].jet); if (!jet) return false; g.detonate(h.p, h.dir, h.n, 'heat', { hit: false }); g.fx.sparks(h.p.x, h.p.y, h.p.z, 70, { dir: [h.n.x, h.n.y, h.n.z], speed: 20, temp: 1.3, size: 0.022, life: 0.9 }); return true;
   }
   struck(T, round, p, d) {
-    let k = BITE[round] ?? 0.1; if (round === 'he') k = 0.3; if (T.K.info.heli) k = Math.max(0.5, k * 1.8); else { const a = T.local(p, this.v), side = d.dot(T.fwd), top = d.y < -0.7; k *= top ? 1.5 : side < -0.6 && a.x > 0 ? 0.55 : side > 0.5 ? 1.5 : 1.1; } this.g.audio.clang([p.x, p.y, p.z], 1); const kind = round === 'he' || round === 'tbg' || round === 'shmel' ? 'he' : round === 'dart' ? 'dart' : 'heat'; T.harm.strike(p, d, kind, clamp(k / (BITE[round] ?? 0.3), 0.5, 1.5)); this.hurt(T, k * (T.K.info.heli ? 0.8 : 0.62));
+    let k = BITE[round] ?? 0.1; if (round === 'he') k = 0.3; if (!k) return; const J = JOLT[round]; if (T.K.info.heli) k = Math.max(0.5, k * 1.8); else { const a = T.local(p, this.v), side = d.dot(T.fwd), top = d.y < -0.7; k *= top ? 1.5 : side < -0.6 && a.x > 0 ? 0.55 : side > 0.5 ? 1.5 : 1.1; } this.g.audio.clang([p.x, p.y, p.z], 1); const kind = round === 'he' || round === 'tbg' || round === 'shmel' || round === 'kornet' || (J && !J.jet) ? 'he' : round === 'dart' ? 'dart' : 'heat'; T.harm.strike(p, d, kind, clamp(k / (BITE[round] ?? 0.3), 0.5, 1.5)); this.hurt(T, k * (T.K.info.heli ? 0.8 : 0.62));
   }
   /** Взрыв рядом. */
   blast(p, kg) {
     for (const u of [...this.list]) { const c = this.v.copy(u.pos); c.y += 1.2; const d = Math.max(0, c.distanceTo(p) - 2.4), r = 5 * kg ** (1 / 3) * (u.K.info.heli ? 1.7 : 1); if (d > r || kg < 0.3) continue; const k = (1 - d / r) ** 2, W = k * clamp(kg / (u.K.info.heli ? 5 : 16), 0.05, 2); if (W > 0.05 && !(u.wrecking || u === this.from)) u.harm.wave(p, W); u.sent = null; this.hurt(u, k * (u.K.info.heli ? 1.6 : 1) * clamp(kg / (u.K.info.heli ? 9 : 22), 0.04, 2.2)); const M = u.rb.mass(), j = Math.min(9, 0.9 * kg ** 0.55 * k * (u.K.info.heli ? 4 : 1)); c.sub(p).normalize(); u.rb.applyImpulseAtPoint({ x: c.x * j * M, y: Math.abs(c.y) * j * M * 0.7 + j * M * 0.25, z: c.z * j * M }, { x: u.pos.x - c.x, y: u.pos.y + 0.6, z: u.pos.z - c.z }, true); }
   }
-  hurt(u, k) {
+  /** soft — покалечилась о стену или дерево: не взрывается, остаётся лежать разбитой. */
+  hurt(u, k, soft = false) {
     if (u.dead || k <= 0.001) return; u.hp -= k; if (u === this.me) this.g.hurt = Math.max(this.g.hurt || 0, Math.min(0.8, k * 1.4)); if (u.hp > 0) return; u.hp = 0; u.dead = true; u.deadAt = u.t; u.gas = u.turn = 0; const mine = u === this.me;
-    if (u.K.info.heli) { this.boomAt(u, 0.5); if (mine) this.g.hud.hint('Подбит! Падаем', 3); } else { this.wreck(u); } void mine;
+    if (u.K.info.heli) { u.soft = soft; if (!soft) this.boomAt(u, 0.5); if (mine) this.g.hud.hint(soft ? 'Вертолёт разбит' : 'Подбит! Падаем', 3); } else { this.wreck(u); } void mine;
   }
   boomAt(u, k) { const { g } = this, p = u.at([-1, 1.8, 0], new V()); g.fx.fireball(p.x, p.y, p.z, k); g.audio.explosion([p.x, p.y, p.z], 1); g.player.shake(0.4); }
 
+  /** Разбилась, но не сгорела: моторы дымят, экипаж вылезает. */
+  husk(u) { u.mute(); u.harm.smoke = 50; for (const k of ['engL', 'engR']) if (R1() < 0.7) u.harm.mods[k].hp = 0; if (u === this.me) { this.leave(true); this.g.hurt = 0.7; } }
   /** Сгорела: боекомплект рвёт, башню срывает, остов дымит. */
   wreck(u, wait = null) {
     const { g } = this, I = u.K.info, mine = u === this.me; u.dead = true; u.ash = 0; u.mute(); if (mine) { this.leave(true); g.hurt = 1; g.player.push(rr(-3, 3), 4, rr(-3, 3)); } g.cause('heat');
