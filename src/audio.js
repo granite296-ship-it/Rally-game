@@ -106,7 +106,7 @@ export class Audio {
   clang(p, k) { if (!this.ctx || !this.gate('clang', 0.06)) return; const { t, pan, att } = this.at(p); this.play('metal', t, { g: 0.95 * k * att, pan, rate: 0.8 + Math.random() * 0.3, wet: 0.35 }); }
   /** Удар обломка: вес слышен по высоте и по тому, глухо ли бухнуло. */
   impact(p, J, kind) {
-    if (!this.ctx || this.voices > 40 || !this.gate('imp', 0.045)) return; const { t, pan, att } = this.at(p), k = clamp(Math.log10(J / 60) / 3.4, 0, 1); if (k <= 0.05) return;
+    if (!this.ctx || !(J > 0) || this.voices > 40 || !this.gate('imp', 0.045)) return; const { t, pan, att } = this.at(p), k = clamp(Math.log10(J / 60) / 3.4, 0, 1); if (k <= 0.05) return;
     const g = (0.05 + 0.8 * k * k) * att * 1.3, own = { wood: 'wood', metal: 'metal', glass: 'glass' }[kind] || 'rock'; this.play(own, t, { g, rate: lerp(1.15, 0.75, k), pan }); if (k > 0.45) this.play('thud', t, { g: g * 1.1, rate: lerp(1, 0.7, k), pan });
   }
   crack(p, area) { if (!this.ctx || this.voices > 36 || !this.gate('cr', 0.08)) return; const { t, pan, att } = this.at(p), k = clamp(area / 0.8, 0.1, 1); this.play('rock', t, { g: 0.6 * att * k, rate: lerp(1.15, 0.75, k), pan, wet: 0.4 }); }

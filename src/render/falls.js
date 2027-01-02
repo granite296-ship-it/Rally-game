@@ -20,7 +20,7 @@ export class Falls {
     const L = this.list; if (!L.length || !(dt > 0)) return false; let n = 0;
     for (const f of L) {
       f.t += dt; if (f.sink) { f.sink += dt; f.w *= 0.9; f.vy = -f.big * 2.6; } else f.vy -= G * dt; const a = f.ang = (f.ang || 0) + f.w * dt; f.dx = (f.dx || 0) + f.vx * dt; f.dy = (f.dy || 0) + f.vy * dt; f.dz = (f.dz || 0) + f.vz * dt;
-      const y = f.y + f.dy; if (!f.sink) { const g = this.top(f.x + f.dx, f.z + f.dz); if (y < g + 0.25 + f.big * 0.35) { f.sink = 1e-3; f.vx = f.vz = 0; this.onLand({ p: [f.x + f.dx, g, f.z + f.dz], v: -f.vy, prop: f.prop, big: f.big, obj: f.obj }); } }
+      const y = f.y + f.dy; if (!f.sink) { const g = this.top(f.x + f.dx, f.z + f.dz); if (y < g + 0.25 + f.big * 0.35) { f.sink = 1e-3; f.vx = f.vz = 0; this.onLand({ p: [f.x + f.dx, g, f.z + f.dz], v: Math.max(0, -f.vy), prop: f.prop, big: f.big, obj: f.obj }); } }
       if (f.sink > 0.4 || f.t > 9 || f.view.gone) { if (!f.view.gone) f.view.batch.drop(f.h); continue; }
       L[n++] = f; M.makeTranslation(-f.x, -f.y, -f.z).multiply(f.base); T.compose(P.set(f.x + f.dx, y, f.z + f.dz), Q.setFromAxisAngle(AX.set(f.ax, f.ay, f.az), a), ONE); f.view.batch.matrix(f.h, T.multiply(M));
     }
