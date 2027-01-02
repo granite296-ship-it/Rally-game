@@ -97,7 +97,7 @@ class Game {
     this.rubble = new Rubble(this.scene, this.world, RAPIER, this.tex); this.rubble.cam = this.camera.position;
     this.rubble.floor = (x, z) => this.env.height(x, z); this.shards = new Shards({ scene: this.scene, world: this.world, R: RAPIER, floor: this.rubble.floor, sky: (x, y, z) => this.rubble.sky(x, y, z), time: this.env.time }); this.peels = new Peels({ scene: this.scene, world: this.world, R: RAPIER, tex: this.tex, rubble: this.rubble, time: this.env.time }); this.storm = 0; for (const o of [this.peels, this.rubble]) { o.soot = (x, y, z) => { let m = 0; if (this.city) for (const [, v] of this.city.at(x, z)) m = Math.max(m, v.volume.sootAt(x, y, z)); return m; }; o.sky = (x, y, z) => this.skyAt(x, y, z); } this.hold = 0; this.chores = [];
     this.flash = new THREE.PointLight(0xffa25a, 0, 70, 1.7); this.flashK = 16; this.scene.add(this.flash);
-    this.fire = new Fire({ scene: this.scene, fx: this.fx, vol: this.vol, world: this.world, R: RAPIER }); this.fire.rubble = this.rubble; this.fire.onPeel = (p) => this.peel(p, 1.3, 1); this.fire.onDraft = (p) => this.audio.launch(p, 0.9); this.leaks = []; this.edges = []; this.power = 1;
+    this.fire = new Fire({ scene: this.scene, fx: this.fx, vol: this.vol, world: this.world, R: RAPIER }); this.fire.rubble = this.rubble; this.fire.onPeel = (p) => this.peel(p, 1.3, 1); this.leaks = []; this.edges = []; this.power = 1;
     this.audio = new Audio();
     this.hud = new Hud(); this.rays = new Rays(this.fx); this.torch = new Torch(this); this.sun.shadow.autoUpdate = false; this.torch.on = MOOD.time === 2 || MOOD.time === 6;
     await this.build();
@@ -387,7 +387,7 @@ class Game {
     const earth = !B.bomb && n.y > 0.5 && p.y < 1 + this.env.height(p.x, p.z) && !this.env.inHouse(p.x, p.z), [sa, sc] = earth ? this.env.surface(p.x, p.z) : [0, 0], stony = sa > 90 || sc > 90;
     if (B.fx && id !== 'tbg' && id !== 'tank') { if (earth) this.fx.burst(p.x, p.y, p.z, 0.27 * B.fx * k, { hard: stony, snow: MOOD.season === 2 && !stony }); else this.fx.explosion(p.x + n.x * 0.15, p.y + n.y * 0.15, p.z + n.z * 0.15, dir.x * 0.6 - n.x * 0.5, dir.y * 0.6 - n.y * 0.5, dir.z * 0.6 - n.z * 0.5, B.fx * k, 0.8, [n.x, n.y, n.z]); }
     const o = scaled(B, k); o.born = D.time; // дома, которые проснутся от взрыва позже, догонят ту же волну
-    const aim = [dir.x, dir.y, dir.z], burst = (only) => { if (B.bomb) D.bomb(P, aim, o, only); else D.explode(P, aim, o, only); const force = Math.min(3, o.push ** 0.5); if (B.vent) D.vent(P, aim, B.vent * k * vent, force, only); if (B.wave) D.wave(P, aim, B.wave * k, force, only, B.bomb ? o.core : 0); }, burn = (b, v) => { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, !B.bomb ? 0.95 : id === 'odab' ? 0.8 : 0.5, 0], [B.scar * k * (B.bomb ? 1.35 : 1), B.bomb ? 0.5 : 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2), hide = !ch && v.volume.within(q); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m, hide)); };
+    const aim = [dir.x, dir.y, dir.z], burst = (only) => { if (B.bomb) D.bomb(P, aim, o, only); else D.explode(P, aim, o, only); const force = Math.min(3, o.push ** 0.5); if (B.vent) D.vent(P, aim, B.vent * k * vent, force, only); if (B.wave) D.wave(P, aim, B.wave * k, force, only, B.bomb ? o.core : 0, B.fog); }, burn = (b, v) => { const q = b.toRest(P); for (const [r, a, ch] of [[B.soot * k, !B.bomb ? 0.95 : id === 'odab' ? 0.8 : 0.5, 0], [B.scar * k * (B.bomb ? 1.35 : 1), B.bomb ? 0.5 : 0.72, 1]]) for (let i = 0, m = Math.ceil(r / 2.2), hide = !ch && v.volume.within(q); i < m; i++) this.chores.push(() => v.volume.burn(q, r, a, ch, i, m, hide)); };
     for (const [b, v] of this.city.near(P, B.soot * k + 1)) { burn(b, v);
       if (B.bomb || Math.abs(n.y) > 0.5 || B.soot < 1 || id === 'tbg' && !hit) continue; // пробоина в фасаде: чёрная гарь вокруг и языки копоти вверх по стене
       const q = b.toRest(P), r = B.soot * k; this.chores.push(() => { v.volume.burn(q, r * 1.15, 1, 1); for (let i = 1; i < 5; i++) v.volume.burn([q[0] + rr(-0.3, 0.3) * r, q[1] + i * 0.55 * r, q[2]], r * (0.95 - i * 0.13), 0.95 - i * 0.16, 0); }); }
@@ -404,7 +404,7 @@ class Game {
     const stir = () => this.heap.stir(p.x, p.z, 9 * Math.max(1, k)); stir(); for (const t of [1.1, 3, 7]) D.after(t, stir); if (p.y < 4) this.heap.dig(p.x, p.z, 1.1 * B.yard ** 0.6 * k, 0.6 * B.yard ** 0.6 * k); this.env.blast(p, B.yard * k, skip); this.chores.push(() => this.peel(P, B.scar * k * 0.9)); this.charges.shock(p, 1.3 * B.yard * k); this.after.blast(p, B.yard * k);
     Q.unsettle(p.x, p.y, p.z, 4.5 * k, 5 * k);
     this.audio.explosion(P, B.yard * k);
-    this.fire.blast(P, B.fireR * k, B.fire); if (hit && !B.bomb && B.yard > 0.5 && R1() < 0.35 + B.yard * 0.3) { const m = Math.abs(n.y) < 0.5 ? [-n.x, 0, -n.z] : aim; D.after(0.25, () => this.fire.lodge(P, m, B.yard * k)); } if (B.yard * k > 0.5 && this.env.inHouse(p.x, p.z)) D.after(0.09, () => this.chores.push(() => this.fire.spurt(P, B.yard * k, B.fire))), D.after(0.7, () => this.chores.push(() => this.fire.seep(P, B.bomb ? 2.4 * k : k)));
+    this.fire.blast(P, B.fireR * k, B.fire); if (B.bomb) this.fire.embers(P, (B.fog ? 11 : 6.5) * k, (2 + 12 * B.fire) * Math.min(1.6, k)); if (hit && !B.bomb && B.yard > 0.5 && R1() < 0.35 + B.yard * 0.3) { const m = Math.abs(n.y) < 0.5 ? [-n.x, 0, -n.z] : aim; D.after(0.25, () => this.fire.lodge(P, m, B.yard * k)); } if (B.yard * k > 0.5 && this.env.inHouse(p.x, p.z)) D.after(0.09, () => this.chores.push(() => this.fire.spurt(P, B.yard * k, B.fire))), D.after(0.7, () => this.chores.push(() => this.fire.seep(P, B.bomb ? 2.4 * k : k)));
     this.shock = { p: new THREE.Vector3(p.x, p.y, p.z), k: B.yard * k }; this.shockT = 0;
     this.flash.position.set(p.x + n.x * 0.6, p.y + n.y * 0.6 + 0.3, p.z + n.z * 0.6); this.flash.intensity = 900 * Math.min(8, B.yard * k); this.flashK = B.bomb ? 14 : 22;
     if (p.y < 1.8) this.env.mark(p.x, p.z, 3.1 * k * (id === 'heat' ? 0.6 : 1), 0, 0.9);
@@ -590,10 +590,10 @@ class Game {
     if (has('grass') && this.grassLvl !== v.grass) {
       this.grassLvl = v.grass; this.env.setGrass(GRASS[v.grass]);
     }
-    if (has('smoke')) this.fx.setLevel(SMOKE[v.smoke]);
+    if (has('smoke')) { this.fx.setLevel(SMOKE[v.smoke]); this.vol.setLevel(v.smoke); } if (has('vfx')) this.vol.setFlat(!v.vfx);
     if (has('litter')) { this.rubble.setLimit(LITTER[v.litter].bits); this.shards.setLimit(LITTER[v.litter].glass); LIMITS.ghosts = LITTER[v.litter].lumps; this.env.copse.keep = BOUGHS[v.litter]; }
     this.fx.dustK = DUST[v.dust]; if (has('linger')) this.vol.setLinger(LINGER[v.linger]); this.power = v.power / 100;
-    if (has('flames')) { this.fire.level = v.flames; if (!v.flames) this.fire.clear(); }
+    if (has('flames')) { this.fire.level = v.flames; if (!v.flames) this.fire.clear(); } this.fire.creep = v.creep;
     Object.assign(this.rpg.cfg, { power: v.power / 100, speed: v.rspeed / 100, reload: v.reload, spread: v.spread / 100, drop: v.drop, salvo: v.salvo, recoil: v.recoil / 100 });
     if (has('slots', 'slot')) { const ids = slots(v.slots), i = clamp(v.slot, 0, 3); this.rpg.select(INDEX[ids[i]], !this.playing); this.hud.slots(ids, i); }
     this.inventory?.sync();
@@ -611,7 +611,7 @@ class Game {
   relief() {
     const e = this.gov.ease, d = DEBRIS[this.settings.v.debris], k = [1, 0.7, 0.5, 0.35][e];
     LIMITS.awake = Math.round(d.awake * k); LIMITS.bodies = Math.round(d.bodies * [1, 0.9, 0.8, 0.7][e]); this.rubble.maxLive = Math.round(d.live * k);
-    this.fx.mult = this.fx.base * [1, 0.85, 0.7, 0.5][e]; this.fx.fill = this.fx.fill0 * [1, 0.85, 0.7, 0.55][e] * (this.gov.step > 2 ? 0.75 : 1); this.budget = [3, 2.4, 1.9, 1.4][e]; this.lag = [0, 0, 1, 2][e]; Herd.haste = [1, 1.15, 1.4, 1.8][e];
+    this.vol.load = [1, 0.8, 0.62, 0.45][Math.max(e, Math.min(3, Math.ceil(this.gov.step / 2)))]; this.fx.mult = this.fx.base * [1, 0.85, 0.7, 0.5][e]; this.fx.fill = this.fx.fill0 * [1, 0.85, 0.7, 0.55][e] * (this.gov.step > 2 ? 0.75 : 1); this.budget = [3, 2.4, 1.9, 1.4][e]; this.lag = [0, 0, 1, 2][e]; Herd.haste = [1, 1.15, 1.4, 1.8][e];
   }
 
   /** Плотность картинки внутри и на самом экране: внутренняя плавает, экранная постоянна. */

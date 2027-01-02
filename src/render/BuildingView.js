@@ -13,7 +13,7 @@ import { paneMaterial } from './glass.js';
 
 const PARS = /* glsl */`
 flat varying vec3 vTint; flat varying float vLayer; flat varying float vKind; flat varying float vChar;
-varying float vEdge; varying vec2 vTuv; varying vec3 vRest; varying vec3 vHome; varying vec3 vHn; varying vec3 vVisP; varying vec3 vWN; varying float vUp;
+varying float vEdge; varying vec2 vTuv; varying vec3 vRest; varying vec3 vHome; varying vec3 vHn; flat varying vec4 vSpot; varying vec3 vVisP; varying vec3 vWN; varying float vUp;
 `;
 const FPARS = /* glsl */`
 uniform mat4 uHome; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform vec2 uScale[20];
@@ -62,7 +62,13 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
           vVisP = position + normal*.3; vHome = (mm*vec4(position, 1.)).xyz; vHn = mat3(mm)*normal;
         #else
           vVisP = (uInvB * (mm * vec4(position,1.) + vec4(vWN*.3,0.))).xyz; vHome = vRest.x < -40. ? (mm*vec4(position, 1.)).xyz : (uHome*vec4(vRest, 1.)).xyz; vHn = vRest.x < -40. ? mat3(mm)*normal : mat3(uHome)*normal; // мебель помнит не место в доме, а где стоит сейчас
-        #endif`);
+        #endif
+        #ifdef SHELL
+          vec3 hp0 = mm[3].xyz;
+        #else
+          vec3 hp0 = uHome[3].xyz;
+        #endif
+        { vec3 an = abs(normal); float ax = vRest.x < -40. ? 3. : an.y > an.x && an.y > an.z ? 1. : an.x > an.z ? 0. : 2.; vSpot = vec4(mod(floor(hp0.xz + .5), 61.)*2.3, ax, step(0., normal.x + normal.y + normal.z)); }`);
     sh.fragmentShader = sh.fragmentShader
       .replace('#include <common>', `#include <common>\n${PARS}${FPARS}`)
       .replace('#include <color_fragment>', '')
@@ -72,6 +78,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         float mac = macro.g;                                        // крупная неоднородность ~0.55..0.8
         float fine = texture(uAlbedo, vec3(vTuv*1.7, 1.)).g;        // мелкий шум из текстуры скола
         vec2 dmg = vec2(texture(uSoot, (vRest + (normalize(vHn)*mat3(uHome))*.3 - uVolMin)*uSootInv).r, texture(uSoot, (vRest - uVolMin)*uSootInv).g); // копоть берём из воздуха перед стеной: сгоревшая комната не чернит фасад и соседей; сколы — с самой стены
+        vec2 pu = (vSpot.z > 2.5 ? vTuv : vSpot.z > 1.5 ? vRest.xy : vSpot.z > .5 ? vRest.xz : vRest.zy) + vSpot.xy + vSpot.w*23.7; // место на самом доме, а не на панели: одинаковые панели бьёт по-разному
         vec3 tint = vTint; float lip = 1., raw = 0., grime = 0.;
         bool inner = li >= 5 && li <= 8, outer = li == 2 || li == 3 || li == 0, wood = li == 12 || li == 9, skin = li == ${L.SHEET} || li == ${L.METAL}, cloth = li == ${L.FABRIC} || li == ${L.CARPET};
         vec3 hurt = uHitN > 0 ? struck(normalize(vHn), inner || wood || cloth ? uRoom : 1.) : vec3(0.); dmg.g = max(dmg.g, .55*smoothstep(12., 90., hurt.z)); // совсем рядом отделка отлетает пластами
@@ -79,7 +86,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         if (vKind > 3.4) { if (li != 3 && li != 4 && vEdge < .016 + .22*max(0., fine - .42)) { lay = 4.; li = 4; tint = vec3(.95,.88,.82); } } // под отбитой штукатуркой кладка
         else if (vKind > 2.5 && vEdge < .012 + .10*max(0., fine - .42)) { lay = 1.; li = 1; tint = vec3(1.); }
         else if ((dmg.g > .015 || hurt.z > .02) && li != 1 && li != 19) {
-          float q = skin || cloth || dmg.g < .015 ? -1. : chips(vTuv, inner ? min(dmg.g, .56) : dmg.g); float pk = pocks(vTuv, hurt + (skin || cloth ? dmg.g*vec3(0., 3., 22.) : vec3(0.))); q = max(q, pk); float fq = fwidth(q) + 1e-5;
+          float q = skin || cloth || dmg.g < .015 ? -1. : chips(pu, inner ? min(dmg.g, .56) : dmg.g); float pk = pocks(pu, hurt + (skin || cloth ? dmg.g*vec3(0., 3., 22.) : vec3(0.))); q = max(q, pk); float fq = fwidth(q) + 1e-5;
           raw = smoothstep(-fq, fq, q);
           if (raw > .0) {
             lip = mix(1., mix(.50, 1., smoothstep(0., .035, q)), raw);
@@ -89,7 +96,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
               else if (skin) { tint = q > .012 ? vec3(.07) : max(tint, vec3(.5))*1.5; raw = 0.; } // в металле рваная дыра с отогнутым блестящим краем
               else if (cloth) { tint *= q > .01 ? .12 : .4; raw = 0.; } // ткань прожжена
               else if (inner) { // под обоями штукатурка, под ней кирпич или бетон
-                float thick = .115 + .17*(n2(vTuv*2.1 + 3.)-.35) + .05*(fine-.5), deep = step(thick, q); grime = deep > .5 ? 1. : .5;
+                float thick = .115 + .17*(n2(pu*2.1 + 3.)-.35) + .05*(fine-.5), deep = step(thick, q); grime = deep > .5 ? 1. : .5;
                 if (deep > .5) { bool mason = uBrick > .5 && abs(vUp) < .7; lay = mason ? 4. : 1.; tint = mason ? vec3(.95,.88,.82) : vec3(1.); } /* потолок и в кирпичном доме бетонный */ else { lay = 0.; tint = vec3(1.10,1.04,.93); }
                 lip *= mix(.6, 1., smoothstep(.0, .012, abs(q - thick)));
               } else { lay = li == 3 || li == 4 ? 19. : li == 0 ? 1. : q < .06 ? 0. : 1.; tint = li == 3 || li == 4 ? mix(li == 3 ? vec3(2.3,2.1,1.9) : vec3(1.8,1.2,1.), vec3(.42,.38,.35), smoothstep(.006, .045, pk)) : vec3(1.); } // свежий излом кирпича светлый, в глубине тень
@@ -99,7 +106,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         }
         float soot = smoothstep(.10, .85, dmg.r*1.15 + (fine - .5)*.55*step(.02, dmg.r)), singe = 0., ash = 1., bare = 0.;
         if (soot > .0 && (li == 6 || li == 7)) { // обои сгорают: голая закопчённая штукатурка, на ней обугленные клочья, вокруг бурый ожог
-          float f = n2(vTuv*vec2(3.1, 1.2) + 9.)*.52 + n2(vTuv*vec2(11., 4.3) + 3.)*.30 + n2(vTuv*37.)*.18, q = min(soot*1.25, .88) - .20 - f, fq = fwidth(q) + 1e-5;
+          float f = n2(pu*vec2(3.1, 1.2) + 9.)*.52 + n2(pu*vec2(11., 4.3) + 3.)*.30 + n2(pu*37.)*.18, q = min(soot*1.25, .88) - .20 - f, fq = fwidth(q) + 1e-5;
           bare = smoothstep(-fq, fq, q); gPit = -bare*.009*smoothstep(0., .025, q);
           if (bare > .5) { lay = 0.; li = 0; raw = 1.; tint = vec3(1.06,.99,.88); lip = mix(.45, 1., smoothstep(0., .05, q)); }
           else singe = smoothstep(-.34, -.01, q);
@@ -122,8 +129,8 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         if (li == ${L.METAL}) ta.rgb = mix(vec3(.72,.71,.70), ta.rgb, .40 + .60*smoothstep(.66, .84, n2(vRest.xy*.9 + vRest.z*.7)*.8 + fine*.3)); // ржавчина пятнами кое-где, а не на каждом холодильнике
         vec3 col = ta.rgb; if (li != 1) col *= tint;
         if (grime > 0.) { // под отбитой штукатуркой грязно: кладка в старом растворе и серой пыли, черновой слой в потёках
-          float mud = n2(vTuv*3.3 + 1.)*.55 + n2(vTuv*11. + 5.)*.3 + n2(vTuv*41.)*.15, smear = smoothstep(.40, .58, mud);
-          col = grime > .75 ? mix(col*mix(.42, .7, mud), vec3(.27,.245,.215)*mix(.55, 1.15, n2(vTuv*23.)), .30 + .62*smear) : col*mix(.48, .92, smoothstep(.3, .7, mud))*vec3(1.,.96,.9); }
+          float mud = n2(pu*3.3 + 1.)*.55 + n2(pu*11. + 5.)*.3 + n2(pu*41.)*.15, smear = smoothstep(.40, .58, mud);
+          col = grime > .75 ? mix(col*mix(.42, .7, mud), vec3(.27,.245,.215)*mix(.55, 1.15, n2(pu*23.)), .30 + .62*smear) : col*mix(.48, .92, smoothstep(.3, .7, mud))*vec3(1.,.96,.9); }
         if (li == 1) { // в бетоне на изломе виден щебень: камешки 1–3 см разного цвета, часть выпала и оставила лунки
           vec2 gp = tp*38.; float gf = 1. - smoothstep(.25, .8, max(length(u0), length(u1))*38.);
           if (gf > 0.) { vec2 gi = floor(gp), gq = fract(gp); float d1 = 9., id = 0.; for (int y = -1; y <= 1; y++) for (int x = -1; x <= 1; x++) { vec2 o = vec2(x, y), c = gi + o; float h = h2(c); vec2 r = o + vec2(h, h2(c + 7.3))*.8 + .1 - gq; float d = dot(r, r)/(.10 + .30*h2(c + 3.1)); if (d < d1) { d1 = d; id = h; } }
@@ -154,7 +161,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
           col *= 1. - .88*k;
         }
         float ch = vChar*1.25 - (1. - vChar)*.35*fine*step(.01, vChar);
-        if (inner) ash = .93 - .34*smoothstep(.42, .72, n2(vTuv*1.15 + 5.)*.65 + n2(vTuv*4.9)*.35); // копоть лежит пятнами, кое-где выгорела до светлого
+        if (inner) ash = .93 - .34*smoothstep(.42, .72, n2(pu*1.15 + 5.)*.65 + n2(pu*4.9)*.35); // копоть лежит пятнами, кое-где выгорела до светлого
         else ash = .93;
         col = mix(col, col*vec3(.58,.40,.24), smoothstep(0., .45, singe)); col = mix(col, vec3(.020,.016,.013), smoothstep(.55, .95, singe)); // ожог и чёрная кайма
         soot = max(soot*ash, clamp(ch, 0., 1.)*.93);

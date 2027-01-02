@@ -36,10 +36,10 @@ export const TEX = [256, 512, 1024];
 export const REFLECT = [0, 0.35, 0.65];
 
 export const PRESETS = {
-  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, smoke: 0, debris: 0, litter: 0, tex: 0, relief: 0, grass: 0, gi: 0, rays: 0, bloom: true, smaa: false, film: true },
-  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, smoke: 1, debris: 1, litter: 1, tex: 1, relief: 0, grass: 1, gi: 1, rays: 1, bloom: true, smaa: true, film: true },
-  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, smoke: 2, debris: 2, litter: 3, tex: 2, relief: 1, grass: 2, gi: 2, rays: 2, bloom: true, smaa: true, film: true },
-  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, smoke: 3, debris: 3, litter: 4, tex: 2, relief: 2, grass: 3, gi: 3, rays: 3, bloom: true, smaa: true, film: true },
+  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, vfx: 0, smoke: 0, debris: 0, litter: 0, tex: 0, relief: 0, grass: 0, gi: 0, rays: 0, bloom: true, smaa: false, film: true },
+  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, vfx: 1, smoke: 1, debris: 1, litter: 1, tex: 1, relief: 0, grass: 1, gi: 1, rays: 1, bloom: true, smaa: true, film: true },
+  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, vfx: 1, smoke: 2, debris: 2, litter: 3, tex: 2, relief: 1, grass: 2, gi: 2, rays: 2, bloom: true, smaa: true, film: true },
+  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, vfx: 1, smoke: 3, debris: 3, litter: 4, tex: 2, relief: 2, grass: 3, gi: 3, rays: 3, bloom: true, smaa: true, film: true },
 };
 const PRESET_KEYS = Object.keys(PRESETS.low);
 
@@ -64,6 +64,7 @@ export const SCHEMA = [
     { k: 'reload', label: 'Перезарядка', type: 'range', min: 0, max: 4, step: 0.1, fmt: (v) => (v ? `${v.toFixed(1).replace('.', ',')} с` : 'нет') },
     { k: 'auto', label: 'Стрелять, пока держишь', type: 'switch' },
     { k: 'flames', label: 'Пожары', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Редко' }, { v: 2, t: 'Обычно' }, { v: 3, t: 'Ад' }] },
+    { k: 'creep', label: 'Огонь разрастается', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Медленно' }, { v: 2, t: 'Обычно' }, { v: 3, t: 'Быстро' }] },
     { k: 'rspeed', label: 'Скорость гранаты', type: 'range', min: 30, max: 200, step: 10, fmt: pct },
     { k: 'spread', label: 'Разброс', type: 'range', min: 0, max: 300, step: 10, fmt: pct },
     { k: 'drop', label: 'Граната падает по дуге', type: 'switch' },
@@ -85,6 +86,7 @@ export const SCHEMA = [
     { k: 'mirror', label: 'Отражения в лужах', type: 'seg', opts: [{ v: 0, t: 'Небо' }, { v: 1, t: 'Двор' }, { v: 2, t: 'Двор, чётко' }] },
     { k: 'tex', label: 'Текстуры', type: 'seg', opts: [{ v: 0, t: 'Низко' }, { v: 1, t: 'Средне' }, { v: 2, t: 'Высоко' }] },
     { k: 'relief', label: 'Рельеф вблизи', hint: 'Швы кирпича, щебень и асфальт рядом с тобой становятся по-настоящему глубокими', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Есть' }, { v: 2, t: 'Глубокий' }] },
+    { k: 'vfx', label: 'Огонь, дым и взрывы', hint: '3D — объёмные, их можно обойти кругом. 2D — плоские клубы, как раньше: видеочипу в разы легче. Как огонь расползается, где горит и что чернеет, от этого не зависит', type: 'seg', opts: [{ v: 0, t: '2D' }, { v: 1, t: '3D' }] },
     { k: 'smoke', label: 'Качество дыма', type: 'seg', opts: LVL },
     { k: 'dust', label: 'Пыль', hint: 'Сколько пыли поднимают обломки', type: 'seg', opts: [{ v: 0, t: 'Почти нет' }, { v: 1, t: 'Мало' }, { v: 2, t: 'Средне' }, { v: 3, t: 'Много' }] },
     { k: 'linger', label: 'Дым после прилёта', hint: 'Сколько дымится место удара. Бомбы, ракеты и снаряды дымят всё это время, РПГ и гранаты меньше', type: 'range', min: 0, max: LINGER.length - 1, step: 1, fmt: (v) => { const s = LINGER[v]; return s < 60 ? `${s} с` : s < 3600 ? `${s / 60} мин` : '1 час'; } },
@@ -129,7 +131,7 @@ const COMMON = {
   vol: 85, amb: 60, siren: false, crackle: false, dust: 1, linger: 1,
   artS: 0, artN: 8, artR: 9, artT: 0.5,
   slots: KIT, slot: 0, fuse: 1, daze: true, season: 0, time: 0, lit: 2, fall: true,
-  power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
+  power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, creep: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
 };
 
 /** Какой пресет потянет устройство. gl нужен, чтобы узнать видеочип. */

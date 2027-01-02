@@ -24,7 +24,7 @@ float shard(vec2 d, vec2 c, float r, float kind, out float cr){ float t = h2(c +
 
 /** Нужны varying vec3 vHome (точка стены в мире) и функция h2. Нормаль даёт вершина: из производных вблизи она дрожит. */
 export const POCKS = /* glsl */`
-uniform vec4 uHits[10]; uniform int uHitN;
+uniform vec4 uHits[16]; uniform int uHitN;
 // Сколько осколков пришлось на квадратный метр этой точки стены: крупных, средних, мелких.
 // Они летят во все стороны шаром: вдвое дальше — вчетверо реже, вскользь — почти не цепляют. Крупные бывают только у бомб.
 vec3 struck(vec3 n, float room){ vec3 a = vec3(0.);
@@ -43,21 +43,22 @@ float pocks(vec2 u, vec3 a){ float m = -1., pw = fwidth(u.x) + fwidth(u.y);
 `;
 
 /** Тот же рисунок на любом другом материале: ларьки, гаражи, машины, дома окраины. metal — 1: пробоины с блестящим краем. */
-export function pocked(mat, metal = 0) {
+export function pocked(mat, metal = 0, own = true) { // own — у каждого из одинаковых предметов свой рисунок
   const old = mat.onBeforeCompile, key = mat.customProgramCacheKey();
   mat.onBeforeCompile = function (sh, r) {
     old?.call(this, sh, r); sh.uniforms.uHits = HITS.at; sh.uniforms.uHitN = HITS.n;
-    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHome, vOwn, vHn;').replace('#include <project_vertex>', `#include <project_vertex>
-      { vec4 hp = vec4(transformed, 1.); vec3 hn = normal;
+    sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vHome, vOwn, vHn; flat varying float vNo;').replace('#include <project_vertex>', `#include <project_vertex>
+      { vec4 hp = vec4(transformed, 1.); vec3 hn = normal; vNo = 0.;
       #ifdef USE_INSTANCING
+        ${own ? 'vNo = mod(float(gl_InstanceID), 173.);' : ''}
         hp = instanceMatrix*hp; hn = mat3(instanceMatrix)*hn;
       #endif
       vHome = (modelMatrix*hp).xyz; vOwn = position; vHn = mat3(modelMatrix)*hn; }`);
-    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vHome, vOwn, vHn;
+    sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec3 vHome, vOwn, vHn; flat varying float vNo;
       float hPk(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }${(SHARD + POCKS).replaceAll('h2(', 'hPk(')}`)
       .replace('#include <alphamap_fragment>', `#include <alphamap_fragment>
       if (uHitN > 0) { vec3 hurt = struck(normalize(vHn)*(gl_FrontFacing ? 1. : -1.), 1.); if (hurt.z > .02) {
-        vec3 on = abs(cross(dFdx(vOwn), dFdy(vOwn))); vec2 pu = on.y > on.x && on.y > on.z ? vOwn.xz : on.x > on.z ? vOwn.zy : vOwn.xy;
+        vec3 on = abs(cross(dFdx(vOwn), dFdy(vOwn))); vec2 pu = on.y > on.x && on.y > on.z ? vOwn.xz : on.x > on.z ? vOwn.zy : vOwn.xy; pu += vNo*vec2(7.3, 3.1) + (on.y > on.x && on.y > on.z ? 11. : on.x > on.z ? 37. : 0.);
         float q = pocks(pu, hurt), fq = fwidth(q) + 1e-5, in1 = smoothstep(-fq, fq, q), deep = smoothstep(.006, .03, q);
         diffuseColor.rgb = mix(diffuseColor.rgb, ${metal ? 'mix(vec3(.5,.49,.47), vec3(.02), deep)' : 'mix(diffuseColor.rgb*1.25 + .03, diffuseColor.rgb*.38, deep)'}, in1); } }`);
   };

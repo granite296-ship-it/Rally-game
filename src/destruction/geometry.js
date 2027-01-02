@@ -417,19 +417,95 @@ function rod(el, org, x, y, z, dx, dy, len, side, bz) {
   }
 }
 
-const FACES = [[0, 1, 2], [1, 2, 0], [2, 0, 1]];
-/** Коробка: [cx,cy,cz, sx,sy,sz, layer, tint, fit]. fit=1 — натянуть текстуру на грань целиком. */
+const ZERO = [0, 0, 0], FACES = [[0, 1, 2], [1, 2, 0], [2, 0, 1]];
+/**
+ * Деталь мебели: [cx,cy,cz, sx,sy,sz, layer, tint, fit, shape, tag, tilt].
+ * fit=1 — натянуть текстуру на грань целиком. shape: больше нуля — фаска такого размера, -1/-2/-3 — цилиндр вдоль x/y/z, 'grid' — частая сетка, чтобы лист мог гнуться,
+ * 'x+', 'y-', 'z+'… — накладка: прижата к чему-то спиной, лицо чуть меньше основания; 'xx', 'yy', 'zz' — лист без торцов; 'box' — все шесть граней.
+ * tag — к чему относится деталь (p — филёнка, g — стекло), tilt=[ось, угол] — повернуть вокруг своей середины.
+ */
 export function buildBox(q, org) {
+  const at = W.n, k = q[9]; if (k > 0) bevel(q, org, k); else if (k < 0) round(q, org, -k - 1); else if (k && k !== 'grid') plaque(q, org, 'xyz'.indexOf(k[0]), k[1]); else slabBox(q, org, k === 'grid' && BEND);
+  if (q[11]) turn(at, q[0] - org[0], q[1] - org[1], q[2] - org[2], q[11][0], q[11][1]);
+}
+/** Повернуть вершины, записанные начиная с at, вокруг точки. */
+function turn(at, cx, cy, cz, axis, a) {
+  const c = Math.cos(a), s = Math.sin(a), u = (axis + 1) % 3, v = (axis + 2) % 3, C = [cx, cy, cz];
+  for (let i = at; i < W.n; i++) { const o = i * 3, n = i * 4, x = W.p[o + u] - C[u], y = W.p[o + v] - C[v], nx = W.nr[n + u], ny = W.nr[n + v]; W.p[o + u] = C[u] + x * c - y * s; W.p[o + v] = C[v] + x * s + y * c; W.nr[n + u] = nx * c - ny * s; W.nr[n + v] = nx * s + ny * c; }
+}
+let BEND = false; // сетка нужна только мятым листам
+/** Накладка: лицо и четыре скоса — дешевле коробки и мягче на вид. Или лист из двух граней. */
+function plaque(q, org, n, side) {
+  const c = [q[0] - org[0], q[1] - org[1], q[2] - org[2]], s = [q[3] / 2, q[4] / 2, q[5] / 2], layer = q[6], tint = q[7], fit = q[8], u = (n + 1) % 3, v = (n + 2) % 3, U = v === 1 ? u : v, Y = v === 1 ? v : u, two = side !== '+' && side !== '-', thin = s[n] < 0.04 && s[u] > 0.12 && s[v] > 0.12 ? 1 : 9;
+  const o = fit ? 0 : hash(Math.round(c[0] * 50), Math.round(c[1] * 50), Math.round(c[2] * 50)) * 3, r = two ? 0 : Math.min(s[n] * 1.6, s[u] * 0.4, s[v] * 0.4);
+  for (const g of two ? [1, -1] : side === '+' ? [1] : [-1]) {
+    const flip = (U === u ? 1 : -1) * g, P = (a, b, top) => { const p = [0, 0, 0]; p[n] = c[n] + g * s[n] * (top ? 1 : -1); p[U] = c[U] + a * (s[U] - (top ? r : 0)); p[Y] = c[Y] + b * (s[Y] - (top ? r : 0)); return p; };
+    const w = (a, b, top, na, nb) => { const p = P(a, b, top), N = [0, 0, 0]; N[n] = g * (na || nb ? 0.6 : 1); N[U] = na * 0.8; N[Y] = nb * 0.8; W.v(p[0], p[1], p[2], N[0], N[1], N[2], fit ? (a + 1) / 2 : p[U] - c[U] + o, fit ? (b + 1) / 2 : p[Y] - c[Y] + o, layer, thin, 0, tint); };
+    const quad = (A, B, C, D) => { for (const k of flip > 0 ? [A, B, C, A, C, D] : [A, C, B, A, D, C]) w(...k); };
+    quad([-1, -1, 1, 0, 0], [1, -1, 1, 0, 0], [1, 1, 1, 0, 0], [-1, 1, 1, 0, 0]); if (two) continue;
+    quad([-1, -1, 0, 0, -1], [1, -1, 0, 0, -1], [1, -1, 1, 0, -1], [-1, -1, 1, 0, -1]); quad([1, -1, 0, 1, 0], [1, 1, 0, 1, 0], [1, 1, 1, 1, 0], [1, -1, 1, 1, 0]);
+    quad([1, 1, 0, 0, 1], [-1, 1, 0, 0, 1], [-1, 1, 1, 0, 1], [1, 1, 1, 0, 1]); quad([-1, 1, 0, -1, 0], [-1, -1, 0, -1, 0], [-1, -1, 1, -1, 0], [-1, 1, 1, -1, 0]);
+  }
+}
+function slabBox(q, org, grid) {
   const c = [q[0] - org[0], q[1] - org[1], q[2] - org[2]], s = [q[3] / 2, q[4] / 2, q[5] / 2], layer = q[6], tint = q[7], fit = q[8];
-  for (const [n, u, v] of FACES) for (const sg of [1, -1]) {
-    const nn = [0, 0, 0]; nn[n] = sg;
-    // вертикальная ось текстуры — y, если грань не горизонтальна
-    const U = v === 1 ? u : v, Y = v === 1 ? v : u, flip = (U === u ? 1 : -1) * sg;
-    const pt = (a, b) => { const p = [0, 0, 0]; p[n] = c[n] + sg * s[n]; p[U] = c[U] + a * s[U]; p[Y] = c[Y] + b * s[Y]; return p; };
-    const A = pt(-1, -1), B = pt(1, -1), C = pt(1, 1), D = pt(-1, 1);
-    const su = fit ? 1 : s[U] * 2, sv = fit ? 1 : s[Y] * 2, o = fit ? 0 : hash(Math.round(c[0] * 50), Math.round(c[1] * 50), Math.round(c[2] * 50)) * 3;
-    const w = (p, a, b) => W.v(p[0], p[1], p[2], nn[0], nn[1], nn[2], a * su + o, b * sv + o, layer, 9, 0, tint);
-    if (flip > 0) { w(A, 0, 0); w(B, 1, 0); w(C, 1, 1); w(A, 0, 0); w(C, 1, 1); w(D, 0, 1); } else { w(A, 0, 0); w(C, 1, 1); w(B, 1, 0); w(A, 0, 0); w(D, 0, 1); w(C, 1, 1); }
+  for (const [n, u, v] of FACES) {
+    const thin = s[n] < 0.04 && s[u] > 0.12 && s[v] > 0.12 ? 1 : 9; // лист: осколок пробивает его насквозь
+    for (const sg of [1, -1]) {
+      const nn = [0, 0, 0]; nn[n] = sg;
+      // вертикальная ось текстуры — y, если грань не горизонтальна
+      const U = v === 1 ? u : v, Y = v === 1 ? v : u, flip = (U === u ? 1 : -1) * sg;
+      const pt = (a, b) => { const p = [0, 0, 0]; p[n] = c[n] + sg * s[n]; p[U] = c[U] + a * s[U]; p[Y] = c[Y] + b * s[Y]; return p; };
+      const su = fit ? 1 : s[U] * 2, sv = fit ? 1 : s[Y] * 2, o = fit ? 0 : hash(Math.round(c[0] * 50), Math.round(c[1] * 50), Math.round(c[2] * 50)) * 3;
+      const w = (a, b) => { const p = pt(a * 2 - 1, b * 2 - 1); W.v(p[0], p[1], p[2], nn[0], nn[1], nn[2], a * su + o, b * sv + o, layer, thin, 0, tint); };
+      const nu = grid && thin === 1 ? Math.ceil(su / 0.1) : 1, nv = grid && thin === 1 ? Math.ceil(sv / 0.1) : 1;
+      for (let i = 0; i < nu; i++) for (let j = 0; j < nv; j++) { const a = i / nu, b = j / nv, a1 = (i + 1) / nu, b1 = (j + 1) / nv; if (flip > 0) { w(a, b); w(a1, b); w(a1, b1); w(a, b); w(a1, b1); w(a, b1); } else { w(a, b); w(a1, b1); w(a1, b); w(a, b); w(a, b1); w(a1, b1); } }
+    }
+  }
+}
+/** Коробка со снятыми фасками. Нормали фаски переходят от грани к грани, поэтому край кажется круглым. */
+function bevel(q, org, r) {
+  const c = [q[0] - org[0], q[1] - org[1], q[2] - org[2]], s = [q[3] / 2, q[4] / 2, q[5] / 2], layer = q[6], tint = q[7]; r = Math.min(r, s[0] * 0.98, s[1] * 0.98, s[2] * 0.98);
+  const o = hash(Math.round(c[0] * 50), Math.round(c[1] * 50), Math.round(c[2] * 50)) * 3;
+  const vt = (g, n, m) => { // угол g=[±1,±1,±1], лежащий на грани n; m — грань, по которой считаем текстуру
+    const p = [0, 1, 2].map((i) => c[i] + g[i] * (i === n ? s[i] : s[i] - r)), U = m === 0 ? 2 : 0, Y = m === 1 ? 2 : 1; W.v(p[0], p[1], p[2], n === 0 ? g[0] : 0, n === 1 ? g[1] : 0, n === 2 ? g[2] : 0, p[U] - c[U] + o, p[Y] - c[Y] + o, layer, 9, 0, tint); };
+  const poly = (L, out, m) => { // выпуклый многоугольник; обход — наружу
+    const P = L.map(([g, n]) => [0, 1, 2].map((i) => g[i] * (i === n ? s[i] : s[i] - r))), a = P[0], b = P[1], d = P[2], x = (b[1] - a[1]) * (d[2] - a[2]) - (b[2] - a[2]) * (d[1] - a[1]), y = (b[2] - a[2]) * (d[0] - a[0]) - (b[0] - a[0]) * (d[2] - a[2]), z = (b[0] - a[0]) * (d[1] - a[1]) - (b[1] - a[1]) * (d[0] - a[0]);
+    const K = x * out[0] + y * out[1] + z * out[2] > 0 ? L : [...L].reverse(); for (let i = 1; i < K.length - 1; i++) for (const j of [0, i, i + 1]) vt(K[j][0], K[j][1], m); };
+  const g3 = (n, a, u, b, v, d) => { const g = [0, 0, 0]; g[n] = a; g[u] = b; g[v] = d; return g; };
+  for (const [n, u, v] of FACES) for (const a of [1, -1]) { const out = [0, 0, 0]; out[n] = a; poly([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([b, d]) => [g3(n, a, u, b, v, d), n]), out, n); }
+  for (const [n, u, v] of FACES) for (const a of [1, -1]) for (const b of [1, -1]) { const out = [0, 0, 0]; out[n] = a; out[u] = b; poly([[g3(n, a, u, b, v, -1), n], [g3(n, a, u, b, v, 1), n], [g3(n, a, u, b, v, 1), u], [g3(n, a, u, b, v, -1), u]], out, n); }
+  for (const x of [1, -1]) for (const y of [1, -1]) for (const z of [1, -1]) poly([[[x, y, z], 0], [[x, y, z], 1], [[x, y, z], 2]], [x, y, z], 1);
+}
+/** Цилиндр, вписанный в коробку. */
+function round(q, org, ax) {
+  const c = [q[0] - org[0], q[1] - org[1], q[2] - org[2]], s = [q[3] / 2, q[4] / 2, q[5] / 2], layer = q[6], tint = q[7], u = (ax + 1) % 3, v = (ax + 2) % 3, R = Math.max(s[u], s[v]), n = R > 0.12 ? 14 : R > 0.03 ? 10 : 6;
+  const P = (a, e) => { const p = [0, 0, 0]; p[ax] = c[ax] + e * s[ax]; p[u] = c[u] + Math.cos(a) * s[u]; p[v] = c[v] + Math.sin(a) * s[v]; return p; }, N = (a) => { const p = [0, 0, 0]; p[u] = Math.cos(a); p[v] = Math.sin(a); return p; };
+  const w = (p, m, a, b) => W.v(p[0], p[1], p[2], m[0], m[1], m[2], a, b, layer, 9, 0, tint), E = [0, 0, 0]; E[ax] = 1; const F = E.map((x) => -x);
+  for (let i = 0; i < n; i++) {
+    const a = (i / n) * 6.28319, b = ((i + 1) / n) * 6.28319, A = P(a, -1), B = P(b, -1), C = P(b, 1), D = P(a, 1), na = N(a), nb = N(b), ua = a * R, ub = b * R, h = s[ax] * 2;
+    w(A, na, ua, 0); w(B, nb, ub, 0); w(C, nb, ub, h); w(A, na, ua, 0); w(C, nb, ub, h); w(D, na, ua, h);
+    if (i > 0 && i < n - 1) { const o = P(0, 1), l = P(0, -1), t = (p) => [p[u] - c[u], p[v] - c[v]]; w(o, E, ...t(o)); w(D, E, ...t(D)); w(C, E, ...t(C)); w(l, F, ...t(l)); w(B, F, ...t(B)); w(A, F, ...t(A)); }
+  }
+}
+
+/** Вещь целиком: детали, затем вмятины (dents: [x, y, глубина, радиус] вдоль z) и пробоины от пуль (marks: [x, y, r, зерно, толщина, железо]). */
+export function propMesh(p) {
+  BEND = !!p.dents?.length; for (const q of p.boxes) buildBox(q, ZERO); BEND = false;
+  if (p.marks) for (const m of p.marks) punch(...m);
+  if (p.dents?.length) for (let i = 0; i < W.n; i++) {
+    const o = i * 3, n = i * 4, x = W.p[o], y = W.p[o + 1]; let z = 0, gx = 0, gy = 0;
+    for (const [a, b, d, r] of p.dents) { const dx = (x - a) / r, dy = (y - b) / r, l = dx * dx + dy * dy; if (l >= 1) continue; const k = 1 - l; z += d * k * k; gx -= (4 * d * k * dx) / r; gy -= (4 * d * k * dy) / r; }
+    if (!z) continue; W.p[o + 2] += z; const nz = W.nr[n + 2] / 127; if (Math.abs(nz) > 0.4) { const X = W.nr[n] / 127 - gx * nz, Y = W.nr[n + 1] / 127 - gy * nz, l = Math.hypot(X, Y, nz); W.nr[n] = (X / l) * 127; W.nr[n + 1] = (Y / l) * 127; W.nr[n + 2] = (nz / l) * 127; }
+  }
+  return W.take();
+}
+/** Пробоина в листе: чёрное рваное пятно и отогнутый край с обеих сторон. */
+function punch(x, y, r, id, t, iron) {
+  const n = 8, R = Array.from({ length: n }, (_, i) => r * (0.55 + 0.75 * hash(id, i, 3))), a = (i) => (i / n) * 6.28319 + hash(id, 1, 1) * 6, lay = iron ? L.METAL : L.WOOD, rim = iron ? 0xd8d6d0 : 0xe8c48c;
+  for (const s of [1, -1]) for (let i = 0; i < n; i++) {
+    const j = (i + 1) % n, p = (q, k, z) => [x + Math.cos(a(q)) * R[q] * k, y + Math.sin(a(q)) * R[q] * k, s * (t / 2 + z)], A = p(i, 1, 0.006), B = p(j, 1, 0.006), C = p(j, 1.5 + 0.5 * hash(id, j, 7), 0.0016), D = p(i, 1.5 + 0.5 * hash(id, i, 7), 0.0016), O = [x, y, s * (t / 2 + 0.0035)];
+    const tri = (P, tint, l) => { for (const v of s > 0 ? P : [P[0], P[2], P[1]]) W.v(v[0], v[1], v[2], 0, 0, s, v[0], v[1], l, 9, 0, tint); }; tri([O, A, B], 0x050404, L.METAL); tri([A, D, C], rim, lay); tri([A, C, B], rim, lay);
   }
 }
 
@@ -462,7 +538,4 @@ function clusterModel(k) {
   return W.take();
 }
 
-export function boxesMesh(boxes) {
-  for (const q of boxes) buildBox(q, [0, 0, 0]);
-  return W.take();
-}
+export const boxesMesh = (boxes) => propMesh({ boxes });

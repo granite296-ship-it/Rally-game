@@ -75,3 +75,11 @@ export function quatFromBasis(u, v, n) {
 
 /** Функция «точка предмета → мир» для тела с положением t и поворотом q. */
 export function rigidAt(t, q) { return (p, out) => { quatRotate(q, p[0], p[1], p[2], out); out[0] += t.x; out[1] += t.y; out[2] += t.z; return out; }; }
+
+export function mulQuat(a, b) {
+  return {
+    x: a.w * b.x + a.x * b.w + a.y * b.z - a.z * b.y, y: a.w * b.y - a.x * b.z + a.y * b.w + a.z * b.x,
+    z: a.w * b.z + a.x * b.y - a.y * b.x + a.z * b.w, w: a.w * b.w - a.x * b.x - a.y * b.y - a.z * b.z,
+  };
+}
+export const conj = (q) => ({ x: -q.x, y: -q.y, z: -q.z, w: q.w });

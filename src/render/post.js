@@ -33,30 +33,35 @@ class ScenePass extends Pass {
 class ParticlePass extends Pass {
   constructor(fx, camera, depth, scale) {
     super(); this.fx = fx; this.camera = camera; this.depth = depth; this.scale = scale; this.needsSwap = false; this.rt = HDR();
-    this.half = new THREE.Vector2();
+    this.half = new THREE.Vector2(); this.full = new THREE.Vector2(); this.part = new THREE.Vector2(1, 1);
+    // редкие шаги луча дают зернистость; в маленьком буфере её почти даром снимают четыре отсчёта на пиксель
+    this.soft = HDR(); this.mix = quad('varying vec2 vUv; uniform sampler2D t; uniform vec2 uHalf, uPart; vec4 g(vec2 o){ return min(texture2D(t,clamp(vUv+o/uHalf,.5/uHalf,1.-.5/uHalf)*uPart),vec4(200.)); } void main(){ gl_FragColor=.25*(g(vec2(.75,.25))+g(vec2(-.25,.75))+g(vec2(-.75,-.25))+g(vec2(.25,-.75))); }', { t: { value: this.rt.texture }, uHalf: { value: this.half }, uPart: { value: this.part } });
     this.q = quad(/* glsl */`
-      varying vec2 vUv; uniform sampler2D tFx, tDepth; uniform vec2 uHalf, uNF;
+      varying vec2 vUv; uniform sampler2D tFx, tDepth; uniform vec2 uHalf, uNF, uPart;
       float lin(vec2 u){ float z=texture2D(tDepth,u).x; return uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x)); }
       void main(){
         vec2 p=vUv*uHalf-.5, f=fract(p), b=(floor(p)+.5)/uHalf, e=1./uHalf; float d=lin(vUv);
         vec4 s=vec4(0.); float w=1e-5;
-        for(int i=0;i<2;i++) for(int j=0;j<2;j++){ vec2 o=vec2(i,j), u=b+o*e; float k=(i==0?1.-f.x:f.x)*(j==0?1.-f.y:f.y); k*=1./(.02+abs(lin(u)-d)/d); s+=texture2D(tFx,u)*k; w+=k; }
+        for(int i=0;i<2;i++) for(int j=0;j<2;j++){ vec2 o=vec2(i,j), u=b+o*e; float k=(i==0?1.-f.x:f.x)*(j==0?1.-f.y:f.y); k*=1./(.02+abs(lin(u)-d)/d); s+=texture2D(tFx,min(u,1.-.5*e)*uPart)*k; w+=k; }
         s/=w; if(s.a<.002&&s.r+s.g+s.b<.002) discard; gl_FragColor=min(s,vec4(200.));
-      }`, { tFx: { value: this.rt.texture }, tDepth: { value: null }, uHalf: { value: this.half }, uNF: fx.uniforms.uNF },
+      }`, { tFx: { value: this.rt.texture }, tDepth: { value: null }, uHalf: { value: this.half }, uPart: { value: this.part }, uNF: fx.uniforms.uNF },
     { transparent: true, blending: THREE.CustomBlending, blendSrc: THREE.OneFactor, blendDst: THREE.OneMinusSrcAlphaFactor, blendEquation: THREE.AddEquation });
   }
-  setSize(w, h) { const k = this.scale; this.half.set(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); this.rt.setSize(this.half.x, this.half.y); this.fx.uniforms.uRes.value.copy(this.half); this.fx.sparkU.uRes.value.set(w, h); }
+  setSize(w, h) { const k = this.scale; this.full.set(Math.max(1, Math.round(w * k)), Math.max(1, Math.round(h * k))); this.rt.setSize(this.full.x, this.full.y); this.soft.setSize(this.full.x, this.full.y); this.fx.sparkU.uRes.value.set(w, h); this.fit(); }
+  /** Когда дыма на пол-экрана, он рисуется в угол того же буфера: размер меняется без перевыделения памяти и без рывка. */
+  fit() { const g = this.fx.vol?.grain ?? 1, { half, full, rt } = this; half.set(Math.max(1, Math.round(full.x * g)), Math.max(1, Math.round(full.y * g))); this.part.copy(half).divide(full); for (const t of [rt, this.soft]) { t.viewport.set(0, 0, half.x, half.y); t.scissor.set(0, 0, half.x, half.y); t.scissorTest = true; } this.fx.uniforms.uRes.value.copy(half); }
   render(r, write, read) {
     const { fx } = this; if (!fx.visible && !fx.sparking) return;
     const z = this.depth(), auto = r.autoClear; fx.uniforms.uDepth.value = fx.sparkU.uDepth.value = this.q.material.uniforms.tDepth.value = z; r.autoClear = false;
     if (fx.visible) {
-      r.setRenderTarget(this.rt); r.getClearColor(C0); const a = r.getClearAlpha(); r.setClearColor(0, 0); r.clear(true, false, false); r.setClearColor(C0, a);
-      r.render(fx.scene, this.camera); r.setRenderTarget(read); this.q.render(r);
+      this.fit(); r.setRenderTarget(this.rt); r.getClearColor(C0); const a = r.getClearAlpha(); r.setClearColor(0, 0); r.clear(true, false, false); r.setClearColor(C0, a);
+      r.render(fx.scene, this.camera); const s = fx.vol && !fx.vol.flat && (fx.vol.level < 3 || fx.vol.grain < 1); if (s) { r.setRenderTarget(this.soft); this.mix.render(r); }
+      this.q.material.uniforms.tFx.value = (s ? this.soft : this.rt).texture; r.setRenderTarget(read); this.q.render(r);
     }
     if (fx.sparking) { r.setRenderTarget(read); r.render(fx.sparkScene, this.camera); }
     r.autoClear = auto;
   }
-  dispose() { this.rt.dispose(); this.q.material.dispose(); this.q.dispose(); }
+  dispose() { this.rt.dispose(); this.soft.dispose(); this.mix.material.dispose(); this.mix.dispose(); this.q.material.dispose(); this.q.dispose(); }
 }
 const C0 = new THREE.Color();
 

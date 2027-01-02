@@ -3,6 +3,7 @@
 // wave — докуда волна и осколки ломают стены внутри дома,
 // nip — граната: 50–60 граммов взрывчатки кладку не ломают, а выкрашивают; сколько их нужно на пару кирпичей, решает DestructionWorld.nibble,
 // frags — сколько тяжёлых осколков даёт корпус,
+// fog — объёмный взрыв: облако затекает внутрь, низкие здания рядом складываются целиком,
 // fire/fireR — шанс и радиус поджога; остальное см. DestructionWorld.explode
 export const BLAST = {
   frag: { R: 0.8, jet: 0.25, glass: 28, wave: 1.3, vent: 0, decor: 1.05, props: 2.3, push: 1, rays: 120, scar: 3.5, soot: 2.3, fire: 0.35, fireR: 3.4, yard: 1, fx: 1, pit: 1.05 },
@@ -19,7 +20,7 @@ export const BLAST = {
   fpv: { R: 0.7, jet: 0.35, glass: 30, wave: 1.2, vent: 0.4, decor: 0.95, props: 2, push: 0.9, rays: 44, scar: 2.6, soot: 1.8, fire: 0.4, fireR: 2.4, yard: 0.9, fx: 0.85, pit: 0.8 },
   tandem: { R: 0.65, jet: 0.3, glass: 28, wave: 1.3, vent: 0.5, decor: 1, props: 2.2, push: 1, rays: 50, scar: 2.8, soot: 1.9, fire: 0.3, fireR: 2.6, yard: 1, fx: 0.9, pit: 0.8 },
   shell: { frags: 3000, R: 1.75, jet: 0.2, glass: 75, wave: 5.2, vent: 2.5, decor: 1.2, props: 2.9, push: 1.3, rays: 110, scar: 3.9, soot: 2.6, fire: 0.25, fireR: 3.2, yard: 1.45, fx: 1.2, pit: 1.6 },
-  odab: { frags: 900, wave: 17, vent: 5, bomb: { core: 1.7, R: 6.6, panels: 12, glass: 200, decor: 5, props: 15, push: 7 }, rays: 24, scar: 13, soot: 9, fire: 1, fireR: 15, yard: 5, fx: 0 },
+  odab: { frags: 900, wave: 17, vent: 5, fog: 1, bomb: { core: 1.9, R: 7.2, panels: 13, glass: 200, decor: 5, props: 15, push: 7 }, rays: 24, scar: 13, soot: 9, fire: 1, fireR: 15, yard: 5, fx: 0 },
   deep: { frags: 3500, wave: 9, vent: 3.2, bomb: { core: 4.3, R: 5.8, panels: 7, glass: 110, decor: 2.6, props: 7, push: 5.5 }, rays: 120, scar: 8, soot: 6, fire: 0.3, fireR: 7, yard: 3.8, fx: 0 },
   kab: { frags: 8000, wave: 12.5, vent: 3.8, bomb: { core: 3.3, R: 5, panels: 8.5, glass: 175, decor: 3, props: 10, push: 5 }, rays: 210, scar: 9, soot: 6.5, fire: 0.5, fireR: 9, yard: 4.2, fx: 0 },
 };

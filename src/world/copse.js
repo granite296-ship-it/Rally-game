@@ -146,10 +146,22 @@ export class Copse {
     // сучья со стороны взрыва ломает чаще
     if (d < B) for (const q of t.G.limbs) { if (q.at < r.lo || q.at > r.hi || (r.mask >> q.id) & 1) continue; const A = q.arms[0], c = V.copy(A.mid).multiplyScalar(t.s).applyQuaternion(t.q0), e = Math.hypot(c.x + dx, c.y - p.y, c.z + dz), side = -(A.dir.x * dir.x + A.dir.z * dir.z); if (R1() < clamp(1.05 * (1 - e / B) + 0.25 * side, 0, d < S ? 0.5 : 0.85)) // у сломанных стволов часть кроны остаётся: из неё и куча
         { const u = clamp(1 - e / B, 0.1, 1) * (3 + 2.2 * k); this.lose(r, q.id, { x: dir.x * u, y: u * 0.45, z: dir.z * u }); } }
-    if (d < S * 0.42 && k > 2.4 && p.y < 3 && r.lo < 0) { const H = this.top(r); if (R1() < 0.55) { const q = this.snap(r, H * rr(0.35, 0.6), dir, 1 + push * 0.22); if (q && R1() < 0.5) this.snap(q, lerp(q.lo, this.top(q), rr(0.4, 0.6)), dir, 1 + push * 0.25); } this.uproot(r, dir, 1 + push * 0.18); return; } // у самой воронки — с корнем
+    if (d < S * 0.5 && k > 2.4 && p.y < 3 && r.lo < 0) { this.shred(r, p, dir, d / S, k); return; } // в самой воронке от дерева остаются щепки и ветки
+    if (d < S * 0.66 && k > 2.4 && p.y < 3 && r.lo < 0 && R1() < 0.6) { const H = this.top(r); if (R1() < 0.55) { const q = this.snap(r, H * rr(0.35, 0.6), dir, 1 + push * 0.22); if (q && R1() < 0.5) this.snap(q, lerp(q.lo, this.top(q), rr(0.4, 0.6)), dir, 1 + push * 0.25); } this.uproot(r, dir, 1 + push * 0.18); return; } // у самой воронки — с корнем
     if (d < S) { const h = p.y > 2.5 ? y / t.s + rr(-0.3, 0.3) : d < S * 0.6 ? rr(0.5, 2.2) : rr(1.2, this.top(r) * 0.55), q = this.snap(r, h, dir, 1 + push * 0.16); if (q && d < S * 0.6 && R1() < 0.45) this.snap(q, lerp(q.lo, this.top(q), rr(0.35, 0.65)), dir, 1 + push * 0.2); }
     else if (d < S * 1.5 && R1() < 0.5 * (1.5 - d / S) * 2 && this.top(r) > t.K.H * 0.8) this.snap(r, this.top(r) * rr(0.5, 0.78), dir, 1 + push * 0.1); // подальше ломает только верхушки
     this.show(r);
+  }
+  /** Рвануло под деревом: комель — в щепу, верхушку ломает пополам и швыряет прочь, сучья летят во все стороны. near — 0 в центре, 0,5 на краю. */
+  shred(r, p, dir, near, k) {
+    const { t } = r, { G, s } = t, H = this.top(r), V0 = 5.5 + 2.1 * k, out = (m, up) => { const a = Math.atan2(dir.z, dir.x) + rr(-1, 1) * (0.5 + 1.2 * (0.5 - near)), u = V0 * m * rr(0.6, 1.25); return { x: Math.cos(a) * u, y: up * V0 * rr(0.5, 1.1), z: Math.sin(a) * u }; };
+    const cut = H > 3 ? H * rr(0.34, 0.5) : 0, q = cut ? this.snap(r, cut, dir, 1.5) : null, parts = []; if (q) { parts.push(q); if (this.top(q) - q.lo > 2.6) { const w = this.snap(q, lerp(q.lo, this.top(q), rr(0.38, 0.55)), dir, 1.5); if (w) parts.push(w); } }
+    for (const l of G.limbs) { const w = [r, ...parts].find((c) => l.at > c.lo && l.at < c.hi && !((c.mask >> l.id) & 1)); if (w && (w === r || R1() < 0.72)) this.lose(w, l.id, out(0.9, 0.55), 2.5); }
+    for (const w of parts) { const v = out(1, 0.5), m = Math.min(1, 1.25 - 0.3 * clamp(w.rb.mass() / 500, 0, 1.5)); w.rb.setLinvel({ x: v.x * m, y: v.y * m, z: v.z * m }, true); w.rb.setAngvel({ x: rr(-3.5, 3.5), y: rr(-2, 2), z: rr(-3.5, 3.5) }, true); this.show(w); }
+    const lo = 0, hi = this.top(r), boxes = []; for (let y = lo; y < hi; y += 0.8 / s) { const c = this.core(r, Math.min(hi, y + 0.4 / s), new THREE.Vector3()), w = Math.max(0.05, G.rad(y)) * s * 1.7; boxes.push([c.x, c.y, c.z, w, 0.8, w, L.WOOD, y > 1 ? 0xcfae7c : 0xb8946a], [c.x + w * 0.4, c.y, c.z, w * 0.3, 0.9, w, L.WOOD, 0x6f6252]); }
+    for (let i = 0; i < boxes.length; i += 6) this.hooks.shatter({ boxes: boxes.slice(i, i + 6), at: (a, o) => { o[0] = a[0]; o[1] = a[1]; o[2] = a[2]; return o; }, q: null, from: [p.x, p.y - 0.8, p.z], power: 2.2, cut: 0.16 });
+    for (let i = Math.round(rr(9, 15)); i > 0; i--) { const v = out(1.1, 0.6), a = rr(0, 6.28); this.bough(t, rr(0.7, 1.9) * s, this.core(r, rr(0.3, hi), new THREE.Vector3()), W.set(Math.cos(a), rr(-0.3, 0.6), Math.sin(a)).clone(), [v.x, v.y, v.z], Math.max(r.bare, 0.55)); }
+    this.hooks.crack([t.x, 1, t.z], 1.2); r.lo = 50; r.hi = 0.02; if (r.col) { this.byHandle.delete(r.col.handle); this.world.removeCollider(r.col, true); r.col = null; } this.show(r);
   }
   shove(q, p, k, S, B) {
     if (!q.rb) return; const c = q.rb.worldCom(), dx = c.x - p.x, dy = c.y - p.y, dz = c.z - p.z, d = Math.hypot(dx, dy, dz) || 0.1; if (d > B + 2) { q.rb.wakeUp(); return; } const m = q.rb.mass(), u = Math.min(9, clamp(1 - d / (B + 2), 0, 1) * 900 * k / m + 1.2), l = Math.hypot(dx, dz) || 0.1;

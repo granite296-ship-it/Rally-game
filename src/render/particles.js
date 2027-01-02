@@ -3,6 +3,7 @@
 
 import * as THREE from 'three';
 import { SUN_DIR, SUN_COLOR, MOOD } from './mood.js';
+import { FLAT } from './flat.js';
 import { clamp, lerp } from '../core/math.js';
 
 const GRID = 4;
@@ -253,6 +254,7 @@ export class Particles {
 
   /** Разрыв у стены. n — куда смотрит поверхность: туда бьют струи пыли. */
   explosion(x, y, z, dx, dy, dz, scale = 1, smoke = 1, n = null) {
+    if (this.vol.flat) return FLAT.explosion.call(this, x, y, z, dx, dy, dz, scale, smoke, n);
     const r = () => Math.random() - 0.5, rr = (a, b) => a + (b - a) * Math.random(), S = scale, N = (q) => this.many(q), D = Math.min(1, this.dustK);
     this.lightWp.set(x, y, z, 60);
     const room = this.vol.room, q = n || [0, 0.3, 0];
@@ -286,6 +288,7 @@ export class Particles {
 
   /** Разрыв в земле: вспышка тонет в чёрном дыму, грунт встаёт веером струй. k: РПГ 0,2, миномёт 0,3, 152 мм 0,5. */
   burst(x, y, z, k, { hard = false, snow = false } = {}) {
+    if (this.vol.flat) return FLAT.burst.call(this, x, y, z, k, { hard, snow });
     const r = () => Math.random() - 0.5, rr = (a, b) => a + (b - a) * Math.random(), N = (q) => this.many(q * (0.55 + 0.9 * k)), q = Math.sqrt(k), D = 0.55 + 0.45 * Math.min(1, this.dustK);
     const soil = snow ? [0.62, 0.64, 0.68] : hard ? [0.17, 0.16, 0.15] : [0.115, 0.083, 0.056], soot = [0.062, 0.058, 0.054]; /* дым серо-чёрный, цвет земли только у самой земли */ this.lightWp.set(x, y + 0.5, z, 60 + 500 * k);
     if (this.vol.room > 3) {
@@ -336,6 +339,7 @@ export class Particles {
     for (let i = 0; i < Math.round(20 * this.mult); i++) { const a = Math.random() - 0.5, b = Math.random() - 0.5, c = Math.random() - 0.5; this.add(x, y, z, a * 46 * S, b * 26 * S, c * 46 * S, { life: 0.34, s0: 0.5 * S, s1: 1.7 * S, c: [0.52, 0.50, 0.46], a: 0.5, drag: 12 }); }
   }
   fireball(x, y, z, S) {
+    if (this.vol.flat) return FLAT.fireball.call(this, x, y, z, S);
     const r = () => Math.random() - 0.5, N = (q) => Math.round(q * this.mult), q = Math.sqrt(S); this.lightWp.set(x, y, z, 130);
     this.vol.ball(x, y + 0.4 * S, z, { R: 3.5 * S, life: 2.6 + 1.5 * S, rise: 3.2 * q, hot: 1.16, cool: 1.5 / q, grow: 6, lag: 0.34, c: [0.05, 0.044, 0.038], fine: 2.1, dens: 1.2, roll: 1.5, floor: Math.min(y, 0) - 0.1 });
     this.vol.ball(x, y + 1.4 * S, z, { wait: 0.25, R: 3.9 * S, life: 10 + 4 * S, rise: 4.4 * q, hot: 0.7, cool: 1.1, grow: 2.6, lag: 0.2, c: [0.06, 0.055, 0.05], fine: 2.2, dens: 0.9, roll: 2.1 });
@@ -346,6 +350,7 @@ export class Particles {
 
   /** Авиабомба: вспышка, огненный ком, пылевой вал по земле, столб дыма и долгая дымка. */
   bomb(x, y, z, k, open) {
+    if (this.vol.flat) return FLAT.bomb.call(this, x, y, z, k, open);
     const r = () => Math.random() - 0.5, rr = (a, b) => a + (b - a) * Math.random(), N = (q) => this.many(q), g = Math.max(0.4, y); k *= 1.28;
     this.lightWp.set(x, y + 1, z, 900); const low = y < 4, q0 = Math.sqrt(k), soil = low && open ? (MOOD.season === 2 ? [0.34, 0.33, 0.33] : [0.125, 0.092, 0.064]) : [0.24, 0.222, 0.195];
     const V = this.vol, soot = low && open ? soil.map((c) => c * 0.5) : [0.10, 0.092, 0.082], fl = low ? 0 : y - 9 * k;

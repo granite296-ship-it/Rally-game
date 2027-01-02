@@ -195,7 +195,7 @@ export function makeMaterials(time) {
       .replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb,vec3(.80,.84,.90),uSnow*smoothstep(.25,.7,vTop)*(1.-raw*.8));')
       .replace('#include <normal_fragment_maps>', '{ vec3 q0=dFdx(-vViewPosition), q1=dFdy(-vViewPosition); vec2 s0=dFdx(vBu), s1=dFdy(vBu); vec3 a=cross(q1,normal), b=cross(normal,q0); vec3 T=a*s0.x+b*s1.x, B=a*s0.y+b*s1.y; float dt=max(dot(T,T),dot(B,B)); float sc=dt==0.?0.:inversesqrt(dt); vec2 nn=(gBn.xy*2.-1.)*1.3; normal=normalize(T*sc*nn.x-B*sc*nn.y+normal); }');
   };
-  wood.customProgramCacheKey = () => 'trunk'; pocked(wood);
+  wood.customProgramCacheKey = () => 'trunk'; pocked(wood, 0, false);
   const woodD = new THREE.MeshDepthMaterial({ side: THREE.DoubleSide }); woodD.onBeforeCompile = (sh) => { Object.assign(sh.uniforms, shared); sh.vertexShader = sh.vertexShader.replace('#include <common>', head).replace('#include <begin_vertex>', `vec3 transformed=position; vRaw=0.; vLay=0.; vTop=0.; vBu=uv;${WOODV}`); }; woodD.customProgramCacheKey = () => 'trunkd';
 
   const px = new THREE.DataTexture(new Uint8Array([90, 100, 50, 0]), 1, 1); px.needsUpdate = true; const maps = {};
