@@ -2,6 +2,7 @@
 // Школа, садик и магазины — цельные здания по контуру (civic.js). Что за рамкой, стоит фоном и не рушится.
 
 import { PI, BAY, SEC, site, at, dice, parking } from './kit.js';
+import { fill } from './fill.js';
 import { BLOCKS, CIVICS as LOW, PADS, STREETS, WALKS, TRAILS, LOTS as ROWS, PLAYS as YARDS, RINKS as FIELDS, STOPS, WOODS, HOUSES, SMALL, AROUND } from './rayon.data.js';
 
 const SEED = { 'panel:2:9': 3, 'panel:1:9': 33, 'brick:2:9': 11, 'panel:2:10': 5, 'panel:1:10': 7, 'panel:1:14': 9, 'panel:1:16': 13, 'panel:1:17': 17 };
@@ -21,6 +22,7 @@ const beside = (i, du, text, bg) => { const [x, z, a] = STOPS[i]; return [x + du
 const KIOSKS = [beside(7, 8, 'ШАУРМА', '#c8641c'), beside(4, -8, 'ЦВЕТЫ', '#a03a78'), beside(3, 8, 'КОФЕ', '#6a4a2c'), beside(8, -8, 'ПЕЧАТЬ', '#1f5a9a')];
 const GARAGES = [{ c: [191.1, 126.6], yaw: -PI / 2, n: 12 }, { c: [221.1, 159.8], yaw: PI / 2 + 0.04, n: 11 }, { c: [-257.1, -250.5], yaw: 0.018, n: 10 }];
 
+
 /** Соседняя застройка: контуры в метрах и коробки вокруг них. */
 const around = { list: AROUND.map((a) => ({ floors: a[0], pts: Array.from({ length: (a.length - 1) / 2 }, (_, i) => [a[1 + i * 2] / 2, a[2 + i * 2] / 2]) })), boxes: [] };
 for (const h of around.list) { // прямоугольник вдоль самой длинной стены
@@ -28,6 +30,10 @@ for (const h of around.list) { // прямоугольник вдоль само
   const a = best[1], c = Math.cos(a), s = Math.sin(a), U = h.pts.map(([x, z]) => x * c - z * s), V = h.pts.map(([x, z]) => x * s + z * c), u = (Math.min(...U) + Math.max(...U)) / 2, v = (Math.min(...V) + Math.max(...V)) / 2;
   h.box = [u * c + v * s, -u * s + v * c, (Math.max(...U) - Math.min(...U)) / 2, (Math.max(...V) - Math.min(...V)) / 2, a]; if (Math.abs(h.box[0]) < 440 && Math.abs(h.box[1]) < 440) around.boxes.push(h.box);
 }
+
+/** Свободные места дворов: гаражи, парковки, площадки и мелочь. */
+const grovePts = []; for (const p of WOODS) { const X = p.map((q) => q[0]), Z = p.map((q) => q[1]), g = []; for (let x = Math.min(...X); x < Math.max(...X); x += 0.9) for (let z = Math.min(...Z); z < Math.max(...Z); z += 0.9) { let c = false; for (let i = 0, j = p.length - 1; i < p.length; j = i++) if (p[i][1] > z !== p[j][1] > z && x < ((p[j][0] - p[i][0]) * (z - p[i][1])) / (p[j][1] - p[i][1]) + p[i][0]) c = !c; if (c) g.push([x, z]); } grovePts.push(g); }
+const EXTRA = { SITES, ROADS, LOTS, PLAYS, RINKS, GARAGES, HUTS, KIOSKS, APRON, TRAILS, WALKS }, YARDSET = fill(EXTRA, { lots: 6, bays: 10, garages: 5, build: 2, rinks: 3, pipes: 7, plays: 9, shells: 12, tp: 13, kiosks: 8, cellars: 7, trash: 18, dogs: 3, sport: 16, huts: 24, pong: 11, tables: 28, heaps: 12, lawns: 44, spools: 9 }, { half: [412, 384], woods: grovePts, taken: [...PADS, ...around.boxes, ...COTTAGES.map(([x, z, a]) => [x, z, 9, 10, a]), ...[...HOUSES, ...SMALL].map(([x, z, a]) => [x, z, 4, 4, a])], keep: [[-262, 46, 9]], seed: 3, roam: 0, far: 58 });
 
 /** Точка внутри какой-нибудь рощи? */
 const groves = WOODS.map((p) => ({ p, b: [Math.min(...p.map((q) => q[0])), Math.min(...p.map((q) => q[1])), Math.max(...p.map((q) => q[0])), Math.max(...p.map((q) => q[1]))] }));
@@ -39,7 +45,7 @@ function* along(r, step, from = step / 2) { const l = r.line; for (let t = from;
 function finish({ toRoad, solid, free, inLot, distant, DOORS }) {
   const rnd = dice(91), { cars, put } = parking(rnd), ok = (x, z, m) => !solid(x, z, m) && !distant(x, z, m) && !PLAYS.some(([a, b]) => Math.hypot(x - a, z - b) < 7.5);
   // машины: на парковках и вдоль дворовых проездов
-  for (const l of LOTS) for (let i = 0; i < l.n; i++) if (rnd() < 0.5) put(at(l, (i - (l.n - 1) / 2) * BAY, (rnd() - 0.5) * 0.5), l.yaw + (rnd() < 0.6 ? 1 : -1) * PI / 2);
+  for (const l of LOTS) for (let i = 0; i < l.n; i++) if (rnd() < (l.n === 6 || l.n === 10 ? 0.36 : 0.5)) put(at(l, (i - (l.n - 1) / 2) * BAY, (rnd() - 0.5) * 0.5), l.yaw + (rnd() < 0.6 ? 1 : -1) * PI / 2);
   const curb = []; for (const r of ROADS) if (!r.main) for (const [x, z, tx, tz] of along(r, 6.4)) for (const s of [1, -1]) { const o = r.w / 2 + 0.55, p = [x - tz * s * o, z + tx * s * o]; if (rnd() < 0.3 && ok(...p, 1.4) && toRoad(...p, r) > 2.2 && !inLot(...p, 1.5) && Math.abs(p[0]) < 400 && Math.abs(p[1]) < 372) curb.push([p, Math.atan2(-tz, tx) + (rnd() < 0.5 ? PI : 0)]); }
   for (let i = curb.length - 1; i > 0; i--) { const j = Math.floor(rnd() * (i + 1)); [curb[i], curb[j]] = [curb[j], curb[i]]; } for (const [p, a] of curb.slice(0, 90)) put(p, a);
   // фонари: [x, z, куда смотрит плечо]
@@ -47,7 +53,7 @@ function finish({ toRoad, solid, free, inLot, distant, DOORS }) {
   // дорожки: вдоль фасада и от подъезда до проезда
   const PATHS = [...WALKS, ...SITES.map((s) => [1.3, [at(s, -(s.n * SEC / 2) - 1, 6.9), at(s, (s.n * SEC / 2) + 1, 6.9)]]), ...DOORS.map(({ s, u }) => { let d = 9.5; while (d < 15 && toRoad(...at(s, u, d)) > 0) d += 0.5; return [2.4, [at(s, u, 7), at(s, u, d < 15 ? d : 10)]]; })];
   // баки и ковровые перекладины: в торце или за домом, где есть место
-  const BINS = [], RACKS = []; SITES.forEach((s, i) => { const h = s.n * SEC / 2; if (i % 3 === 0) for (const [u, d] of [[h + 3, 8], [-h - 3, 8], [0, 19], [0, -11]]) { const g = [-1.5, 0, 1.5].map((q) => at(s, u, d + q)); if (g.every((p) => free(...p, 0.9))) { g.forEach((p, k) => BINS.push([...p, s.yaw + PI / 2 + 0.06 * (k - 1)])); break; } } if (i % 4 === 1) { const p = at(s, 3, -14); if (free(...p, 1.5)) RACKS.push([...p, s.yaw + 0.3]); } });
+  const BINS = [...(EXTRA.BINS2 || [])], RACKS = []; SITES.forEach((s, i) => { const h = s.n * SEC / 2; if (i % 3 === 0) for (const [u, d] of [[h + 3, 8], [-h - 3, 8], [0, 19], [0, -11]]) { const g = [-1.5, 0, 1.5].map((q) => at(s, u, d + q)); if (g.every((p) => free(...p, 0.9))) { g.forEach((p, k) => BINS.push([...p, s.yaw + PI / 2 + 0.06 * (k - 1)])); break; } } if (i % 4 === 1) { const p = at(s, 3, -14); if (free(...p, 1.5)) RACKS.push([...p, s.yaw + 0.3]); } });
   // переходы через большие улицы и знаки к ним: не у перекрёстка, а перед ним
   const ZEBRAS = [], SIGNS = []; for (const r of ROADS) if (r.main) for (const [x, z, tx, tz] of along(r, 9)) { if (toRoad(x, z, r) < 3 || ZEBRAS.some((q) => Math.hypot(q[0] - x, q[1] - z) < 85) || Math.abs(x) > 400 || Math.abs(z) > 400) continue; const a = Math.atan2(-tz, tx), o = r.w / 2 + 0.9; ZEBRAS.push([x, z, a, r.w]); for (const s of [1, -1]) SIGNS.push([x - tz * s * o - tx * s * 2.2, z + tx * s * o - tz * s * 2.2, a + (s > 0 ? -PI / 2 : PI / 2), 1]); }
   for (const l of LOTS) SIGNS.push([...at(l, (-l.n * BAY) / 2 - 0.8, 0), l.yaw, 2]);
@@ -70,6 +76,6 @@ const RIDES = big.flatMap(([i, l], k) => [M(i, 1, l * 0.2, 9 - k * 0.5, 0xd8d6cf
 export const RAYON = {
   id: 'rayon', title: 'Бровары', about: 'Район по настоящей карте: высотки, дворы, школа, магазины, частный сектор и парк', card: 'rayon.webp', curve: false,
   span: 848, paper: 3072, marks: 2048, half: [412, 384], near: [418, 418], dig: [-416, -384, 104, 96], reach: 2400, band: 760, wake: 30, haze: 0.6,
-  SITES, CIVICS, PADS, ROADS, LOTS, PLAYS, RINKS, GARAGES, HUTS, KIOSKS, SHOPS: [], MARKET: null, FACTORY: null, COTTAGES, FAR: [], HORIZON: [], APRON, TRAILS, BEDS: [], CARS: [], RIDES, LINES: [], finish, grove, around,
+  SITES, CIVICS, PADS, ROADS, LOTS, PLAYS, RINKS, GARAGES, HUTS, KIOSKS, SHOPS: [], MARKET: null, FACTORY: null, COTTAGES, FAR: [], HORIZON: [], APRON, TRAILS, BEDS: [], CARS: [], RIDES, YARD: YARDSET, LINES: [], finish, grove, around,
   SPAWN: [-262, 0, 46], SPAWN_YAW: -1.2, VIEW: [[-262, 3, 46], [-230, 10, 34]],
 };

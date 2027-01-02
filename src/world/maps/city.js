@@ -1,5 +1,6 @@
 // Карта «Город»: двенадцать девятиэтажек строчками (семь на западе, одна поперёк, четыре по другую сторону от неё), магазины, завод, частный сектор.
 
+import { fill } from './fill.js';
 import { PI, BAY, site, at, doors, dice, parking } from './kit.js';
 
 // первыми идут дома у места старта. Чертежей четыре (вид и зерно), поэтому дальние дома рисуются общими моделями
@@ -58,6 +59,11 @@ const TRAILS = [[0.9, [[-72, -12], [-70, -4], [-64, 8], [-66, 13]]], [0.8, [[-12
 /** Вскопанные грядки за домами частного сектора: [x, z, пол-ширины, пол-глубины]. */
 const BEDS = COTTAGES.map(([x, z, a]) => [x - 4, z + (a < 1 ? -7.2 : 9), 3.4, a < 1 ? 1.6 : 3]);
 
+/** Свободные места дворов: гаражи, парковки, площадки и мелочь. */
+const EXTRA = { SITES, ROADS, LOTS, PLAYS, RINKS, GARAGES, HUTS, KIOSKS, APRON, TRAILS, WALKS: PATHS }, YARDSET = fill(EXTRA, { lots: 2, bays: 5, garages: 1, build: 1, rinks: 1, pipes: 3, plays: 2, shells: 4, tp: 3, kiosks: 2, cellars: 2, trash: 5, dogs: 1, sport: 5, huts: 7, pong: 4, tables: 9, heaps: 4, lawns: 12, spools: 3 }, {
+  half: [168, 118], taken: [[MARKET.c[0], MARKET.c[1], 13, 12, 0], ...SHOPS.map(([x, z, a, n]) => [x, z + 2, n * 2.5 + 1, 8, a]), [(F[0] + F[2]) / 2, (F[1] + F[3]) / 2, (F[2] - F[0]) / 2 + 2, (F[3] - F[1]) / 2 + 2, 0], ...COTTAGES.map(([x, z, a]) => [x, z, 11, 13, a]), ...FAR.map((f) => [f[0], f[1], f[2] / 2 + 1, 8, f[4]]), ...SITES.map((h) => [...at(h, 17.6, -9), 1.6, 3.4, h.yaw])],
+  keep: [[-44.5, 6.5, 8], [9, -77, 2], [26, -76.4, 2], [-30.6, -96, 2], [-30, -66, 2], [-30.4, -33, 2], [-30.6, 16, 2], [-124.6, 40, 2], [-124.8, 66, 2], [-124.4, 90, 2]], seed: 11, far: 40 });
+
 // ---------------------------------------------------------------- машины: [x, z, угол, цвет, масштаб]
 const rnd = dice(77), { cars, put } = parking(rnd);
 for (const s of SITES) if (s !== ACROSS) for (const u of [-12, -2.2, 3.4, 13.2]) if (rnd() < 0.62) put(at(s, u + rnd() * 1.2, 14.1), s.yaw + (rnd() < 0.5 ? PI : 0));
@@ -69,7 +75,7 @@ const RIDES = [[0, 1, 30, 9, 0xd8d6cf], [0, 1, 150, 8.4, 0x8c2f22], [0, 1, 262, 
 // столбы с проводами
 const LINES = [[[9, -77], [26, -76.4], [48, -77.4], [71, -77], [94, -77]], [[-30.6, -96], [-30, -66], [-30.4, -33], [-30.6, 16]], [[103, -94], [103.3, -66], [103, -36], [103, -12]], [[-124.6, 40], [-124.8, 66], [-124.4, 90]]];
 // площадки с баками: [x, z, угол]; ковровые перекладины
-const BINS = SITES.flatMap((h) => [0, 1, 2].map((i) => [...at(h, 17.6, -7.5 - i * 1.5), h.yaw + PI / 2 + 0.06 * (i - 1)])), RACKS = SITES.map((h, n) => [...at(h, n % 2 ? -5 : 5, -14.5), h.yaw + 0.3]);
+const BINS = [...(EXTRA.BINS2 || []), ...SITES.flatMap((h) => [0, 1, 2].map((i) => [...at(h, 17.6, -7.5 - i * 1.5), h.yaw + PI / 2 + 0.06 * (i - 1)]))], RACKS = SITES.map((h, n) => [...at(h, n % 2 ? -5 : 5, -14.5), h.yaw + 0.3]);
 
 /** Что зависит от соседей: фонари не стоят на дороге и в стене. */
 function finish({ toRoad, solid }) {
@@ -89,6 +95,6 @@ function grove(put, R) {
 export const CITY = {
   id: 'city', title: 'Город', about: '12 девятиэтажек, магазины, завод и частный сектор', card: 'kvartal.webp', curve: true,
   span: 360, paper: 2048, marks: 1024, half: [172, 125], near: [172, 130], dig: [-144, -112, 40, 28], reach: 400, band: 290, wake: 40,
-  SITES, ROADS, LOTS, PLAYS, RINKS, GARAGES, HUTS, KIOSKS, SHOPS, MARKET, FACTORY, COTTAGES, FAR, HORIZON, APRON, PATHS, TRAILS, BEDS, CARS: cars, RIDES, LINES, BINS, RACKS, finish, grove, ban: [F[0] - 2, F[1] - 2, F[2] + 2, F[3] + 2],
+  SITES, ROADS, LOTS, PLAYS, RINKS, GARAGES, HUTS, KIOSKS, SHOPS, MARKET, FACTORY, COTTAGES, FAR, HORIZON, APRON, PATHS, TRAILS, BEDS, YARD: YARDSET, CARS: cars, RIDES, LINES, BINS, RACKS, finish, grove, ban: [F[0] - 2, F[1] - 2, F[2] + 2, F[3] + 2],
   SPAWN: [-44.5, 0, 6.5], SPAWN_YAW: 1.15, birds: [-30, 5], VIEW: [[-43.6, 2.6, 7.4], [-74.3, 9.1, -6.2]],
 };

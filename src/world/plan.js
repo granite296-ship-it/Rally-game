@@ -54,10 +54,11 @@ export const inLot = lookup(LOT), inApron = lookup(APRON);
 const SQUARE = MARKET ? [[...MARKET.c, 12.6, 11.4, 0]] : []; // рынок вымощен плиткой
 export const PAVED = [...LOT, ...APRON, ...RINKS.map((r) => [...r.c, r.hx, r.hz, r.yaw])];
 export const TILED = [...SQUARE, ...SHOPS.map(([x, z, a, n]) => [x + 6.6 * Math.sin(a), z + 6.6 * Math.cos(a), n * 2.5 + 1, 1.9, a]), ...HUTS.stop.map(([x, z, a]) => [x, z, 3.4, 1.8, MAP.curve ? 0 : a]), ...KIOSKS.map(([x, z, a]) => [x + 2.5 * Math.sin(a), z + 2.5 * Math.cos(a), 3.6, 1.3, a])];
+const things = lookup(MAP.YARD?.boxes || [], 2);
 const paved = lookup(PAVED), tiled = lookup(TILED), distant = lookup([...FAR.map((f) => [f[0], f[1], f[2] / 2, 7, f[4]]), ...(MAP.around?.boxes || [])], 8);
 const inPlay = (x, z) => PLAYS.some(([a, b]) => Math.hypot((x - a) / 7.2, (z - b) / 6) < 1);
 /** Можно ли посадить дерево: m — запас в метрах. */
-export const free = (x, z, m) => toRoad(x, z) > m && !solid(x, z, m + 1.6) && !paved(x, z, m) && !tiled(x, z, m) && !distant(x, z, m + 1.5) && !inPlay(x, z) && !(B && x > B[0] && x < B[2] && z > B[1] && z < B[3]);
+export const free = (x, z, m) => toRoad(x, z) > m && !solid(x, z, m + 1.6) && !paved(x, z, m) && !tiled(x, z, m) && !distant(x, z, m + 1.5) && !things(x, z, Math.min(m, 1.6)) && !inPlay(x, z) && !(B && x > B[0] && x < B[2] && z > B[1] && z < B[3]);
 
 const done = MAP.finish({ toRoad, solid, free, inLot, distant, DOORS });
 export const LAMPS = done.LAMPS, CARS = done.CARS || MAP.CARS, PATHS = done.PATHS || MAP.PATHS, BINS = done.BINS || MAP.BINS, RACKS = done.RACKS || MAP.RACKS, ZEBRAS = done.ZEBRAS, SIGNS = done.SIGNS, ADS = done.ADS;

@@ -11,6 +11,7 @@ import { makeRng, clamp } from '../core/math.js';
 import { LAYERS, L } from './layers.js';
 import { MAP, FAR, ROADS, LOTS, BAY, PLAYS, RINKS, HUTS, KIOSKS, MARKET, FACTORY, COTTAGES, SHOPS, DOORS, LINES, SITES, ZEBRAS, SIGNS, ADS, at, toRoad, inLot, inApron, solid } from './plan.js';
 import { Around } from './around.js';
+import { furnishYards } from './yards.js';
 import { ripple } from '../blast.js';
 import { Herd } from '../render/herd.js';
 import { LIT } from '../render/light.js';
@@ -206,6 +207,7 @@ export class Quarter {
     for (let k = 0; k < 4; k++) this.same('play', signs.filter((q) => q[3] === k), [bar(0, 1.25, 0, 0.05, 2.5, 0.05, 0xb8b8b4)], { box: [0.05, 1.25, 0.05], m: 16, near: 1.2, far: 6, h: 2.5, see: 120, also: [[new THREE.PlaneGeometry(0.66, 0.66).translate(0, 2.25, 0.04), new THREE.MeshStandardMaterial({ map: this.badge(k), roughness: 0.5, side: THREE.DoubleSide, transparent: true, alphaTest: 0.5 })]] });
     const ads = ADS || [[-74, 91.6, 0.25, 'ЗАВОД ЖБИ', 'Плиты, кольца, забор', '#1f4f7a'], [60, 91, -0.2, 'ОКНА · ДВЕРИ', 'Ставим за один день', '#a8441c'], [-27.5, -52, 1.2, 'НОВЫЙ РАЙОН', 'Дома, которые стоят', '#2f6a3a']], boards = this.same('play', ads, [bar(0, 1.7, -0.1, 0.24, 3.4, 0.24, 0x5a6266), bar(0, 4.3, -0.06, 5.2, 2.7, 0.14, 0x6a7276), bar(0, 2.92, 0.1, 5.2, 0.06, 0.4, 0x4a5256)], { box: [0.3, 2.6, 0.15], m: 480, near: 2.4, far: 3.6, h: 5.6, big: 1, see: 200 });
     boards.forEach((o, i) => { o.extras = [[new THREE.PlaneGeometry(5, 2.5), this.board(...ads[i].slice(3)), new M4().makeTranslation(0, 4.3, 0.02)]]; });
+    furnishYards(this, MAP.YARD);
     const pots = SHOPS.flatMap(([x, z, a, n]) => grid(n + 1, (i) => [x + (i - n / 2) * 4.6, z + 8.1, a])); this.same('play', pots, [[0, 0.24, 0, 1.3, 0.48, 0.6, L.CONCRETE, 0xb0aca0], [0, 0.46, 0, 1.14, 0.08, 0.44, L.DIRT, 0xffffff], ...grid(9, (i) => [-0.48 + i * 0.12, 0.6 + (i % 2) * 0.05, (i % 3) * 0.13 - 0.13, 0.1, 0.16, 0.1, L.LEAVES, [0xd04a5a, 0xe8c040, 0xe8e4e0, 0x7a9a4a][i % 4]])], { box: [0.65, 0.3, 0.3], m: 260, near: 1.4, far: 4 });
   }
 

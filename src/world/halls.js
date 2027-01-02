@@ -4,6 +4,7 @@
 
 import { Building } from '../destruction/Structure.js';
 import { L } from './layers.js';
+import { hangDoor } from './doorkit.js';
 import { F } from './flats.js';
 import { COTTAGES, FACTORY, GARAGES, SHOPS } from './plan.js';
 
@@ -34,11 +35,8 @@ export class Kit {
     for (let i = 0; i < nx; i++) for (let j = 0; j < ny; j++) { if (skip?.(i, j)) continue; const u = a + f / 2 + ((w - f) * (i + 0.5)) / nx, v = y + f / 2 + ((h - f) * (j + 0.5)) / ny; el.glass.push({ c: X ? [u, v, p] : [p, v, u], w: (w - f) / nx - f, h: (h - f) / ny - f, axis: X ? 'z' : 'x', decor: d }); }
     return d;
   }
-  /** Распахнутая дверь с коробкой. */
-  door(el, along, [a, y, w, h], p, t, inw, c, lay = L.WOOD, fr = 0xd9d2c4) {
-    const X = along === 'x', b = (u, v, o, su, sv, so, q, l = lay) => (X ? [u, v, o, su, sv, so, l, q] : [o, v, u, so, sv, su, l, q]), P = (v) => this.loc(el, X ? [a - 0.08, v, p] : [p, v, a - 0.08]);
-    el.decor.push({ boxes: [b(a + 0.03, y + h / 2 - 0.02, p + inw * (t / 2 + w / 2), 0.05, h - 0.08, w - 0.08, c), b(a + 0.025, y + h / 2, p, 0.05, h, t + 0.03, fr), b(a + w - 0.025, y + h / 2, p, 0.05, h, t + 0.03, fr), b(a + w / 2, y + h - 0.025, p, w, 0.05, t + 0.03, fr)], anchors: [P(y + 0.6), P(y + 1.6)], need: 1, kind: 'door' });
-  }
+  /** Дверь на петлях: металлическая — железная, остальные филёнчатые. o — как в hangDoor. */
+  door(el, along, [a, y, w, h], p, t, inw, c, lay = L.WOOD, fr, o = {}) { return hangDoor(this.B, this.R, el, { along, a, b: a + w, p, y0: y, t, h: h - 0.02, inw, tint: c, trim: fr, kind: lay === L.METAL ? 'iron' : 'wood', ...(this.R() < 0.1 ? { open: 0, lock: true } : {}), ...o }); }
   /** Вывеска: короб на стене и надпись на нём. */
   sign(el, text, bg, c, w, h, neon = true) { const d = { boxes: [[c[0], c[1], c[2] - 0.05, w + 0.1, h + 0.1, 0.1, L.METAL, 0x4a4d50]], anchors: [this.loc(el, [c[0] - w * 0.3, c[1], el.o[2]]), this.loc(el, [c[0] + w * 0.3, c[1], el.o[2]])], need: 1, kind: 'rail' }; el.decor.push(d); this.B.signs.push({ text, bg, c: [c[0], c[1], c[2] + 0.006], w, h, d, neon }); }
   deco(el, boxes, at, o = {}) { el.decor.push({ boxes, anchors: at.map((p) => this.loc(el, p)), need: 1, kind: 'rail', ...o }); }
