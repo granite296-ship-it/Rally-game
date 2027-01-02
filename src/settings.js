@@ -36,10 +36,10 @@ export const TEX = [256, 512, 1024];
 export const REFLECT = [0, 0.35, 0.65];
 
 export const PRESETS = {
-  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, smoke: 0, debris: 0, litter: 0, tex: 0, relief: 0, grass: 0, bloom: true, smaa: false, film: true },
-  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, smoke: 1, debris: 1, litter: 1, tex: 1, relief: 0, grass: 1, bloom: true, smaa: true, film: true },
-  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, smoke: 2, debris: 2, litter: 3, tex: 2, relief: 1, grass: 2, bloom: true, smaa: true, film: true },
-  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, smoke: 3, debris: 3, litter: 4, tex: 2, relief: 2, grass: 3, bloom: true, smaa: true, film: true },
+  low: { res: isTouch ? res(0.95) : 75, shadow: 0, ao: 0, mirror: 0, smoke: 0, debris: 0, litter: 0, tex: 0, relief: 0, grass: 0, gi: 0, rays: 0, bloom: true, smaa: false, film: true },
+  mid: { res: res(1.25), shadow: 1, ao: 1, mirror: 0, smoke: 1, debris: 1, litter: 1, tex: 1, relief: 0, grass: 1, gi: 1, rays: 1, bloom: true, smaa: true, film: true },
+  high: { res: res(1.6), shadow: 2, ao: 1, mirror: 1, smoke: 2, debris: 2, litter: 3, tex: 2, relief: 1, grass: 2, gi: 2, rays: 2, bloom: true, smaa: true, film: true },
+  ultra: { res: res(2.3), shadow: 3, ao: 2, mirror: 2, smoke: 3, debris: 3, litter: 4, tex: 2, relief: 2, grass: 3, gi: 3, rays: 3, bloom: true, smaa: true, film: true },
 };
 const PRESET_KEYS = Object.keys(PRESETS.low);
 
@@ -70,7 +70,8 @@ export const SCHEMA = [
   ] },
   { id: 'world', title: 'Мир', items: [
     { k: 'season', label: 'Сезон', type: 'seg', wide: true, opts: [{ v: 0, t: 'Осень' }, { v: 1, t: 'Лето' }, { v: 2, t: 'Зима' }] },
-    { k: 'time', label: 'Освещение', hint: 'Ночью светят окна, фонари и фонарик в руке', type: 'seg', wide: true, opts: [{ v: 0, t: 'Ясно' }, { v: 3, t: 'Пасмурно' }, { v: 4, t: 'Туман' }, { v: 1, t: 'Закат' }, { v: 2, t: 'Ночь' }] },
+    { k: 'time', label: 'Освещение', hint: 'Ночью светят окна, фонари и фонарик в руке', type: 'seg', wide: true, opts: [{ v: 5, t: 'Утро' }, { v: 0, t: 'Ясно' }, { v: 3, t: 'Пасмурно' }, { v: 4, t: 'Туман' }, { v: 1, t: 'Закат' }, { v: 2, t: 'Ночь' }, { v: 6, t: 'Тьма' }] },
+    { k: 'lit', label: 'Свет в окнах и на улице', hint: 'Сколько окон и фонарей горит вечером и ночью; «Нет» — полный блэкаут', type: 'seg', wide: true, opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Мало' }, { v: 2, t: 'Обычно' }, { v: 3, t: 'Много' }] },
     { k: 'fall', label: 'Снег, пух, листопад', type: 'switch' },
   ] },
   { id: 'gfx', title: 'Графика', items: [
@@ -78,6 +79,8 @@ export const SCHEMA = [
     { k: 'res', label: 'Разрешение', type: 'range', min: 25, max: RES_MAX, step: 5, note: 'px' },
     { k: 'autoRes', label: 'Держать частоту', hint: 'Если не хватает скорости, ненадолго упадёт чёткость или число обломков', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 30, t: '30' }, { v: 60, t: '60' }, { v: 120, t: '120' }] },
     { k: 'shadow', label: 'Тени', type: 'seg', opts: LVL },
+    { k: 'gi', label: 'Глобальный свет', hint: 'Солнце отражается от земли и стен, во дворах темнее, тени видны до самого горизонта', type: 'seg', opts: LVL },
+    { k: 'rays', label: 'Лучи света', hint: 'Солнце видно в самом воздухе: между деревьями, в окнах, в пыли после взрыва; ночью светятся конусы под фонарями', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Лёгкие' }, { v: 2, t: 'Средние' }, { v: 3, t: 'Ультра' }] },
     { k: 'ao', label: 'Затенение в углах', type: 'seg', opts: [{ v: 0, t: 'Нет' }, { v: 1, t: 'Лёгкое' }, { v: 2, t: 'Полное' }] },
     { k: 'mirror', label: 'Отражения в лужах', type: 'seg', opts: [{ v: 0, t: 'Небо' }, { v: 1, t: 'Двор' }, { v: 2, t: 'Двор, чётко' }] },
     { k: 'tex', label: 'Текстуры', type: 'seg', opts: [{ v: 0, t: 'Низко' }, { v: 1, t: 'Средне' }, { v: 2, t: 'Высоко' }] },
@@ -125,7 +128,7 @@ const COMMON = {
   sens: 100, aimSens: 100, invert: false, gyro: 0, gyroSens: 100, btn: 100, btnA: 75, fire2: false, vibro: true, full: true,
   vol: 85, amb: 60, siren: false, crackle: false, dust: 1, linger: 1,
   artS: 0, artN: 8, artR: 9, artT: 0.5,
-  slots: KIT, slot: 0, fuse: 1, daze: true, season: 0, time: 0, fall: true,
+  slots: KIT, slot: 0, fuse: 1, daze: true, season: 0, time: 0, lit: 2, fall: true,
   power: 100, salvo: 1, reload: 2, auto: isTouch, flames: 2, rspeed: 100, spread: 100, drop: true, recoil: 100,
 };
 

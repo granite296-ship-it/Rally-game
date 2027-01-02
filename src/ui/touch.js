@@ -27,6 +27,7 @@ export class Touch {
     this.hold($('tAim'), (on) => { if (on) api.aim(); }, true); this.hold($('tBoom'), (on) => on && api.boom());
     // click при втором пальце на экране не приходит, поэтому и эти кнопки живут на pointer-событиях
     this.hold($('tSlow'), (on) => on && api.slow());
+    this.hold($('tTorch'), (on) => on && api.torch());
     this.hold($('tFly'), (on) => { if (on) { api.fly(); this.key('KeyC', false); } });
     this.hold($('tReset'), (on) => on || api.rebuild()); this.hold($('tMenu'), (on) => on || api.pause());
     [...$('rounds').children].forEach((b, i) => this.hold(b, (on) => { if (i > 3) { if (!on) api.bag(); } else if (on) { api.slot(i); this.buzz(12); } }));
@@ -83,10 +84,10 @@ export class Touch {
   }
 
   /** Подсветка переключателей. */
-  sync({ aim, slow, fly, crouch, charges }) {
+  sync({ aim, slow, fly, crouch, charges, torch }) {
     if (this._c !== !!charges) { this._c = !!charges; $('tBoom').hidden = !charges; }
-    const s = `${+aim}${+slow}${+fly}${+crouch}`; if (s === this._s) return; this._s = s;
-    $('tAim').classList.toggle('act', aim); $('tSlow').classList.toggle('act', slow); $('tFly').classList.toggle('act', fly); $('tCrouch').classList.toggle('act', crouch && !fly);
+    const s = `${+torch}${+aim}${+slow}${+fly}${+crouch}`; if (s === this._s) return; this._s = s;
+    $('tAim').classList.toggle('act', aim); $('tSlow').classList.toggle('act', slow); $('tTorch').classList.toggle('act', torch); $('tFly').classList.toggle('act', fly); $('tCrouch').classList.toggle('act', crouch && !fly);
   }
 
   applySettings(v) {

@@ -6,9 +6,9 @@ import { LightVolume } from './LightVolume.js';
 import { Batch } from './batch.js';
 import { clamp } from '../core/math.js';
 import { L } from '../world/layers.js';
-import { SNOW, LAMP, BOUNCE } from './mood.js';
+import { SNOW, LAMP, BOUNCE, SHARE } from './mood.js';
 import { DELVE, RELIEF, deepOf } from './relief.js';
-import { HITS, POCKS } from './pocks.js';
+import { HITS, POCKS, SHARD } from './pocks.js';
 import { paneMaterial } from './glass.js';
 
 const PARS = /* glsl */`
@@ -19,27 +19,25 @@ const FPARS = /* glsl */`
 uniform mat4 uHome; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform vec2 uScale[20];
 ${DELVE}
 vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
-uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick, uRoom, uSnow, uLamp; uniform vec3 uBounce; 
-vec3 gNrm; float gVis; float gPit; vec3 gGlow;
+uniform highp sampler3D uVis; uniform highp sampler3D uSoot; uniform vec3 uVolMin; uniform vec3 uVisInv; uniform vec3 uSootInv; uniform float uBrick, uRoom, uSnow, uLamp, uLit; uniform vec3 uBounce; 
+vec3 gNrm; float gVis, gSunIn; float gPit; vec3 gGlow;
 float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
 // сколы: отбитые пятна отделки и выбоины от осколков. >0 — внутри, величина растёт от кромки вглубь
-float chips(vec2 u, float a){
-  float f=n2(u*1.5)*.60+n2(u*4.7+7.)*.27+n2(u*19.+3.)*.13;
-  float q=(a*1.22-.13-f)*.6, m=9.;
-  if(a<.3) q=-1.;
-  vec2 g=u*6.5, c0=floor(g);
-  for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ vec2 c=c0+vec2(i,j); float k=h2(c+11.7); if(k>a*1.5) continue;
-    vec2 o=c+.2+.6*vec2(h2(c+1.3),h2(c+4.1)), d=g-o; float r=.07+.30*pow(h2(c+2.7),3.); float w=atan(d.y,d.x);
-    m=min(m, length(d)-r*(1.+.28*sin(w*3.+k*40.)+.18*sin(w*7.+k*90.))); }
-  return max(q, -m*.42);
+${SHARD}
+float chips(vec2 u, float a){ // отделка отстаёт крупными лоскутами, вокруг — сколы помельче
+  float f=n2(u*1.5)*.55+n2(u*4.7+7.)*.27+n2(u*19.+3.)*.18;
+  float q=a<.3?-1.:(a*1.22-.13-f)*.6, m=-1.; vec2 g=u*6.5, c0=floor(g), wp=vec2(0.); bool near=false;
+  for(int i=-1;i<=1;i++) for(int j=-1;j<=1;j++){ vec2 c=c0+vec2(i,j); float k=h2(c+11.7); if(k>a*1.5) continue; if(!near){ near=true; wp=rough(g); }
+    float r=.06+.26*pow(h2(c+2.7),3.), cr, e=shard(g-c-.2-.6*vec2(h2(c+1.3),h2(c+4.1))+wp*(.05+r*.5),c,r,h2(c+14.2),cr); m=max(m,(1.-e)*r); }
+  return max(q, m*.42);
 }
 ${POCKS}`;
 
 /** Общий материал здания: слой текстуры, трещины, сколы, копоть и затенение берутся из атрибутов и объёмов. */
 export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
   const mat = new THREE.MeshStandardMaterial({ roughness: 1, metalness: 0 });
-  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uRoom: { value: 0.14 }, uSnow: SNOW, uLamp: LAMP, uBounce: BOUNCE, uRelief: RELIEF, uHits: HITS.at, uHitN: HITS.n, uHome: { value: invMatrix.clone().invert() }, ...volume.uniforms() };
+  const uni = { uAlbedo: { value: tex.albedo }, uNormal: { value: tex.normal }, uScale: { value: tex.scale }, uInvB: { value: invMatrix }, uBrick: { value: brick ? 1 : 0 }, uRoom: { value: 0.14 }, uSnow: SNOW, uLamp: LAMP, uLit: SHARE, uBounce: BOUNCE, uRelief: RELIEF, uHits: HITS.at, uHitN: HITS.n, uHome: { value: invMatrix.clone().invert() }, ...volume.uniforms() };
   mat.userData.uniforms = uni;
   mat.onBeforeCompile = (sh) => {
     Object.assign(sh.uniforms, uni);
@@ -92,7 +90,7 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
               else if (cloth) { tint *= q > .01 ? .12 : .4; raw = 0.; } // ткань прожжена
               else if (inner) { // под обоями штукатурка, под ней кирпич или бетон
                 float thick = .115 + .17*(n2(vTuv*2.1 + 3.)-.35) + .05*(fine-.5), deep = step(thick, q); grime = deep > .5 ? 1. : .5;
-                if (deep > .5) { bool mason = uBrick > .5 && abs(vUp) < .7; lay = mason ? 4. : 1.; tint = mason ? vec3(.95,.88,.82) : vec3(1.); } // потолок и в кирпичном доме бетонный else { lay = 0.; tint = vec3(1.10,1.04,.93); }
+                if (deep > .5) { bool mason = uBrick > .5 && abs(vUp) < .7; lay = mason ? 4. : 1.; tint = mason ? vec3(.95,.88,.82) : vec3(1.); } /* потолок и в кирпичном доме бетонный */ else { lay = 0.; tint = vec3(1.10,1.04,.93); }
                 lip *= mix(.6, 1., smoothstep(.0, .012, abs(q - thick)));
               } else { lay = li == 3 || li == 4 ? 19. : li == 0 ? 1. : q < .06 ? 0. : 1.; tint = li == 3 || li == 4 ? mix(li == 3 ? vec3(2.3,2.1,1.9) : vec3(1.8,1.2,1.), vec3(.42,.38,.35), smoothstep(.006, .045, pk)) : vec3(1.); } // свежий излом кирпича светлый, в глубине тень
               li = int(lay);
@@ -163,14 +161,14 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
         col = mix(col, vec3(.018,.016,.015), soot); rgh = mix(rgh, .97, soot);
         // тлеющие угли, пока вещь ещё горит
         if (vChar > .2 && vChar < .99) { float e = smoothstep(.60, .72, n2(vTuv*21.)*.6 + n2(vTuv*55.)*.4 + (vChar-.6)*.35); gGlow = vec3(1.,.20,.03)*e*3.2; }
-        gVis = texture(uVis, (vVisP - uVolMin)*uVisInv).r;
+        vec2 vg = texture(uVis, (vVisP - uVolMin)*uVisInv).rg; gVis = vg.r; gSunIn = vg.g*vg.g*.502;
         gVis *= mix(.72, 1., tn.b);
         if (uSnow > .5 && vUp > .5 && vKind < 2.5) { // снег лежит на крыше, козырьках и отливах, но не на изломах
           met *= .2; float sn = smoothstep(.55, .85, vUp)*smoothstep(.55, .9, gVis)*(1. - soot)*(1. - raw)*smoothstep(.25, .45, fine + gVis*.2); col = mix(col, vec3(.80,.84,.90), sn); rgh = mix(rgh, .8, sn); }
         if (uLamp > 0. && inner || uLamp > 0. && (li == 9 || li >= 12 && li != 18)) { // вечером в комнатах горит свет; профлист бывает только снаружи
           float s = mod(vRest.x, 15.4), rm = s < 3.2 ? 0. : s < 6.4 ? 1. : s < 9. ? 2. : s < 12.2 ? 3. : 4., fl = floor((vRest.y - 1.05 + .1)/2.7);
-          float on = li == 8 ? .8 : step(.42, h2(vec2(rm + floor(vRest.x/15.4)*5. + uBrick*50. + step(0., vRest.z)*17., fl*7. + 3.)));
-          float hc = fract((vRest.y - 1.05)/2.7); gGlow += col*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*(1. - soot)*(.35 + .65*hc)*1.15; }
+          float on = li == 8 ? .8*step(.1, uLit) : step(1. - uLit, h2(vec2(rm + floor(vRest.x/15.4)*5. + uBrick*50. + step(0., vRest.z)*17., fl*7. + 3.)));
+          float hc = fract((vRest.y - 1.05)/2.7); gGlow += col*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*(1. - soot)*(.35 + .65*hc)*.36; }
         diffuseColor.rgb = col;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = rgh;').replace('#include <metalnessmap_fragment>', 'float metalnessFactor = met*(1. - soot);')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directDiffuse *= gSelf; reflectedLight.directSpecular *= gSelf;')
@@ -184,9 +182,11 @@ export function makeBuildingMaterial(tex, volume, invMatrix, brick) {
           vec2 nn = (tn.xy*2. - 1.)*1.15; nn *= 1. - .75*soot;
           normal = normalize(T*sc*nn.x + B*sc*nn.y + normal*sqrt(max(.05, 1. - dot(nn,nn)))); }`)
       .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += gGlow;')
-      .replace('#include <lights_fragment_maps>', /* glsl */`#include <lights_fragment_maps>
-        iblIrradiance *= gVis; radiance *= gVis*gVis;
-        iblIrradiance += vec3(.055,.052,.048)*(1. - gVis) + uBounce*gVis*(1. - gVis);`);
+      .replace('#include <lights_fragment_maps>', /* glsl */`
+        #define GI_ROOM gVis
+        #include <lights_fragment_maps>
+        radiance *= gVis*gVis;
+        iblIrradiance += vec3(.055,.052,.048)*(1. - gVis) + uBounce*6.25*gSunIn*tn.b;`); // солнце, отражённое от пола и стен комнаты
   };
   return mat;
 }
@@ -220,7 +220,7 @@ export class BuildingView {
 
   /** Дом переехал: всё, что посчитано в координатах мира, — заново. */
   move() {
-    const { b } = this, V = this.volume; V.cs = V.sn2 = undefined; this.matrix.makeRotationY(b.yaw).setPosition(...b.pos); this.material.userData.uniforms.uInvB.value.copy(this.matrix).invert(); this.material.userData.uniforms.uHome.value.copy(this.matrix);
+    const { b } = this, V = this.volume; V.cs = V.sn2 = undefined; V.relight(); this.matrix.makeRotationY(b.yaw).setPosition(...b.pos); this.material.userData.uniforms.uInvB.value.copy(this.matrix).invert(); this.material.userData.uniforms.uHome.value.copy(this.matrix);
     for (const h of this.elIds.values()) this.batch.matrix(h, this.matrix); for (const m of this.batch.pages) m.stale = true;
     for (const [o, h] of this.bodyIds) this.place(o, h);
     for (let i = 0; i < this.glass.count; i++) this.glass.setMatrixAt(i, this.m4.fromArray(this.rest, i * 16).premultiply(this.matrix)); this.glass.instanceMatrix.needsUpdate = true; this.glass.computeBoundingSphere();

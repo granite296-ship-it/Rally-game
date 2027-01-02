@@ -4,7 +4,8 @@
 
 import * as THREE from 'three';
 import { pointInPoly } from '../destruction/poly.js';
-import { clamp, hash } from '../core/math.js';
+import { clamp, hash, quatRotate } from '../core/math.js';
+import { SUN_DIR } from './mood.js';
 
 const H = 0.5, SH = 0.25, BOUNCE = 0.78;
 const TONE = Uint8Array.from({ length: 1024 }, (_, i) => Math.min(255, (0.04 + 0.96 * Math.pow(i / 1023, 0.62)) * 255));
@@ -29,7 +30,8 @@ export class LightVolume {
     this.val = new Float32Array(N).fill(1);
     this.block = [new Uint8Array(N), new Uint8Array(N), new Uint8Array(N)]; // грань между i и i+1 по оси
     this.out = new Uint8Array(N);
-    this.tex = vol(this.out, ...this.n);
+    this.sunny = new Float32Array(N); this.inj = new Float32Array(N); this.beam = new Float32Array(N); this.pair = new Uint8Array(N * 2); // солнце, отражённое внутрь комнат: сколько его здесь, сколько падает на стены рядом, прямой луч
+    this.tex = vol(this.pair, ...this.n, THREE.RGFormat);
     this.faces = new Map();
     this.dirty = new Set();
     this.sweeps = 0; this.wait = 0;
@@ -45,7 +47,7 @@ export class LightVolume {
     for (const el of b.elements) { this.mark(el); if (++n % 40 === 0) yield; }
     // начальное приближение: внутри темно
     this.each((i, x, y, z) => { if (x > 0 && x < s.len && z > -s.depth && z < s.depth && y < s.height - 0.5) this.val[i] = 0.1; });
-    for (let k = 0; k < 40; k++) { this.sweep(k & 1); yield; }
+    yield; this.pour(); this.lit = `${b.yaw.toFixed(2)} ${SUN_DIR.x.toFixed(3)} ${SUN_DIR.y.toFixed(3)}`; yield; for (let k = 0; k < 40; k++) { this.sweep(k & 1); yield; }
     this.write();
   }
 
@@ -77,30 +79,46 @@ export class LightVolume {
     this.faces.set(el, list);
   }
 
+  /**
+   * Прямое солнце внутри дома: идём по клеткам от солнца вглубь, свет проходит в окна и проломы и садится на пол и стены.
+   * Оттуда он расходится по комнате в sweep вместе со светом неба.
+   */
+  pour() {
+    const { b, n: [nx, ny, nz], beam: L, inj: J, block: [bx, by, bz] } = this, S = b.size, q = { x: 0, y: -Math.sin(b.yaw / 2), z: 0, w: Math.cos(b.yaw / 2) }, d = quatRotate(q, SUN_DIR.x, SUN_DIR.y, SUN_DIR.z, [0, 0, 0]), ax = Math.abs(d[0]), ay = Math.abs(d[1]), az = Math.abs(d[2]), sum = ax + ay + az, wx = ax / sum, wy = ay / sum, wz = az / sum, sy = nx, sz = nx * ny;
+    const fx = d[0] > 0, fz = d[2] > 0, i0 = Math.ceil(-this.min[0] / H), i1 = Math.floor((S.len - this.min[0]) / H), k0 = Math.ceil((-S.depth - this.min[2]) / H), k1 = Math.floor((S.depth - this.min[2]) / H), j1 = Math.floor((S.height - 0.4 - this.min[1]) / H); J.fill(0);
+    for (let c = 0; c < nz; c++) { const z = fz ? nz - 1 - c : c; for (let y = ny - 1; y >= 0; y--) for (let a = 0; a < nx; a++) {
+      const x = fx ? nx - 1 - a : a, i = z * sz + y * sy + x; if (!c || !a || y === ny - 1) { L[i] = 1; continue; }
+      const px = fx ? i + 1 : i - 1, pz = fz ? i + sz : i - sz, vx = bx[fx ? i : px] ? 0 : L[px], vy = by[i] ? 0 : L[i + sy], vz = bz[fz ? i : pz] ? 0 : L[pz], v = L[i] = vx * wx + vy * wy + vz * wz;
+      if (v > 0.02 && x >= i0 && x < i1 && z >= k0 && z < k1 && y > 0 && y < j1) J[i] = v * ((bx[fx ? i - 1 : i] ? ax : 0) + (by[i - sy] ? ay : 0) + (bz[fz ? i - sz : i] ? az : 0)) * 0.5; // упёрлось в пол или стену
+    } }
+  }
+  /** Солнце сдвинулось: пересветить комнаты, понемногу за кадр. */
+  relight() { const k = `${this.b.yaw.toFixed(2)} ${SUN_DIR.x.toFixed(3)} ${SUN_DIR.y.toFixed(3)}`; if (k === this.lit) return; this.lit = k; this.fresh = true; this.sweeps = Math.max(this.sweeps, 45); }
+
   /** part из of — обойти только часть слоёв: один проход растягивается на несколько кадров. */
   sweep(rev, part = 0, of = 1) {
-    const [nx, ny, nz] = this.n, v = this.val, [bx, by, bz] = this.block, sy = nx, sz = nx * ny;
+    const [nx, ny, nz] = this.n, v = this.val, g = this.sunny, J = this.inj, [bx, by, bz] = this.block, sy = nx, sz = nx * ny;
     const m = nz - 2; for (let q = 1 + Math.floor((m * part) / of), e = 1 + Math.floor((m * (part + 1)) / of); q < e; q++) {
       const z = rev ? nz - 1 - q : q;
       for (let y = 1; y < ny - 1; y++) {
         let i = z * sz + y * sy + 1;
         for (let x = 1; x < nx - 1; x++, i++) {
-          let s = 0, w = 6;
-          if (bx[i]) w -= BOUNCE; else s += v[i + 1];
-          if (bx[i - 1]) w -= BOUNCE; else s += v[i - 1];
-          if (by[i]) w -= BOUNCE; else s += v[i + sy];
-          if (by[i - sy]) w -= BOUNCE; else s += v[i - sy];
-          if (bz[i]) w -= BOUNCE; else s += v[i + sz];
-          if (bz[i - sz]) w -= BOUNCE; else s += v[i - sz];
-          v[i] = s / w;
+          let s = 0, w = 6, t = J[i];
+          if (bx[i]) w -= BOUNCE; else { s += v[i + 1]; t += g[i + 1]; }
+          if (bx[i - 1]) w -= BOUNCE; else { s += v[i - 1]; t += g[i - 1]; }
+          if (by[i]) w -= BOUNCE; else { s += v[i + sy]; t += g[i + sy]; }
+          if (by[i - sy]) w -= BOUNCE; else { s += v[i - sy]; t += g[i - sy]; }
+          if (bz[i]) w -= BOUNCE; else { s += v[i + sz]; t += g[i + sz]; }
+          if (bz[i - sz]) w -= BOUNCE; else { s += v[i - sz]; t += g[i - sz]; }
+          v[i] = s / w; g[i] = t / w;
         }
       }
     }
   }
 
   write() {
-    const v = this.val, o = this.out;
-    for (let i = 0; i < v.length; i++) o[i] = TONE[Math.min(1023, (v[i] * 1023.5) | 0)];
+    const v = this.val, o = this.out, g = this.sunny, P = this.pair;
+    for (let i = 0; i < v.length; i++) { P[i * 2] = o[i] = TONE[Math.min(1023, (v[i] * 1023.5) | 0)]; P[i * 2 + 1] = Math.min(255, Math.sqrt(g[i]) * 360); } // корень: полутёмным комнатам нужна точность
     this.tex.needsUpdate = true;
   }
 
@@ -116,9 +134,10 @@ export class LightVolume {
     this.wait -= dt;
     if (this.dirty.size && this.wait <= 0) {
       const t0 = performance.now(); for (const el of this.dirty) { this.mark(el); this.dirty.delete(el); if (performance.now() - t0 > 1.5) break; }
-      this.sweeps = Math.max(this.sweeps, 30); this.wait = this.dirty.size ? 0 : 0.25;
+      this.sweeps = Math.max(this.sweeps, 30); this.wait = this.dirty.size ? 0 : 0.25; this.redo = !this.dirty.size;
     }
     if (this.sweeps > 0) {
+      if (this.fresh || this.redo) { this.fresh = this.redo = false; this.pour(); }
       const q = --this.sweeps; this.sweep(Math.floor(q / 3) & 1, 2 - (q % 3), 3); // по трети прохода за кадр: свет доходит в комнату за полсекунды, зато без рывка
       if (q % 9 === 0) this.write();
     }

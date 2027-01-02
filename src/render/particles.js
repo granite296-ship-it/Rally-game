@@ -263,7 +263,7 @@ export class Particles {
       const a = r(), b = r(), c = r(), l = Math.hypot(a, b, c) + 0.01, sp = rr(3, 15) * S;
       this.add(x + a * 0.5, y + b * 0.5, z + c * 0.5, (a / l) * sp - dx * 3, (b / l) * sp + 1, (c / l) * sp - dz * 3, { life: rr(0.6, 2.1), s0: 0.4 * S, s1: rr(1.2, 2.7) * S, c: [0.050, 0.045, 0.041], a: 0.95, t: 1.15, cool: rr(7, 16), drag: 5.4, lift: 1.3, hard: 1, swirl: 1.6 });
     }
-    if (S > 0.7 && smoke > 0.3) this.vol.column(x + q[0] * 0.5, y, z + q[2] * 0.5, 0.45 * S, 8 * S, 0.35, [0.10, 0.096, 0.09], 0.42, 0.2); // пробоина ещё курится
+    if (S > 0.7 && smoke > 0.3) { const wall = Math.abs(q[1]) < 0.5; this.vol.column(x + q[0] * 0.35, y - (wall ? 0.3 : 0), z + q[2] * 0.35, 0.5 * S, 11 * S, 0.45, [0.062, 0.058, 0.054], 0.62, 0.3, !wall); } // дымит сама пробоина: столб не сползает к земле
     smoke *= 0.45 + 0.55 * D;
     for (let i = N(9 * smoke); i > 0; i--) { // дым, который расползается дальше шара
       const a = r(), b = r(), c = r(), w = 0.075 * rr(0.7, 2);
@@ -287,18 +287,18 @@ export class Particles {
   /** Разрыв в земле: вспышка тонет в чёрном дыму, грунт встаёт веером струй. k: РПГ 0,2, миномёт 0,3, 152 мм 0,5. */
   burst(x, y, z, k, { hard = false, snow = false } = {}) {
     const r = () => Math.random() - 0.5, rr = (a, b) => a + (b - a) * Math.random(), N = (q) => this.many(q * (0.55 + 0.9 * k)), q = Math.sqrt(k), D = 0.55 + 0.45 * Math.min(1, this.dustK);
-    const soil = snow ? [0.62, 0.64, 0.68] : hard ? [0.17, 0.16, 0.15] : [0.115, 0.083, 0.056]; this.lightWp.set(x, y + 0.5, z, 60 + 500 * k);
+    const soil = snow ? [0.62, 0.64, 0.68] : hard ? [0.17, 0.16, 0.15] : [0.115, 0.083, 0.056], soot = [0.062, 0.058, 0.054]; /* дым серо-чёрный, цвет земли только у самой земли */ this.lightWp.set(x, y + 0.5, z, 60 + 500 * k);
     if (this.vol.room > 3) {
       this.vol.ball(x, y + 0.8 * q, z, { R: 3.6 * q, life: 1.6 + 1.6 * q, rise: 4 * q, hot: 1.2, cool: 4.4, grow: 16, lag: 0.3, c: [0.05, 0.042, 0.035], fine: 2.1, dens: 1.1, roll: 1.1, floor: y - 0.1 });
-      this.vol.ball(x, y + 1.6 * q, z, { wait: 0.06, R: 4.6 * q, life: 5 + 3.5 * q, rise: 5.5 * q, hot: 0.45, cool: 3, grow: 4, lag: 0.12, c: soil.map((c) => c * 0.62 + 0.012), fine: 2.3, dens: 0.9, roll: 1.7, floor: y - 0.1 });
-      this.vol.column(x, y, z, (k > 0.42 ? 1.3 : 0.8) * q, (k > 0.42 ? 15 : 10) * q, k > 0.42 ? 1 : 0.35, soil.map((c) => c * 0.7), k > 0.42 ? 0.85 : 0.5, 0.2);
+      this.vol.ball(x, y + 1.6 * q, z, { wait: 0.06, R: 4.6 * q, life: 5 + 3.5 * q, rise: 5.5 * q, hot: 0.45, cool: 3, grow: 4, lag: 0.12, c: soot, fine: 2.3, dens: 0.9, roll: 1.7, floor: y - 0.1 });
+      this.vol.column(x, y, z, (k > 0.42 ? 1.3 : 0.8) * q, (k > 0.42 ? 15 : 10) * q, k > 0.42 ? 1 : 0.35, soot, k > 0.42 ? 0.85 : 0.5, 0.2);
     } else for (let i = N(22); i > 0; i--) { const t = rr(0, 6.28), u = rr(0.15, 1.5), s = rr(5, 27) * q, w = rr(0.028, 0.07); this.add(x, y + 0.3, z, Math.cos(t) * Math.cos(u) * s, Math.sin(u) * s + 2, Math.sin(t) * Math.cos(u) * s, { life: rr(1.8, 5), s0: 1.2 * q, s1: rr(3.6, 7) * q, c: [w * 1.06, w, w * 0.94], a: rr(0.5, 0.95), t: 1.1, cool: rr(7, 15), drag: rr(1.7, 4.4), lift: rr(0.1, 1.7), hard: i % 3, swirl: 2.6 }); }
-    if (this.vol.room > 1) this.vol.ball(x, y, z, { R: 7.2 * q, life: 2.7 + 1.3 * q, rise: 0, hot: 0.55, cool: 6, grow: 5.5, lag: 0.12, c: soil.map((c) => c * 0.8), fine: 2.8, dens: 1.5, fan: 0.16, floor: y - 0.1, squash: 1.15 }); // грунт встаёт веером
+    if (this.vol.room > 1) this.vol.ball(x, y, z, { R: 7.2 * q, life: 2.7 + 1.3 * q, rise: 0, hot: 0.55, cool: 6, grow: 5.5, lag: 0.12, c: soil.map((c, i) => c * 0.45 + soot[i] * 0.4), fine: 2.8, dens: 1.5, fan: 0.16, floor: y - 0.1, squash: 1.15 }); // грунт встаёт веером
     const J = 6 + Math.round(4 * q); for (let j = 0; j < J; j++) { // отдельные струи обгоняют веер
       const t = (j / J) * 6.28 + r() * 0.5, u = j % 3 ? rr(0.95, 1.5) : rr(0.5, 0.95), V = rr(17, 36) * q, ct = Math.cos(t) * Math.cos(u), su = Math.sin(u), st = Math.sin(t) * Math.cos(u);
       for (let m = Math.max(3, N(6)), i = m; i > 0; i--) { const f = i / m, s = V * (0.35 + 0.75 * f), w = rr(0.75, 1.3); this.add(x + ct * k, y + 0.2, z + st * k, ct * s + r() * 0.9, su * s, st * s + r() * 0.9, { life: rr(1.5, 3.1) * (0.7 + 0.6 * q), s0: (0.7 - 0.35 * f) * q, s1: rr(1.3, 2.4) * q * (1.2 - 0.6 * f), c: soil.map((c) => c * w), a: rr(0.45, 0.8), drag: 0.75, lift: -8.2, hard: 1, swirl: 0.4, jet: 1 }); }
     }
-    for (let i = N(26 * D); i > 0; i--) { const t = rr(0, 6.28), s = rr(6, 30) * q, w = rr(0.24, 0.36) * (snow ? 1.8 : 1); this.add(x + Math.cos(t) * k, rr(0.2, 0.8), z + Math.sin(t) * k, Math.cos(t) * s, rr(0.2, 2), Math.sin(t) * s, { life: rr(3, 8), s0: 0.8 * q, s1: rr(2.8, 5.6) * q, c: [w * 0.8, w * 0.74, w * 0.64], a: rr(0.12, 0.26), drag: 2, lift: 0.03, swirl: 1.4, jet: 0.6 }); } // низом бежит пыль
+    for (let i = N(26 * D); i > 0; i--) { const t = rr(0, 6.28), s = rr(6, 30) * q, w = rr(0.24, 0.36) * (snow ? 1.8 : 1); this.add(x + Math.cos(t) * k, rr(0.2, 0.8), z + Math.sin(t) * k, Math.cos(t) * s, rr(0.2, 2), Math.sin(t) * s, { life: rr(3, 8), s0: 0.8 * q, s1: rr(2.8, 5.6) * q, c: [w * 0.72, w * 0.70, w * 0.66], a: rr(0.12, 0.26), drag: 2, lift: 0.03, swirl: 1.4, jet: 0.6 }); } // низом бежит пыль
     for (let i = N(9 * D); i > 0; i--) { const w = rr(0.26, 0.34); this.add(x + r() * 6 * q, rr(0.5, 4) * q, z + r() * 6 * q, r(), 0.3, r(), { wait: rr(0.6, 2), life: rr(9, 17), s0: 2 * q, s1: rr(5, 8) * q, c: [w, w * 0.95, w * 0.87], a: 0.16, drag: 0.6, lift: 0.05, swirl: 0.8 }); }
     if (k > 0.45) this.ring(x, y + 1.5 * q, z, 3.2 * q, 10.5 * q, 0.95);
     this.sparks(x, y + 0.2, z, N(70), { dir: [0, 0.5, 0], speed: 44 * q, size: 0.026, life: 1.3, cool: 1.1 });

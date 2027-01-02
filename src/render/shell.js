@@ -8,7 +8,8 @@ import { makeBuildingMaterial } from './BuildingView.js';
 import { softSun } from './sun.js';
 import { SHATTER } from './glass.js';
 import { Herd, share } from './herd.js';
-import { LAMP } from './mood.js';
+import { LAMP, SHARE } from './mood.js';
+import { LIT } from './light.js';
 
 const SHADE = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
 const FAR = 65, LOW = 190, DARK = 95, FINE = 0.05, BIG = 0.3; // с какого расстояния хватает упрощённой оболочки, с какого — самой простой, докуда нужна тень; мельче скольких м² граней в них нет
@@ -44,23 +45,23 @@ export function* carve(b) {
 function windowMaterial(brick, many) {
   const mat = new THREE.MeshPhysicalMaterial({ color: 0xffffff, roughness: 0.03, metalness: 0, ior: 2.1, envMapIntensity: 1.1, side: THREE.DoubleSide });
   mat.onBeforeCompile = (sh) => {
-    sh.uniforms.uLamp = LAMP; sh.uniforms.uBrick = { value: brick ? 1 : 0 };
+    sh.uniforms.uLamp = LAMP; sh.uniforms.uLit = SHARE; sh.uniforms.uBrick = { value: brick ? 1 : 0 };
     sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aBroke; attribute vec3 aC; flat varying vec3 vC; flat varying vec4 vB; varying vec2 vQ;')
       .replace('#include <project_vertex>', many ? '#include <project_vertex>\nvC = aC; vB = vec4(0.); vQ = uv;' : '#include <project_vertex>\nvC = instanceMatrix[3].xyz; vB = vec4(aBroke, fract(float(gl_InstanceID)*.61803 + .11), length(instanceMatrix[0].xyz), length(instanceMatrix[1].xyz)); vQ = position.xy + .5;'); mat.defines.USE_UV = '';
     sh.fragmentShader = softSun(sh.fragmentShader).replace('#include <common>', `#include <common>
-      uniform float uLamp, uBrick; flat varying vec3 vC; flat varying vec4 vB; varying vec2 vQ;
+      uniform float uLamp, uLit, uBrick; flat varying vec3 vC; flat varying vec4 vB; varying vec2 vQ;
       float h2(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
       float n2(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h2(i),h2(i+vec2(1,0)),f.x),mix(h2(i+vec2(0,1)),h2(i+vec2(1,1)),f.x),f.y); }
       ${many ? '' : SHATTER}`)
       .replace('#include <color_fragment>', /* glsl */`
         float s = mod(vC.x, 15.4), rm = s < 3.2 ? 0. : s < 6.4 ? 1. : s < 9. ? 2. : s < 12.2 ? 3. : 4., fl = floor((vC.y - .95)/2.7), sd = step(0., vC.z), un = h2(vec2(rm + floor(vC.x/15.4)*5. + sd*40., fl));
-        float on = step(.42, h2(vec2(rm + floor(vC.x/15.4)*5. + uBrick*50. + sd*17., fl*7. + 3.)));
+        float on = step(1. - uLit, h2(vec2(rm + floor(vC.x/15.4)*5. + uBrick*50. + sd*17., fl*7. + 3.)));
         float side = min(vQ.x, 1. - vQ.x), veil = un < .75 ? 1. - smoothstep(.16 + .14*un, .2 + .14*un, side) : .35, fold = .8 + .2*sin(vQ.x*70. + un*9.);
         vec3 cloth = (un < .25 ? vec3(.62,.56,.45) : un < .5 ? vec3(.45,.5,.42) : vec3(.6,.58,.56))*fold, room = vec3(.055,.05,.045)*(.5 + vQ.y);
         vec4 bk = vec4(0.); ${many ? '' : 'if (vB.x < 0.) bk.x = 1.; else if (vB.x > 0.) bk = shatter(vQ*vB.zw, vB.zw, vB.y, vB.x);'} float gone = bk.x; // выбито: в раме остались куски с трещинами
         vec3 inn = mix(room, cloth*.34, veil*(1. - gone*.6)); inn = mix(inn, vec3(.5,.58,.55), bk.y*.8); diffuseColor.rgb = inn;`)
       .replace('#include <roughnessmap_fragment>', 'float roughnessFactor = mix(roughness, 1., gone);')
-      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += (inn*1.5 + .12)*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*.72;')
+      .replace('#include <emissivemap_fragment>', 'totalEmissiveRadiance += (inn*1.5 + .12)*mix(vec3(1.,.66,.34), vec3(.95,.85,.66), h2(vec2(rm, fl)))*on*uLamp*.40;')
       .replace('#include <lights_fragment_end>', '#include <lights_fragment_end>\nreflectedLight.directSpecular *= 1. - gone; reflectedLight.indirectSpecular *= 1. - gone;');
   };
   return mat;
@@ -92,7 +93,7 @@ export class Shell {
     const M = new THREE.Matrix4().makeRotationY(yaw).setPosition(...pos), put = (m) => { m.matrixAutoUpdate = false; m.matrix.copy(M); m.matrixWorld.copy(M); m.matrixWorldAutoUpdate = false; scene.add(m); return m; };
     const near = put(new THREE.Mesh(this.geo.near, this.mat)), far = put(new THREE.Mesh(this.geo.far, this.mat)); near.receiveShadow = far.receiveShadow = true;
     // тень всегда от упрощённой модели: она рисуется только в карту теней, в кадре — ничего
-    const sg = share(this.geo.far), dark = put(new THREE.Mesh(sg, SHADE)); dark.castShadow = true; dark.onBeforeRender = () => { sg.drawRange.count = 0; }; dark.onBeforeShadow = () => { sg.drawRange.count = Infinity; };
+    const sg = share(this.geo.far), dark = put(new THREE.Mesh(sg, SHADE)); dark.castShadow = true; dark.layers.enable(LIT); dark.onBeforeRender = () => { sg.drawRange.count = 0; }; dark.onBeforeShadow = () => { sg.drawRange.count = Infinity; };
     const g = share(this.pane), br = new THREE.InstancedBufferAttribute(new Float32Array(this.panes.length), 1); g.setAttribute('aBroke', br); const win = new THREE.InstancedMesh(g, this.glass, 0); win.instanceMatrix = this.at; win.count = this.panes.length; put(win);
     return new Stand(near, far, win, br, dark);
   }

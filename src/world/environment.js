@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { Terrain } from './terrain.js';
 import { Birds } from './birds.js';
 import { GUST, WAVE, DUSTY, gust } from '../render/gust.js';
-import { MOOD, SNOW, GREEN, LAMP } from '../render/mood.js';
+import { MOOD, SNOW, GREEN, LAMP, SHARE, LIGHTS } from '../render/mood.js';
 import { MAP, SPAWN, solid, free, HORIZON, ROADS, PATHS, TRAILS, PAVED, TILED, PLAYS, BEDS, SITES, SOLIDS, at, doors } from './plan.js';
 import { Herd } from '../render/herd.js';
 import { Quarter } from './quarter.js';
@@ -23,7 +23,7 @@ const SPAN = MAP.span, [HX, HZ] = MAP.half, ROOMY = (HX * HZ) / 21500, LAWN = 76
 
 export class Environment {
   constructor({ scene, tex, RAPIER, world, mirror }) {
-    this.surf = []; // дела, которые ждут прихода взрывной волны
+    this.lit = 2; this.surf = []; // дела, которые ждут прихода взрывной волны
     this.mirror = mirror;
     this.scene = scene; this.R = RAPIER; this.world = world; this.tex = tex;
     this.rng = makeRng(77);
@@ -152,7 +152,7 @@ export class Environment {
             mu += (rp*.030 + (gN.xy*2.-1.)*.05*(1.-smoothstep(.3,.8,gWet)))*clamp(3.5/max(vViewPosition.z,.5), .06, 1.);
             vec3 mr = min(textureLod(uMirror, mu, clamp((material.roughness-.08)*1.5,0.,1.)*uMirrorLod).rgb, vec3(16.));
             radiance = mix(radiance, mr, 1.-smoothstep(.55,.85,material.roughness)); }
-          radiance *= 1.+.9*smoothstep(.45,.9,gWet); // грязная плёнка на воде блестит сильнее чистой`);
+          radiance = uMirrorOn > .5 ? radiance*(1.+.9*smoothstep(.45,.9,gWet)) : min(radiance, uSkyM*1.3)*.7; // грязная плёнка на воде блестит сильнее чистой; без отражения двора лужа не должна белеть, как снег`);
     };
     const m = new THREE.Mesh(new THREE.PlaneGeometry(1600, 1600, 1, 1).rotateX(-Math.PI / 2), mat);
     m.receiveShadow = true; this.groundMesh = m; this.mirror.hide.push(m);
@@ -189,10 +189,13 @@ export class Environment {
   /** Сменить сезон и время суток: листва, трава, даль, осадки. */
   setMood(fall) {
     this.treeMat.season(MOOD.season); this.copse.season(MOOD.season); this.band.material.map = this.bandTex(MOOD.season); this.band.material.color.setScalar(Math.max(0.05, MOOD.light * (MOOD.time === 1 ? 0.75 : 1)));
-    this.weather.set(MOOD.season, MOOD, fall); this.quarter.lines.visible = MOOD.season !== 2; if (this.grassCount !== undefined) this.setGrass(this.grassCount); this.power(); this.street.glow(MOOD.lamp);
+    this.weather.set(MOOD.season, MOOD, fall); this.quarter.lines.visible = MOOD.season !== 2; if (this.grassCount !== undefined) this.setGrass(this.grassCount); this.power();
   }
   /** Свет в квартале: k — напряжение в сети от 0 до 1. */
-  power(k = this.volt ?? 1) { this.volt = k; LAMP.value = MOOD.lamp * k; this.lights.emissiveIntensity = (0.6 + 1.6 * MOOD.lamp) * k; this.quarter.light(k, MOOD.lamp); this.street.glow(MOOD.lamp * k); }
+  power(k = this.volt ?? 1) {
+    const v = this.volt; this.volt = k; const [share, pole] = LIGHTS[this.lit]; SHARE.value = share; if (!share) k = 0;
+    LAMP.value = MOOD.lamp * k; this.lights.emissiveIntensity = (0.6 + 1.6 * MOOD.lamp) * k * Math.min(1.6, share / 0.24); this.quarter.light(k, MOOD.lamp); this.street.every = pole; this.street.glow(MOOD.lamp * k); if (v !== this.volt) this.onPower?.();
+  }
 
   setGrass(count) {
     this.lawnMap(); const H = this.mirror.hide;
@@ -211,7 +214,7 @@ export class Environment {
       sh.uniforms.uT = this.time; sh.uniforms.uWave = WAVE; sh.uniforms.uDusty = DUSTY; sh.uniforms.uLawn = this.lawn; sh.uniforms.uSplat = { value: this.splatTex }; sh.uniforms.uCut = { value: this.cutTex };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nuniform float uT; uniform vec2 uLawn; uniform sampler2D uSplat; uniform highp sampler2D uCut; varying float vH; ${GUST}`).replace('#include <project_vertex>', '#include <project_vertex>\nif (gone > .5) gl_Position=vec4(0.,0.,-2.,1.);')
         .replace('#include <begin_vertex>', `#include <begin_vertex>\n vH=position.y/.2; vec3 ip=instanceMatrix[3].xyz; vec2 hop=floor((uLawn-ip.xz)/${LAWN}.+.5)*${LAWN}.; ip.xz+=hop; vec3 on=textureLod(uSplat,ip.xz/${SPAN}.+.5,0.).rgb; float edge=length(ip.xz-uLawn)/${LAWN / 2}.; float gone=step(.24,on.r)+step(.24,on.g)+step(.36,on.b)+step(1.,edge)+step(instanceMatrix[1].y,0.); transformed*=1.-smoothstep(.72,1.,edge); transformed.xz+=vec2(dot(hop,instanceMatrix[0].xz)/max(1e-4,dot(instanceMatrix[0].xz,instanceMatrix[0].xz)),dot(hop,instanceMatrix[2].xz)/max(1e-4,dot(instanceMatrix[2].xz,instanceMatrix[2].xz))); transformed.x+=sin(uT*1.9+ip.x*.6+ip.z*.4)*.035*vH; transformed.z+=cos(uT*1.5+ip.z*.7)*.025*vH; vec2 gw=gust(ip.xz); gw*=vH*.06/(1.+length(gw)*.35); vec3 gx=vec3(gw.x,0.,gw.y); transformed.x+=dot(gx,instanceMatrix[0].xyz); transformed.z+=dot(gx,instanceMatrix[2].xyz); transformed.y*=1.-min(.75,length(gw)*5.); { ivec2 cu=ivec2(floor((ip.xz-vec2(${Terrain.AREA[0]}.,${Terrain.AREA[1]}.))/${CUT})); ivec2 cs=textureSize(uCut,0); if(cu.x>=0&&cu.y>=0&&cu.x<cs.x*4&&cu.y<cs.y){ float cv=floor(texelFetch(uCut,ivec2(cu.x>>2,cu.y),0)[cu.x&3]*255.+.5); if(cv>254.) gone=1.; else if(cv>0.) transformed.y+=((cv-1.)/253.*6.-4.5)/max(.1,instanceMatrix[1].y); } }`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH; uniform float uDusty;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb*mix(.35,1.15,vH),vec3(.26,.24,.20)*mix(.5,1.1,vH),uDusty*.7);');
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH; uniform float uDusty;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb*mix(.35,1.15,vH),vec3(.26,.24,.20)*mix(.5,1.1,vH),uDusty*.7);').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal); nonPerturbedNormal = normal;'); // травинка светлая с обеих сторон
     };
     const im = new THREE.InstancedMesh(g, mat, count), m = new THREE.Matrix4(), c = new THREE.Color(), s = new THREE.Vector3(); this.lawn ??= { value: new THREE.Vector2() };
     let n = 0;

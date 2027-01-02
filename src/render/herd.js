@@ -20,7 +20,7 @@ export class Herd {
     this.levels = levels.map(({ to, parts, cast = true }) => {
       const at = new THREE.InstancedBufferAttribute(new Float32Array(n * 16), 16).setUsage(THREE.DynamicDrawUsage), ex = extra ? new THREE.InstancedBufferAttribute(new Float32Array(n * wide), wide).setUsage(THREE.DynamicDrawUsage) : null, ct = tint ? new THREE.InstancedBufferAttribute(new Float32Array(n * 3), 3).setUsage(THREE.DynamicDrawUsage) : null;
       const ims = parts.map(([g, m, depth, col]) => { const geo = ex ? share(g) : g; if (ex) geo.setAttribute(extra, ex); const im = new THREE.InstancedMesh(geo, m, 0); im.instanceMatrix = at; im.count = 0; im.visible = false; im.castShadow = cast; im.receiveShadow = true; im.frustumCulled = false; im.matrixAutoUpdate = false; im.renderOrder = order; if (depth) im.customDepthMaterial = depth; if (col) im.instanceColor = ct; scene.add(im); return im; });
-      return { to, at, ex, ct, ims, ids: new Uint16Array(n).fill(65535), k: 0, was: -1 };
+      return { to, cast, at, ex, ct, ims, ids: new Uint16Array(n).fill(65535), k: 0, was: -1 };
     });
     this.far = levels.at(-1).to; ALL.add(this);
   }
@@ -48,6 +48,16 @@ export class Herd {
       l.at.clearUpdateRanges(); l.at.addUpdateRange(0, k * 16); l.at.needsUpdate = true; if (l.ex) { l.ex.clearUpdateRanges(); l.ex.addUpdateRange(0, k * this.wide); l.ex.needsUpdate = true; } if (l.ct) { l.ct.clearUpdateRanges(); l.ct.addUpdateRange(0, k * 3); l.ct.needsUpdate = true; }
     }
     this.dirty = false;
+  }
+
+  /** Для запекания теней: в списки попадает всё, что отбрасывает тень, на всём районе или на его куске [x0, z0, x1, z1], а не только видимое. */
+  static freeze(area) {
+    for (const h of ALL) {
+      const L = h.levels; let q = -1; if (h.r > 1.4 && !h.off) L.forEach((l, i) => { if (l.cast) q = i; }); const A = h.array;
+      L.forEach((l, j) => { l.was = -1; l.ids.fill(65535); if (j !== q) { for (const im of l.ims) { im.count = 0; im.visible = false; } return; }
+        const B = l.at.array, w = h.wide; let k = 0; for (let i = 0; i < h.n; i++) { const o = i * 16, x = A[o + 12], z = A[o + 14]; if ((A[o + 5] === 0 && A[o] === 0) || (area && (x < area[0] - 60 || x > area[2] + 60 || z < area[1] - 60 || z > area[3] + 60))) continue; for (let e = 0; e < 16; e++) B[k * 16 + e] = A[o + e]; if (l.ex) for (let e = 0; e < w; e++) l.ex.array[k * w + e] = h.extra[i * w + e]; k++; }
+        for (const im of l.ims) { im.count = k; im.visible = k > 0; } l.at.clearUpdateRanges(); l.at.addUpdateRange(0, k * 16); l.at.needsUpdate = true; if (l.ex) { l.ex.clearUpdateRanges(); l.ex.addUpdateRange(0, k * w); l.ex.needsUpdate = true; } }); h.dirty = true;
+    }
   }
 
   /** Во сколько раз раньше подробная модель сменяется простой: растёт, когда телефон не успевает. */

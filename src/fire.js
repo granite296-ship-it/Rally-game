@@ -47,9 +47,9 @@ export class Fire {
   frame(q, heat = 0.12) { return q.d.gone ? null : this.add({ kind: 'decor', ref: q.d, q }, { fuel: DECOR[q.d.kind] * rr(0.8, 1.3), heat, grow: q.d.kind === 'cloth' ? 1.2 : 0.22 }); }
   car(c, heat = 0.3) { return c.ash ? null : this.add({ kind: 'car', ref: c }, { fuel: rr(34, 50), heat, grow: 0.3 }); }
   /** Очаг на полу: лужа горючего, паркет, хлам. */
-  spot(x, y, z, r = 0.5, fuel = 14, heat = 0.3) {
+  spot(x, y, z, r = 0.5, fuel = 14, heat = 0.3, oil = false) { // oil — разлито горючее; на голой земле без него горит пару секунд
     const o = this.down(x, y, z, 3.2); if (!o) return null;
-    return this.add({ kind: 'spot', ref: {} }, { x, y: o.y, z, ex: r, ey: 0.05, ez: r, fuel: fuel * rr(0.7, 1.3), heat });
+    return this.add({ kind: 'spot', ref: {} }, { x, y: o.y, z, ex: r, ey: 0.05, ez: r, fuel: fuel * rr(0.7, 1.3) * (o.obj || oil ? 1 : 0.12), heat });
   }
 
   down(x, y, z, d) {
@@ -71,6 +71,12 @@ export class Fire {
     for (const q of this.frames(P, r)) { if (q.d.gone) continue; const w = (q.d.host || q.b).toWorld(bounds(q.d).c), d = dist(...w); if (d < r && roll(d, q.d.kind === 'cloth' ? 1.3 : 0.8, w)) later(() => this.frame(q)); }
     for (const c of this.cars.list) { const t = c.rb.translation(), d = dist(t.x, t.y, t.z); if (d < r * 0.8 && roll(d)) later(() => this.car(c)); }
     for (let i = 0; i < 3 + k * 4; i++) if (R1() < k * 0.8) { const a = rr(0, 6.28), s = rr(0.3, r * 0.6); later(() => this.spot(P[0] + Math.cos(a) * s, P[1] + 0.3, P[2] + Math.sin(a) * s, rr(0.25, 0.6), rr(7, 18))); }
+  }
+
+  /** Снаряд влетел в квартиру: внутри загорается то, что ближе к пробоине, и хлам на полу. */
+  lodge(P, d, k) {
+    if (!this.level) return; const m = Math.min(5, Math.round(k * this.rate * rr(1.2, 2.6))); let hit = 0;
+    for (let i = 0; i < m * 3 && hit < m; i++) { const s = rr(0.8, 3.2), w = rr(-1.3, 1.3), x = P[0] + d[0] * s - d[2] * w, z = P[2] + d[2] * s + d[0] * w, o = this.down(x, P[1] + d[1] * s * 0.5 + 0.2, z, 3); if (!o?.obj) continue; hit++; if (o.obj.isProp && o.obj.fuel) this.prop(o.obj, 0.5); else this.add({ kind: 'spot', ref: {} }, { x, y: o.y, z, ex: rr(0.3, 0.65), ey: 0.06, ez: rr(0.3, 0.65), fuel: rr(22, 46), heat: 0.45 }); }
   }
 
   // ------------------------------------------------------------ жизнь очага
@@ -259,7 +265,7 @@ const q = n.host.ref.rb.rotation(), axis = [1 - 2 * (q.y * q.y + q.z * q.z), 2 *
     q.want += (n.heat - 0.45) * (1 - w.len / 6.5) * (0.5 + n.ex + n.ez);
   }
   flare(dt, vol) {
-    const T = this.tongues ??= []; for (let i = T.length - 1; i >= 0; i--) { const q = T[i], k = Math.min(1.25, q.want * 0.8); q.k += (k - q.k) * (1 - Math.exp(-dt * 1.2)); q.want = 0; if (q.k > 0.45 && i < 5) vol.plume(q, q.x + q.out[0] * 0.5, q.y - 0.1, q.z + q.out[1] * 0.5, 0.55, 0.55 + 0.5 * q.k, 0.5, 22, 0.022); // из окна валит чёрный столб if (q.k < 0.04 && !k) { T.splice(i, 1); continue; } if (q.k < 0.12) continue;
+    const T = this.tongues ??= []; for (let i = T.length - 1; i >= 0; i--) { const q = T[i], k = Math.min(1.25, q.want * 0.8); q.k += (k - q.k) * (1 - Math.exp(-dt * 1.2)); q.want = 0; if (q.k > 0.45 && i < 5) vol.plume(q, q.x + q.out[0] * 0.5, q.y - 0.1, q.z + q.out[1] * 0.5, 0.55, 0.55 + 0.5 * q.k, 0.5, 22, 0.022); if (q.k < 0.04 && !k) { T.splice(i, 1); continue; } if (q.k < 0.12) continue;
       const [ox, oz] = q.out, f = q.k * (0.9 + 0.1 * Math.sin(this.t * 6 + q.seed * 9)), rx = 0.14 + 0.34 * Math.abs(oz), rz = 0.14 + 0.34 * Math.abs(ox); vol.flame(q.x - ox * 0.2, q.y - 0.72, q.z - oz * 0.2, rx, 0.8 + 1.9 * f, rz, Math.min(1, 0.4 + f), q.seed, ox * (0.5 + 0.55 * f), oz * (0.5 + 0.55 * f), 1, 1.25); }
   }
 

@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { clamp, lerp } from './core/math.js';
 import { L } from './world/layers.js';
 import { FOG_COLOR, MOOD } from './render/mood.js';
+import { dimSky } from './render/sky.js';
 
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
 const WHITE = new THREE.Color(1, 1, 1), VEIL = new THREE.Color(0.50, 0.455, 0.385);
@@ -67,7 +68,7 @@ export class Aftermath {
     }
     // пелена: воздух мутнеет, солнце тускнеет, потом всё медленно оседает
     this.haze = Math.max(0, this.haze - dt * (0.012 + this.haze * 0.03)); this.seen = lerp(this.seen || 0, this.haze, 1 - Math.exp(-dt * 0.32));
-    const h = this.seen, f = g.scene.fog, U = fx.uniforms; f.density = MOOD.mist + 0.0125 * h; f.color.copy(VEIL).multiplyScalar(MOOD.light).lerp(FOG_COLOR, 1 - Math.min(0.85, h * 0.9)); U.uFog.value.copy(f.color); U.uFogD.value = f.density; g.sun.intensity = this.sun0 * (1 - 0.38 * Math.min(1, h)); U.uSunC.value.copy(g.sun.color).lerp(WHITE, 0.3).multiplyScalar(0.5 * MOOD.k * (1 - 0.3 * Math.min(1, h)));
+    const h = this.seen, f = g.scene.fog, U = fx.uniforms; f.density = MOOD.mist + 0.0125 * h; dimSky(1 - 0.3 * Math.min(1, h)); f.color.copy(VEIL).multiplyScalar(MOOD.light).lerp(FOG_COLOR, 1 - Math.min(0.85, h * 0.9)); U.uFog.value.copy(f.color); U.uFogD.value = f.density; g.sun.intensity = this.sun0 * (1 - 0.38 * Math.min(1, h)); U.uSunC.value.copy(g.sun.color).lerp(WHITE, 0.3).multiplyScalar(0.5 * MOOD.k * (1 - 0.3 * Math.min(1, h)));
     // контузия
     this.daze = Math.max(0, this.daze - dt * (0.05 + 0.1 * this.daze)); const q = this.daze, t = performance.now() * 0.001, D2 = g.post.grade.uniforms.uDaze.value;
     D2.set(Math.sin(t * 0.9) * 0.5 + 0.9, Math.cos(t * 1.3) * 0.5).multiplyScalar(q * q * 0.020);

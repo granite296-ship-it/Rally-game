@@ -1,63 +1,66 @@
-// Небо: градиент атмосферы + облака, один раз запекается в кубмапу (фон) и PMREM (рассеянный свет).
+// Небо: настоящие снимки (HDRI), ужатые в webp с логарифмической яркостью. Из одного снимка и фон, и рассеянный свет, и отражения.
+// Нижней полусферы на снимке нет: что снизу, считает глобальное освещение.
 
 import * as THREE from 'three';
-
-import { MOOD, SUN_DIR, SUN_COLOR, FOG_COLOR } from './mood.js';
+import { MOOD, SUN_DIR, SUN_COLOR, FOG_COLOR, FOG_TO, FOG_OFF } from './mood.js';
 export { SUN_DIR, SUN_COLOR, FOG_COLOR };
 
+const LOW = (4 * Math.PI) / 180; // снимок заходит на четыре градуса ниже горизонта
+const U = {
+  tSky: { value: null }, uTint: { value: new THREE.Vector3(1, 1, 1) }, uAz: { value: 0 }, uLift: { value: new THREE.Vector2(1, 1) }, uSunD: { value: SUN_DIR }, uSunC: { value: new THREE.Vector3() }, uDisc: { value: 0 }, uFogC: { value: FOG_COLOR }, uTo: FOG_TO, uOff: FOG_OFF, uDim: { value: 1 }, uHaze: { value: 16 }, uEnv: { value: 0 },
+};
 const FRAG = /* glsl */`
-varying vec3 vDir; uniform vec3 uSun, zen, hor, glow, c0, c1; uniform float uDisc, cov, star, uK;
-float h(vec2 p){ vec3 p3=fract(vec3(p.xyx)*.1031); p3+=dot(p3,p3.yzx+33.33); return fract((p3.x+p3.y)*p3.z); }
+precision highp float; varying vec3 vDir; uniform sampler2D tSky; uniform vec3 uTint, uSunD, uSunC, uFogC, uTo, uOff; uniform vec2 uLift; uniform float uHaze, uAz, uDisc, uDim, uEnv;
+float h(vec2 p){ vec3 q=fract(vec3(p.xyx)*.1031); q+=dot(q,q.yzx+33.33); return fract((q.x+q.y)*q.z); }
 float n(vec2 p){ vec2 i=floor(p),f=fract(p); f=f*f*(3.-2.*f); return mix(mix(h(i),h(i+vec2(1,0)),f.x),mix(h(i+vec2(0,1)),h(i+vec2(1,1)),f.x),f.y); }
-float fbm(vec2 p){ float s=0.,a=.5; mat2 m=mat2(1.6,1.2,-1.2,1.6); for(int i=0;i<7;i++){ s+=a*n(p); p=m*p; a*=.5; } return s; }
-float dens(vec2 p){ vec2 w=vec2(fbm(p*.7+3.),fbm(p*.7+9.)); float d=fbm(p*1.1+w*1.4); return smoothstep(.44+cov,.80+cov,d); }
+vec3 open(vec2 u){ vec3 e=textureLod(tSky,u,0.).rgb; return (exp2(e*8.3966)-1.)/24.; }
 void main(){
-  vec3 d=normalize(vDir); float y=max(d.y,0.); float s=max(dot(d,uSun),0.);
-  vec3 c=mix(hor,zen,pow(1.-pow(1.-y,2.6),.75));
-  c+=glow*(pow(s,6.)*.28+pow(s,40.)*.5)*(1.-y*.5);
-  c+=glow*vec3(1.,1.15,1.3)*pow(max(1.-y*3.2,0.),3.)*pow(s*.5+.5,3.)*.35;
-  if(d.y>0.){
-    vec2 p=d.xz/(d.y+.14)*1.15; float a=dens(p); vec2 ld=normalize(uSun.xz)*.16;
-    float sh=dens(p+ld)*.6+dens(p+ld*2.3)*.4; float lit=exp(-sh*1.9);
-    vec3 cl=mix(c0,c1,lit)+glow*pow(s,10.)*(1.-a)*1.4;
-    cl=mix(cl,hor*1.02,smoothstep(.34,.03,d.y));
-    if(star>.5){ vec3 g=floor(d*190.); float k=h(g.xy+g.z*17.3); c+=vec3(.8,.9,1.)*step(.9976,k)*fract(k*9173.)*.9*smoothstep(.02,.3,d.y)*(1.-a); }
-    c=mix(c,cl,a*smoothstep(.0,.16,d.y)*.94);
-    c+=uDisc*(1.-a*.9)*uK*(smoothstep(.99975,.9999,dot(d,uSun))*60.+pow(s,900.)*3.)*mix(vec3(1.),glow,.5);
-  } else c=mix(hor,hor*vec3(.33,.30,.25),smoothstep(0.,-.12,d.y));
-  gl_FragColor=vec4(c,1.);
+  vec3 d=normalize(vDir); float el=asin(clamp(d.y,-1.,1.));
+  if(uEnv>.5&&d.y<0.){ gl_FragColor=vec4(0.,0.,0.,1.); return; }
+  // солнце в игре стоит чуть не там, где на снимке: небо у горизонта сжимаем, чтобы они совпали
+  float q=el<uLift.x?el*uLift.y/uLift.x:uLift.y+(el-uLift.x)*(1.5707963-uLift.y)/(1.5707963-uLift.x); vec2 u=vec2(fract(.5+(atan(d.z,d.x)-uAz)/6.2831853),clamp((1.5707963-q)/(1.5707963+${LOW.toFixed(5)}),.0005,.9995));
+  if(uEnv<.5){ vec2 g=u*vec2(4096.,1070.)*.5; u+=(vec2(n(g),n(g+31.7))-.5)*vec2(1.5/4096.,1.5/1070.); } // края облаков рваные, а не размытые
+  vec3 c=open(u)*uTint; float s=dot(d,uSunD);
+  c+=uSunC*uDisc*(smoothstep(.99988,.99996,s)*34.+pow(max(s,0.),2600.)*3.); // сам диск снимок не сохранил
+  float w=.5+.5*dot(normalize(d.xz+1e-5),normalize(uSunD.xz)); vec3 f=uFogC*mix(uOff,uTo,w*w*w);
+  c=mix(c,f,d.y<0.?1.:exp(-d.y*uHaze)); gl_FragColor=vec4(c*uDim,1.);
 }`;
 
-/** Запечь небо. Повторно — после потери графического контекста. */
-export function bakeSky(renderer, scene, size = 1024) {
-  const mat = new THREE.ShaderMaterial({
-    side: THREE.BackSide, depthWrite: false, depthTest: false, toneMapped: false,
-    uniforms: { uSun: { value: SUN_DIR }, uDisc: { value: 0 }, cov: { value: MOOD.cov }, star: { value: 0 }, uK: { value: Math.min(1, MOOD.k / 4) }, ...Object.fromEntries(['zen', 'hor', 'glow', 'c0', 'c1'].map((k) => [k, { value: new THREE.Vector3(...MOOD[k]) }])) },
-    vertexShader: 'varying vec3 vDir; void main(){ vDir=position; gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.); }',
-    fragmentShader: FRAG,
-  });
-  const box = new THREE.Mesh(new THREE.BoxGeometry(10, 10, 10), mat), s = new THREE.Scene();
-  s.add(box);
-  const shot = (px, mips) => {
-    const rt = new THREE.WebGLCubeRenderTarget(px, { type: THREE.HalfFloatType, generateMipmaps: mips, minFilter: mips ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter });
-    new THREE.CubeCamera(0.1, 50, rt).update(renderer, s);
-    return rt;
-  };
-  const small = shot(256, true);
-  const pm = new THREE.PMREMGenerator(renderer);
-  const env2 = pm.fromCubemap(small.texture), env = env2.texture;
-  small.dispose(); pm.dispose();
-  mat.uniforms.uDisc.value = 1; mat.uniforms.star.value = MOOD.star;
-  const big = shot(size, false); scene.userData.sky?.forEach((t) => t.dispose()); scene.userData.sky = [big, env2];
-  scene.background = big.texture;
-  scene.environment = env;
-  scene.environmentIntensity = 0.95;
-  if (scene.fog) scene.fog.color.copy(FOG_COLOR); else scene.fog = new THREE.FogExp2(FOG_COLOR, MOOD.mist);
-  mat.dispose(); box.geometry.dispose();
+let dome = null; const cache = new Map();
+const material = () => new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, depthTest: true, depthFunc: THREE.LessEqualDepth, toneMapped: false, fog: false, uniforms: U, fragmentShader: FRAG,
+  vertexShader: 'varying vec3 vDir; void main(){ vDir=position; vec4 p=projectionMatrix*vec4(mat3(viewMatrix)*position,1.); gl_Position=p.xyww; }' });
+
+/** Скачать снимок. Не скачался — останется прежнее небо. */
+async function shot(name) {
+  if (cache.has(name)) return cache.get(name);
+  const r = await fetch(`./sky/${name}.webp`); if (!r.ok) throw new Error(`${name}: ${r.status}`);
+  const im = await createImageBitmap(await r.blob(), { premultiplyAlpha: 'none', colorSpaceConversion: 'none' }); cache.set(name, im); while (cache.size > 2) { const k = cache.keys().next().value; cache.delete(k); } return im;
+}
+function upload(im, small) {
+  const k = small ? 0.5 : 1; let src = im; if (k < 1) { src = document.createElement('canvas'); src.width = im.width * k; src.height = Math.round(im.height * k); src.getContext('2d').drawImage(im, 0, 0, src.width, src.height); }
+  const t = new THREE.Texture(src); t.flipY = false; t.colorSpace = THREE.NoColorSpace; t.generateMipmaps = false; t.minFilter = t.magFilter = THREE.LinearFilter; t.wrapS = THREE.RepeatWrapping; t.wrapT = THREE.ClampToEdgeWrapping; t.needsUpdate = true; return t;
 }
 
-export function createSky(renderer, scene, size) {
-  bakeSky(renderer, scene, size);
+/** Повесить небо под текущее настроение. small — половинный размер для слабых видеочипов. Повторно — и после потери контекста. */
+export async function bakeSky(renderer, scene, small = false) {
+  const want = MOOD.sky, turn = (bakeSky.turn = (bakeSky.turn || 0) + 1); let im = null;
+  try { im = await shot(want); } catch (e) { console.warn('небо', e); }
+  if (turn !== bakeSky.turn) return false; // пока качалось, попросили другое
+  const was = U.tSky.value; if (im) U.tSky.value = upload(im, small); if (was && was !== U.tSky.value) was.dispose();
+  U.uTint.value.set(...MOOD.tint).multiplyScalar(MOOD.lum); U.uAz.value = Math.atan2(SUN_DIR.z, SUN_DIR.x); if (MOOD.sky === 'dusk' || MOOD.sky === 'grey') U.uLift.value.set(1, 1); else U.uLift.value.set(Math.asin(SUN_DIR.y), (MOOD.high * Math.PI) / 180);
+  U.uSunC.value.set(SUN_COLOR.r, SUN_COLOR.g, SUN_COLOR.b).multiplyScalar(MOOD.k / 5); U.uHaze.value = MOOD.time === 4 ? 4.5 : MOOD.time === 3 ? 9 : 15; U.uDisc.value = MOOD.sky === 'dusk' ? 0 : MOOD.disc;
+  const s = new THREE.Scene(), mat = material(), box = new THREE.Mesh(new THREE.IcosahedronGeometry(10, 3), mat), rt = new THREE.WebGLCubeRenderTarget(256, { type: THREE.HalfFloatType, generateMipmaps: true, minFilter: THREE.LinearMipmapLinearFilter }); box.frustumCulled = false; s.add(box);
+  U.uEnv.value = 1; U.uDim.value = 1; const disc = U.uDisc.value; U.uDisc.value = 0; new THREE.CubeCamera(0.1, 50, rt).update(renderer, s); U.uEnv.value = 0; U.uDisc.value = disc;
+  const pm = new THREE.PMREMGenerator(renderer), env = pm.fromCubemap(rt.texture); rt.dispose(); pm.dispose(); mat.dispose(); box.geometry.dispose();
+  scene.userData.env?.dispose(); scene.userData.env = env; scene.environment = env.texture; scene.environmentIntensity = 1;
+  if (scene.fog) scene.fog.color.copy(FOG_COLOR); else scene.fog = new THREE.FogExp2(FOG_COLOR, MOOD.mist);
+  return true;
+}
+/** Взвесь после тяжёлого взрыва приглушает и небо. */
+export const dimSky = (k) => { U.uDim.value = k; };
+
+export function createSky(scene) {
+  dome = new THREE.Mesh(new THREE.IcosahedronGeometry(10, 3), material()); dome.name = 'sky'; dome.frustumCulled = false; dome.renderOrder = 1000; dome.matrixAutoUpdate = false; scene.add(dome); // последним из непрозрачных: за домами его не рисуем
   const sun = new THREE.DirectionalLight(SUN_COLOR, MOOD.k);
   sun.castShadow = true;
   sun.shadow.bias = -0.00025; sun.shadow.normalBias = 0.035;
@@ -73,12 +76,7 @@ export function fitSun(sun, focus, half, res, renderer) {
     sun.shadow.mapSize.set(res, res);
     cam.left = cam.bottom = -half; cam.right = cam.top = half; cam.near = 1; cam.far = 260;
     cam.updateProjectionMatrix();
-    sun.shadow.map?.dispose();
-    // своя карта: цвет не нужен, поэтому он однобайтный — втрое меньше памяти
-    const map = sun.shadow.map = new THREE.WebGLRenderTarget(res, res, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
-    const d = map.depthTexture = new THREE.DepthTexture(res, res, THREE.UnsignedIntType);
-    d.name = 'sun.shadowMap'; d.format = THREE.DepthFormat; d.compareFunction = THREE.LessEqualCompare; d.minFilter = d.magFilter = THREE.LinearFilter;
-    renderer.initRenderTarget(map);
+    sun.shadow.map?.dispose(); sun.shadow.map = depthMap(res, res, renderer, 'sun.shadowMap');
   }
   const step = (half * 2) / res * 64;
   const x = Math.round(focus.x / step) * step, z = Math.round(focus.z / step) * step;
@@ -88,4 +86,12 @@ export function fitSun(sun, focus, half, res, renderer) {
   sun.position.copy(sun.target.position).addScaledVector(SUN_DIR, 120);
   sun.updateMatrixWorld(); sun.target.updateMatrixWorld();
   return true;
+}
+
+/** Своя карта глубины: цвет не нужен, поэтому он однобайтный — втрое меньше памяти. plain — без сравнения, чтобы читать саму глубину. */
+export function depthMap(w, h, renderer, name, short = false, plain = false) {
+  const map = new THREE.WebGLRenderTarget(w, h, { format: THREE.RedFormat, type: THREE.UnsignedByteType, minFilter: THREE.NearestFilter, magFilter: THREE.NearestFilter });
+  const d = map.depthTexture = new THREE.DepthTexture(w, h, short ? THREE.UnsignedShortType : THREE.UnsignedIntType);
+  d.name = name; d.format = THREE.DepthFormat; d.compareFunction = plain ? null : THREE.LessEqualCompare; d.minFilter = d.magFilter = plain ? THREE.NearestFilter : THREE.LinearFilter;
+  renderer.initRenderTarget(map); return map;
 }

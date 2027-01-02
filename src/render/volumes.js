@@ -151,7 +151,7 @@ export class Volumes {
    */
   ball(x, y, z, o) {
     if (this.list.length >= BALLS) { let k = 0; this.list.forEach((b, i) => { if (b.t / b.life * (1 + 2 / b.R) > this.list[k].t / this.list[k].life * (1 + 2 / this.list[k].R)) k = i; }); this.list.splice(k, 1); }
-    this.list.push({ x, y, z, t: 0, seed: Math.random() * 9, R: 2, life: 3, rise: 1.5, grow: 9, hot: 1.15, cool: 1.6, c: [0.05, 0.045, 0.04], roll: 1.2, squash: 1, dens: 1, lag: 0.25, floor: 0, fine: 2.2, glow: 1, vx: 0, vz: 0, wait: 0, ...o });
+    this.list.push({ x, y, z, t: 0, seed: Math.random() * 9, R: 2, life: 3, rise: 1.5, grow: 9, hot: 1.15, cool: 1.6, c: [0.05, 0.045, 0.04], roll: 1.2, squash: 1, dens: 1, lag: 0.25, floor: 0, fine: 2.2, glow: 1, vx: 0, vz: 0, wait: 0, ...o }); const b = this.list.at(-1), s = this.sky?.(x, y, z) ?? 1; if (s < 0.7) b.c = b.c.map((v) => v * (0.15 + 1.2 * s)); // в тёмной комнате дым не светится сам
   }
   // ------------------------------------------------------------ столбы дыма
   /** Столб от бомбы: бьёт вверх за пару секунд, живёт сам по себе t секунд и отрывается от земли. */

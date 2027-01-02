@@ -13,6 +13,8 @@ import { MAP, FAR, ROADS, LOTS, BAY, PLAYS, RINKS, HUTS, KIOSKS, MARKET, FACTORY
 import { Around } from './around.js';
 import { ripple } from '../blast.js';
 import { Herd } from '../render/herd.js';
+import { LIT } from '../render/light.js';
+import { SHARE } from '../render/mood.js';
 
 const H = 2.7, BASE = 1.05, geo = (b) => toBufferGeometry(boxesMesh(b)), WOODY = 0xb98a58;
 const rr = (a, b) => a + (b - a) * Math.random();
@@ -67,26 +69,26 @@ export class Quarter {
     Object.assign(this, { scene, street, env }); const mat = this.mat = surf(tex), kinds = {}, W = []; this.list = [];
     const m = new THREE.Matrix4(), q = new THREE.Quaternion(), up = new THREE.Vector3(0, 1, 0), pm = new THREE.Matrix4();
     for (const [x, z, len, floors, a, kind] of FAR) {
-      const K = kinds[`${len}${floors}${kind}`] ??= house(len, floors, len + floors + kind, kind), me = new THREE.Mesh(K.g, mat); me.position.set(x, 0, z); me.rotation.y = a; me.receiveShadow = true; me.updateMatrixWorld(); scene.add(me);
+      const K = kinds[`${len}${floors}${kind}`] ??= house(len, floors, len + floors + kind, kind), me = new THREE.Mesh(K.g, mat); me.position.set(x, 0, z); me.rotation.y = a; me.receiveShadow = me.castShadow = true; me.layers.enable(LIT); me.updateMatrixWorld(); scene.add(me);
       q.setFromAxisAngle(up, a); world.createCollider(R.ColliderDesc.cuboid(len / 2, K.h / 2, 6).setTranslation(x, K.h / 2, z).setRotation(q)); this.list.push({ x, z, a, len, h: K.h });
       for (const w of K.win) W.push(pm.copy(me.matrixWorld).multiply(m.makeRotationY(w[5] > 0 ? 0 : Math.PI).scale(new THREE.Vector3(w[3], w[4], 1)).setPosition(w[0], w[1], w[2])).clone());
     }
     // стёкла всех домов — одна отрисовка
-    const g = new THREE.PlaneGeometry(1, 1), aG = this.aG = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, W.length) * 2), 2); g.setAttribute('aG', aG); this.uV = { value: new THREE.Vector2(1, 0) };
+    const g = new THREE.PlaneGeometry(1, 1), aG = this.aG = new THREE.InstancedBufferAttribute(new Float32Array(Math.max(1, W.length) * 2), 2); g.setAttribute('aG', aG); this.uV = { value: new THREE.Vector3(1, 0, 0.24) };
     const gm = new THREE.MeshStandardMaterial({ color: 0x0d1318, roughness: 0.07, envMapIntensity: 1.25 });
     gm.onBeforeCompile = (sh) => {
       sh.uniforms.uV = this.uV; sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute vec2 aG; flat varying vec2 vG; varying vec2 vQ;').replace('#include <begin_vertex>', '#include <begin_vertex>\nvG=aG; vQ=uv;');
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nflat varying vec2 vG; varying vec2 vQ; uniform vec2 uV;')
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nflat varying vec2 vG; varying vec2 vQ; uniform vec3 uV;')
         .replace('#include <color_fragment>', 'float cur=step(.35,fract(vG.x*7.))*step(abs(vQ.x-.5),.5-.28*fract(vG.x*13.)); diffuseColor.rgb=mix(mix(vec3(.20,.18,.15),vec3(.012,.016,.02),cur),vec3(.006),vG.y);')
         .replace('#include <roughnessmap_fragment>', 'float roughnessFactor=mix(roughness,.9,vG.y);')
-        .replace('#include <emissivemap_fragment>', 'float on=step(mix(.90,.46,uV.y),vG.x)*uV.x; totalEmissiveRadiance+=mix(vec3(1.,.62,.28),vec3(.9,.86,.72),fract(vG.x*31.))*on*(.22+1.5*uV.y)*(.55+.45*vQ.y)*mix(1.,.45,cur);');
+        .replace('#include <emissivemap_fragment>', 'float on=step(1.-uV.z*mix(.35,1.,uV.y),vG.x)*uV.x; totalEmissiveRadiance+=mix(vec3(1.,.62,.28),vec3(.9,.86,.72),fract(vG.x*31.))*on*(.22+1.5*uV.y)*(.55+.45*vQ.y)*mix(1.,.45,cur);');
     };
     const im = this.glass = new THREE.InstancedMesh(g, gm, Math.max(1, W.length)); im.count = W.length; W.forEach((w, i) => { im.setMatrixAt(i, w); aG.setX(i, Math.random()); }); im.frustumCulled = false; scene.add(im); this.win = W.map((w) => [w.elements[12], w.elements[14]]);
     if (MAP.around) this.around = new Around({ scene, world, RAPIER: R, tex, list: MAP.around.list, uV: this.uV });
     this.signs(); this.decals(); this.yard(); this.wires(); this.curbs();
   }
 
-  light(k, lamp) { this.uV.value.set(k, lamp); this.signMat.emissiveIntensity = k * (0.1 + 1.25 * lamp); }
+  light(k, lamp) { this.uV.value.set(k, lamp, SHARE.value); this.signMat.emissiveIntensity = k * (0.1 + 1.25 * lamp); }
   /** Волна выбивает стёкла и здесь: чем дальше, тем реже. */
   shake(r, p, when) { const A = this.aG, rows = new Map(); this.win.forEach(([x, z], i) => { const d = Math.hypot(x - p.x, z - p.z); if (d < r && !A.getY(i) && Math.random() > (d / r) ** 1.6) { const k = Math.floor(d / 8), a = rows.get(k); if (a) a.push(i); else rows.set(k, [i]); } }); for (const [k, a] of rows) when(ripple(k * 8), () => { for (const i of a) A.setY(i, 1); A.needsUpdate = true; }); if (r > 60) this.around?.gust(p, r); }
   reset() { const A = this.aG; for (let i = 0; i < A.count; i++) A.setY(i, 0); A.needsUpdate = true; this.around?.mend(); this.nd = 0; this.dec.count = 0; this.mend(); for (const l of this.span) for (const w of l) w.visible = true; }

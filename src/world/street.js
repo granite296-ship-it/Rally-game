@@ -29,7 +29,7 @@ const TANK = ` { float u=atan(vO.z,vO.x)*3.3, d=mod(6.62-vO.y,1.7), n0=texture(u
 export class Street {
   constructor({ scene, world, RAPIER, tex }) {
     Object.assign(this, { scene, world, R: RAPIER, tex });
-    this.items = []; this.byHandle = new Map();
+    this.every = 1; this.items = []; this.byHandle = new Map();
     this.hooks = { shatter() {}, sparks() {}, trash() {}, crack() {}, clang() {} };
     const geo = (b) => toBufferGeometry(boxesMesh(b.map((q) => (q.length > 6 ? q : [...q, 0, 0]))));
     const wood = this.clad('WOOD', 0x7f9478, 1.4), cast = this.clad('CONCRETE', 0xb9b6ad, 1.6);
@@ -94,11 +94,14 @@ export class Street {
   reset() { for (const o of this.items) this.stand(o); this.glow(this.lit || 0); }
 
   /** Плафоны фонарей. Поваленный не светит. */
-  glow(k) {
+  glow(k) { // every — горит каждый N-й
     this.lit = k; const P = this.lamps ??= this.items.filter((o) => o.head);
     if (!this.bulbs) { this.bulbs = new THREE.InstancedMesh(new THREE.BoxGeometry(0.46, 0.05, 0.16), new THREE.MeshBasicMaterial(), P.length); this.bulbs.frustumCulled = false; this.scene.add(this.bulbs); }
-    const m = new THREE.Matrix4(); P.forEach((o, i) => this.bulbs.setMatrixAt(i, o.state || !k ? m.makeScale(0, 0, 0) : m.makeRotationY(o.a).setPosition(...this.headAt(o)))); this.bulbs.instanceMatrix.needsUpdate = true; this.bulbs.material.color.setRGB(9 * k, 6.2 * k, 3 * k);
+    const m = new THREE.Matrix4(); P.forEach((o, i) => this.bulbs.setMatrixAt(i, !this.burns(o, i) || !k ? m.makeScale(0, 0, 0) : m.makeRotationY(o.a).setPosition(...this.headAt(o)))); this.bulbs.instanceMatrix.needsUpdate = true; this.bulbs.material.color.setRGB(9 * k, 6.2 * k, 3 * k);
   }
+  /** Где сейчас горят фонари. */
+  lights() { return (this.lamps ??= this.items.filter((o) => o.head)).filter((o, i) => this.burns(o, i)).map((o) => this.headAt(o)); }
+  burns(o, i) { return !o.state && this.every > 0 && i % this.every === 0; }
   headAt(o) { return [o.x + Math.cos(o.a) * 1.6, 7.11, o.z - Math.sin(o.a) * 1.6]; }
 
   unfix(o) { if (o.still) { this.byHandle.delete(o.still.handle); this.world.removeCollider(o.still, true); o.still = o.col = null; } }
@@ -127,7 +130,7 @@ export class Street {
   topple(o, p, k) {
     if (o.state) return;
     const dx = o.x - p.x, dz = o.z - p.z, d = Math.hypot(dx, dz) || 1, ax = dx / d, az = dz / d, w = clamp(1.1 * k, 0.5, 1.6);
-    this.loosen(o, [ax * 0.8 * k, 0.3, az * 0.8 * k], { x: az * w, y: rr(-0.3, 0.3), z: -ax * w }); this.onFall?.(o); if (o.head) this.glow(this.lit || 0);
+    this.loosen(o, [ax * 0.8 * k, 0.3, az * 0.8 * k], { x: az * w, y: rr(-0.3, 0.3), z: -ax * w }); this.onFall?.(o); if (o.head) { this.glow(this.lit || 0); this.onDark?.(); }
     this.hooks.sparks([o.x, 0.4, o.z], 24); this.hooks.crack([o.x, 1, o.z], 1);
     if (o.head) { const c = Math.cos(o.a), s = Math.sin(o.a); this.hooks.sparks([o.x + c * o.head[0], o.head[1], o.z - s * o.head[0]], 30); }
   }

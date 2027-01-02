@@ -40,7 +40,7 @@ export function flush(renderer) { for (const m of dirty) if (m.visible) { dirty.
 
 class Page extends THREE.BatchedMesh {
   constructor(size, inst, material) {
-    super(inst + 1, size, 0, material); this.name = 'page'; this.size = size; this.most = inst; // последний номер — «никто»: его вершины схлопнуты в точку под землёй
+    super(inst + 1, size, 0, material); this.name = 'page'; this.layers.enable(3); /* LIT из light.js */ this.size = size; this.most = inst; // последний номер — «никто»: его вершины схлопнуты в точку под землёй
     { const Z = this._matricesTexture.image.data; Z[inst * 16 + 13] = -1e3; Z[inst * 16 + 15] = 1; }
     this.castShadow = this.receiveShadow = true; this.frustumCulled = false;
     const g = this.geometry, T = { position: Float32Array, normal: Int8Array, uv: Float32Array, aSurf: Uint8Array, aEdge: Uint16Array }; this.fresh = true;

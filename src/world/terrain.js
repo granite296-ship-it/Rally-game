@@ -81,7 +81,7 @@ export class Terrain {
       const g = new THREE.BufferGeometry(), I = []; for (const [name, s] of [['position', 3], ['normal', 3], ['uv', 2], ['aDirt', 1], ['aHeap', 2]]) g.setAttribute(name, new THREE.BufferAttribute(new Float32Array(n * n * s), s));
       for (let j = 0; j < CELLS; j++) for (let i = 0; i < CELLS; i++) { const p = j * n + i; I.push(p, p + n, p + 1, p + 1, p + n, p + n + 1); }
       g.setIndex(I); g.boundingSphere = new THREE.Sphere(new THREE.Vector3(X0 + (a + 0.5) * TILE, 0, Z0 + (b + 0.5) * TILE), TILE);
-      T.mesh = new THREE.Mesh(g, this.material); T.mesh.receiveShadow = true; this.scene.add(T.mesh); this.mask.image.data[k] = 255; this.mask.needsUpdate = true;
+      T.mesh = new THREE.Mesh(g, this.material); T.mesh.receiveShadow = true; T.mesh.layers.enable(3); this.scene.add(T.mesh); this.mask.image.data[k] = 255; this.mask.needsUpdate = true;
     }
     const g = T.mesh.geometry, P = g.attributes.position.array, N = g.attributes.normal.array, D = g.attributes.aDirt.array, Q = this.heap?.tiles.size ? this.heap : null, A = g.attributes.aHeap.array, S = n + 2, Y = new Float32Array(S * S); let heaped = false;
     for (let j = 0; j < S; j++) for (let i = 0; i < S; i++) { const gi = clamp(i0 + i - 1, 0, W - 1), gj = clamp(j0 + j - 1, 0, H - 1), o = gj * W + gi, m = Q ? Q.amount(o) : 0; Y[j * S + i] = Q ? Q.face(o) : h[o]; if (i && j && i <= n && j <= n) { const p = (j - 1) * n + i - 1; A[p * 2] = Math.min(1, m / 0.3); A[p * 2 + 1] = m > 0.006 ? Q.brick(o) : 0; if (m > 0.2) heaped = true; } }
