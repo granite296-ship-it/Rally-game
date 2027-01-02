@@ -302,7 +302,7 @@ class Game {
       Q.flakes({ pos: at, vel: n.map((v) => v * side * sp * 0.7), spread: r, count: big, layer: L.WHITEWASH, tint: 0xd9d4c8, size: 0.06, fan: 1.8, thick: 0.25 }); // голая штукатурка из-под обоев
       if (soft || layer === L.ROOF) { // обои рвутся полосами: что-то улетает, что-то повисает на краю; на крыше так же рвётся рубероид
         Q.curls(at, clamp(Math.round(r * r * 7), 3, heavy ? 9 : 16), n.map((v) => v * side * 3), layer, tint, soft ? 0.27 : 0.42, r * 0.7);
-        if (!cluster && !heavy) this.chores.push(() => this.peels.fringe({ pos, n, r, layer, tint, side, t: el.t, count: layer === L.ROOF ? clamp(Math.round(5 + r * 7), 6, 16) : clamp(Math.round(2 + r * 3), 2, 7) }));
+        if (!cluster && !heavy) this.chores.push(() => this.peels.fringe({ pos, n, r, layer, tint, side, t: el.t, count: layer === L.ROOF ? clamp(Math.round(3 + r * 3), 4, 8) : clamp(Math.round(2 + r * 3), 2, 7) }));
       }
       if (layer === L.PARQUET) for (let i = clamp(Math.round(r * 9), 4, 16); i > 0; i--) { const q = rr(0.7, 1.1); Q.emit('piece', at[0] + rr(-r, r) * 0.7, at[1], at[2] + rr(-r, r) * 0.7, rr(-3, 3), rr(1, 5), rr(-3, 3), rr(0.15, 0.4), 0.016, 0.052, [0.62 * q, 0.44 * q, 0.27 * q], L.WOOD, null, 12); }
     }
@@ -451,7 +451,7 @@ class Game {
     for (const [b] of this.city.near(P, r)) {
       const q = b.toRest(P); for (const el of b.elements) {
         if (el.front !== L.ROOF || Math.abs(el.n[1]) < 0.6) continue; const l = el.toLocal(q); if (Math.abs(l[2]) > 0.9 + el.t / 2 || l[0] < -0.2 || l[1] < -0.2 || l[0] > el.w + 0.2 || l[1] > el.h + 0.2) continue;
-        const pos = b.toWorld(el.toRest(l[0], l[1], 0)), n = b.toWorld(el.toRest(l[0], l[1], 1)).map((v, i) => v - pos[i]); this.peels.fringe({ pos, n, r: clamp(r * 0.5, 0.45, 2.2), layer: L.ROOF, tint: el.tint ?? 0xffffff, side: 1, t: el.t, count: clamp(Math.round(5 + r * 4), 6, 18), edge: Math.min(3.4, r * 0.55) }); return;
+        const pos = b.toWorld(el.toRest(l[0], l[1], 0)), n = b.toWorld(el.toRest(l[0], l[1], 1)).map((v, i) => v - pos[i]); this.peels.fringe({ pos, n, r: clamp(r * 0.5, 0.45, 2.2), layer: L.ROOF, tint: el.tint ?? 0xffffff, side: 1, t: el.t, count: clamp(Math.round(4 + r * 2), 5, 10), edge: Math.min(3.4, r * 0.55) }); return;
       }
     }
   }
