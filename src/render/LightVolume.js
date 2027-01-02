@@ -166,7 +166,7 @@ export class LightVolume {
 
   /** Закоптить (ch 0) или отбить отделку (ch 1) вокруг точки p (координаты здания), r — радиус, k — сила. */
   burn(p, r, k = 1, ch = 0, part = 0, of = 1, hide = false) { // part из of — только часть слоёв: большой взрыв коптит в несколько приёмов; hide — горит внутри: фасад лишь чуть темнеет, сильнее над окном
-    const [nx, ny, nz] = this.sn, R = Math.ceil(r / SH) + 1, c = p.map((v, q) => (v - this.min[q]) / SH - 0.5), S = this.soot, A = k * 210;
+    const [nx, ny, nz] = this.sn, R = Math.ceil(r / SH) + 1, c = p.map((v, q) => (v - this.min[q]) / SH - 0.5), S = this.soot, A = k * 210; if (k > 0.05) this.b.scarred = true; // копоть и сколы остаются на доме: «Заново» его перестроит
     const x0 = Math.max(0, Math.floor(c[0] - R)), x1 = Math.min(nx - 1, c[0] + R), y0 = Math.max(0, Math.floor(c[1] - R)), y1 = Math.min(ny - 1, c[1] + R), zl = c[2] - R, zh = (R * 2 + 1) / of, z0 = Math.max(0, Math.floor(zl + zh * part)), z1 = Math.min(nz - 1, part === of - 1 ? c[2] + R : Math.floor(zl + zh * (part + 1)) - 1);
     const iq = (SH * SH) / (r * r), { len, depth, TE = 0.3 } = this.b.size, M = this.min, zo = (z) => Math.abs(M[2] + (z + 0.5) * SH) > depth + TE, xa = (-TE - M[0]) / SH - 0.5, xb = (len + TE - M[0]) / SH - 0.5; // откосы окон ещё чернеют, фасад уже нет
     for (let z = z0; z <= z1; z++) for (let y = y0; y <= y1; y++) {

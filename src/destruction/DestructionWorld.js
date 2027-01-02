@@ -6,6 +6,7 @@ import { polyArea } from './poly.js';
 import { surge, ripple } from '../blast.js';
 import { noise2, quatRotate, clamp, lerp as lerpN, makeRng, smoothstep, rigidAt, mulQuat, conj } from '../core/math.js';
 import { Doors } from './doors.js';
+import { ruin, stub } from './ruin.js';
 
 const RUSH = 54; // за столько кадров бомба должна сделать своё
 export const LIMITS = { bodies: 420, awake: 210, clusterEls: 12, ghosts: 1500, props: 130, hangs: 30 };
@@ -98,6 +99,7 @@ export class DestructionWorld {
     this.only = null;              // взрыв действует только на этот дом (его только что разбудили)
     this.bare = new Set(); this.byCollider = new Map();   // handle коллайдера -> Cell | prop
     this.queue = [];               // отложенные операции (взрывы/удары), чтобы не ронять кадр
+    this.fast = []; this.gale = 0; // что срывает первой волной: это делаем сразу, не дожидаясь очереди
     this.surf = []; this.born = this.hasty = 0; // дела взрывов, до которых волна ещё не дошла, и когда рвануло
     this.timers = [];
     this.dirtyEls = new Set();
@@ -411,7 +413,7 @@ export class DestructionWorld {
   // ---------------------------------------------------------------- обломки
   /** Оторвать набор ячеек в одно динамическое тело. from — тело-источник (или null, если от здания). */
   spawnCluster(b, cells, from, { dv = null, spin = 0, fly = false, keep = false, light = this.light } = {}) {
-    const { R, world, rng } = this;
+    const { R, world, rng } = this; if (!from) cells = stub(this, b, cells);
     const k = new Cluster(b);
     let m = 0, vol = 0;
     const o = [0, 0, 0];
@@ -563,6 +565,7 @@ export class DestructionWorld {
 
   /** Превратить ячейки в щебень и пыль. */
   pulverize(b, cells, from, vel) {
+    if (!from) cells = stub(this, b, cells);
     for (const c of cells) {
       const w = (from || b).toWorld(c.pos);
       if (c.el.bond) this.hooks.bricks({ pos: w, vel, vol: c.vol, kit: kitOf(c), spread: c.rad * 0.6, fan: 2 }); else this.hooks.shards({ pos: w, vel, spread: c.rad * 0.7, count: clamp(Math.round(c.vol * 620), 5, 28), kind: c.el.reinf ? 'concrete' : 'brick', size: clamp(Math.cbrt(c.vol) * 0.42, 0.03, 0.24) });
@@ -589,7 +592,7 @@ export class DestructionWorld {
   /** Дом тряхнуло. force 0..1 — насколько он после этого готов складываться: граната только дырявит, бомба роняет этажи. */
   jolt(b, force) { if (b.small) force = Math.min(force, 0.45); /* низкие дома волна валит сама, см. topple: огрызки стен потом стоят */ b.frail = clamp(Math.max(force, b.frail * 0.75 + force * 0.3), 0, 1); b.round = 0; b.shook = this.time; }
   /** Во сколько раз шов должен быть перегружен, чтобы порваться. Каменный дом держится сводом над дырой: он либо рушится сразу, либо стоит. */
-  grit(b) { return Math.min(4.5, 2.6 - 1.6 * b.frail + 0.35 * Math.max(0, Math.max(b.round, (this.time - (b.shook ?? this.time)) * 2.2) - 3 - 5 * b.frail)); }
+  grit(b) { return Math.min(5, 3.3 - 1.9 * b.frail - 0.6 * Math.max(0, b.frail - 0.7) / 0.3 + 0.35 * Math.max(0, Math.max(b.round, (this.time - (b.shook ?? this.time)) * 2.2) - 3 - 5 * b.frail - 6 * Math.max(0, b.frail - 0.7) / 0.3)); } // после тяжёлой ракеты полуобваленные этажи на обломке стены не висят: вес тянет их вниз
 
   /** Разделить тело на связные части, если оно распалось. */
   resplit(k, { fresh = false, ...opt } = {}) { // fresh — куска стало меньше: у остатка другие масса и центр, заводим его заново
@@ -693,7 +696,8 @@ export class DestructionWorld {
   /** Волна дошла: её дела идут в работу раньше ударов упавших глыб. */
   flood() {
     const tide = this.surf; let n = 0; while (n < tide.length && tide[n].at <= this.time) n++; if (!n) return;
-    const due = tide.splice(0, n), hits = this.queue.filter((q) => q.J); this.queue = hits.length ? [...this.queue.filter((q) => !q.J), ...due, ...hits] : this.queue.concat(due);
+    const due = tide.splice(0, n), hits = this.queue.filter((q) => q.J); const now = due.filter((q) => q.now); if (now.length) { this.fast.push(...now); this.gale = 26; } const rest = now.length ? due.filter((q) => !q.now) : due;
+    this.queue = hits.length ? [...this.queue.filter((q) => !q.J), ...rest, ...hits] : this.queue.concat(rest);
   }
 
 
@@ -711,13 +715,13 @@ export class DestructionWorld {
   }
 
   breakGlass(b, g, from, P) {
-    g.broken = true; const w = (from && this.clusters.has(from) ? from : b).toWorld(g.c), d = g.decor; this.panes.push([g, b, w, !d.gone && !d.host && this.rng() < 0.85 ? 0.5 + 0.7 * this.rng() : 0, P]);
+    g.broken = b.draughty = true; const w = (from && this.clusters.has(from) ? from : b).toWorld(g.c), d = g.decor; this.panes.push([g, b, w, !d.gone && !d.host && this.rng() < 0.85 ? 0.5 + 0.7 * this.rng() : 0, P]);
   }
 
   /** Волна дошла до окна: близкое вылетает, на излёте стекло только трескается. */
   hitGlass(b, g, r, glass, P, t) {
     if (r >= glass * 1.12) return; const k = r / glass, go = this.rng() > k ** 1.6, crack = !go || (k > 0.72 && this.rng() < 0.55); if (crack && (g.cracked || k < 0.45)) return;
-    this.after(t, () => { if (g.broken) return; if (!crack || g.decor.host || g.decor.gone) { this.breakGlass(b, g, g.decor.host, P); return; } g.cracked = true; this.panes.push([g, b, b.toWorld(g.c), 0.04, null]); });
+    this.after(t, () => { if (g.broken) return; if (!crack || g.decor.host || g.decor.gone) { this.breakGlass(b, g, g.decor.host, P); return; } g.cracked = b.draughty = true; this.panes.push([g, b, b.toWorld(g.c), 0.04, null]); });
   }
 
   // ---------------------------------------------------------------- взрыв
@@ -787,16 +791,22 @@ export class DestructionWorld {
    * Авиабомба. Внутри core перекрытия и стены уносит целиком, до R — рвёт дырами, до panels — давление вышибает швы панелей.
    * Работа большая, поэтому вся идёт по расписанию волны: от центра наружу, по нескольку миллисекунд за кадр.
    */
-  bomb(P, dir, { core = 3.4, R = 5, panels = 9, glass = 60, decor = 3, props = 7, push = 5, born = this.time } = {}, only = null) {
+  bomb(P, dir, { core = 3.4, R = 5, panels = 9, glass = 60, decor = 3, props = 7, push = 5, flat = 1, lift = 0, born = this.time } = {}, only = null) { // flat — насколько достаётся перекрытиям
     this.born = born; this.lastBlast = { p: P, t: this.time, panels, heavy: true }; this.rush = RUSH; this.only = only; if (!only) this.thaw(P, panels);
     const ops = [];
     for (const b of only ? [only] : this.buildings) {
-      const p = b.toRest(P), touch = boxDist([0, 0, -b.size.depth], [b.size.len, b.size.height, b.size.depth], p); if (touch > glass) continue; if (touch < panels) this.jolt(b, clamp(0.35 + core / 5, 0.5, 1) * (1 - 0.6 * touch / panels));
+      const p = b.toRest(P), touch = boxDist([0, 0, -b.size.depth], [b.size.len, b.size.height, b.size.depth], p); if (touch > glass) continue; if (touch < panels) this.jolt(b, clamp(0.15 + core / 5.2, 0.3, 1) * (1 - 0.6 * touch / panels));
+      const H = b.size.height, open = lift && !b.small && touch < 1 ? lift : 0, sides = open ? this.flanks(b, p) : null; // рвануло внутри большого дома: крышу и верхний этаж подбрасывает, фасады выносит наружу
       for (const el of b.elements) {
         const dd = boxDist(el.lo, el.hi, p);
-        const weak = el.spine ? 0.6 : el.reinf ? 1 : 1.5; // лестничную клетку — вдвое ближе, кладку без арматуры бомба разносит в полтора раза дальше бетона
+        if (open && !el.spine && !el.soft && (sides.has(el) || dd < panels * 1.1 && dd > core * 0.35)) {
+          const flank = sides.get(el); if (flank) { ops.push({ now: true, at: this.born + 0.03 + dd * 0.012, run: () => (flank > 1 ? this.hurl(b, el, p, panels * 0.62, open, 'across') : this.maul(b, el, p, P, flank)) }); continue; }
+          const top = el.hi[1] > H - 3.1 && el.pos[1] > p[1] + 0.6 && H - p[1] < 11, face = el.kind === 'wall' && el.outer === 'wall' && Math.abs(el.n[2]) > 0.7 && Math.abs(el.pos[1] - p[1]) < 6.5;
+          if (top || face) { ops.push({ now: true, at: this.born + 0.02 + dd * 0.012, run: () => this.hurl(b, el, p, panels * (top ? 1 : 0.85), open, top ? 'top' : 'face') }); continue; }
+        }
+        const weak = (el.spine ? 0.5 : el.reinf ? 0.84 : 1.1) * (el.kind === 'slab' ? flat : 1); // лестничную клетку — вдвое ближе, кладку без арматуры бомба разносит дальше бетона
         if (dd < R * weak) ops.push({ at: this.arrive(dd), run: () => this.blowElement(b, el, p, P, dir, { core: core * weak, R: R * weak, push }) });
-        if (dd < panels * (weak > 1 ? 1.15 : el.spine ? 0.4 : 1) && el.kind !== 'flight') ops.push({ at: this.arrive(dd, 0.03), run: () => { if (!this.rip(b, el, p, panels * (0.66 + 0.2 * noise2(el.id, 3)) * (weak > 1 ? 1.25 : weak))) this.popPanel(b, el, p, panels * 0.72); } });
+        if (dd < panels * (weak > 1 ? 1.15 : el.spine ? 0.4 : el.kind === 'slab' ? flat : 1) && el.kind !== 'flight') ops.push({ at: this.arrive(dd, 0.03), run: () => { if (!this.rip(b, el, p, panels * (0.66 + 0.2 * noise2(el.id, 3)) * (weak > 1 ? 1.25 : weak))) this.popPanel(b, el, p, panels * 0.72); } });
         if (el.decor.length && dd < 6.5 * decor) ops.push({ at: this.arrive(dd, 0.25), run: () => this.smashDecor(P, dir, decor, el) });
         for (const g of el.glass) {
           if (g.broken) continue; const r = reachOf(g, p, b.size.depth);
@@ -805,6 +815,7 @@ export class DestructionWorld {
       }
       if (touch < panels) this.wakeProps(b, p, panels);
     }
+    this.settle(P, panels * 1.35 + 1.5, clamp(0.35 + core / 5, 0.5, 1), only);
     const reach = 4 * push ** 0.5 + panels;
     if (!only) for (const k of [...this.clusters]) {
       const t = k.body.translation(), d = Math.hypot(t.x - P[0], t.y - P[1], t.z - P[2]);
@@ -821,6 +832,39 @@ export class DestructionWorld {
     this.enqueue(ops); this.only = null;
   }
 
+  /** Поперечные стены вокруг разрыва. Ближайшую с одной стороны, слева или справа, выносит (2), дальше стоит еле живая: в дырах, трещинах и гари (0..1). */
+  flanks(b, p) {
+    const out = new Map(), rows = new Map(); for (const el of b.elements) if (el.kind === 'wall' && !el.soft && Math.abs(el.n[0]) > 0.7 && el.outer !== 'wall') { const k = Math.round(el.pos[0] * 2); if (!rows.has(k)) rows.set(k, []); rows.get(k).push(el); }
+    const X = [...rows.keys()].sort((a, c) => a - c), hi = X.filter((x) => x / 2 > p[0] + 0.3), lo = X.filter((x) => x / 2 < p[0] - 0.3).reverse(), ways = [hi, lo].filter((w) => w.length && Math.abs(w[0] / 2 - p[0]) < 5 && !rows.get(w[0]).some((el) => el.spine && Math.abs(el.pos[1] - p[1]) < 4)), gone = ways.length ? ways[Math.floor(this.rng() * ways.length)] : null;
+    const mark = (x, k) => { for (const el of rows.get(x) || []) { const dy = Math.abs(el.pos[1] - p[1]); if (k > 1 && dy < 4.4) out.set(el, 2); else if (dy < 7.5) out.set(el, Math.max(0.3, Math.min(1, k) * (1 - dy / 13))); } };
+    for (const w of [hi, lo]) if (w.length) { if (w === gone) { mark(w[0], 2); if (w.length > 1) mark(w[1], 1); } else mark(w[0], 1); } return out;
+  }
+
+  /** Стена у края разрыва: устояла, но вся в дырах и трещинах, штукатурка сбита, сама чёрная от взрыва. */
+  maul(b, el, p, P, k) {
+    const q = el.toLocal(p), near = [clamp(q[0], 0.4, el.w - 0.4), clamp(q[1], 0.5, el.h - 0.4)], holes = [], thin = clamp(el.t / 0.2, 0.9, 1.4), free = el.toRest(0, 0)[2] * Math.sign(el.pos[2] || 1) > el.toRest(el.w, 0)[2] * Math.sign(el.pos[2] || 1) ? 0 : el.w; // край, который смотрит на выбитый фасад
+    holes.push({ x: clamp(near[0] + (this.rng() - 0.5) * 1.6, 0.3, el.w - 0.3), y: clamp(near[1] + (this.rng() - 0.5) * 1.2, 0.4, el.h - 0.3), r: (0.3 + 0.55 * k * this.rng()) / thin }); if (this.rng() < 0.75 * k) holes.push({ x: free, y: el.h * (0.35 + 0.65 * this.rng()), r: 0.45 + 0.9 * k * this.rng() });
+    for (let i = 0, n = Math.round(1 + 4 * k * this.rng()); i < n; i++) holes.push({ x: el.w * (0.08 + 0.84 * this.rng()), y: el.h * (0.1 + 0.8 * this.rng()), r: (0.13 + 0.34 * k * this.rng() ** 1.6) / thin });
+    this.perforate(b, el, P, holes, { push: 0.3 + 0.5 * k, craze: 0.55 + 0.45 * k }); for (const c of el.cells) if (!c.cluster) c.crack = Math.max(c.crack, 0.55 + 0.45 * k * this.rng());
+    for (let i = 0; i < 3; i++) this.hooks.soot?.(b, el.toRest(el.w * (i + 0.5) / 3, clamp(near[1] + 0.5, 0.5, el.h - 0.3)), 1.7 + 0.9 * k, 0.45 + 0.45 * k);
+  }
+
+  /** Сорвать кусок здания давлением изнутри: крышу и верхний этаж — вверх, фасад — наружу. Вбок, вдоль дома, ничего не летит: там такие же квартиры. */
+  hurl(b, el, p, r, k, mode) {
+    const top = mode === 'top', across = mode === 'across';
+    const cells = [...el.cells].filter((c) => !c.cluster); if (!cells.length) return; const s = el.id * 2.7, line = (c) => Math.hypot(across ? 0 : c[0] - p[0], (c[1] - p[1]) * (top ? 0.45 : across ? 1.35 : 0.9), (c[2] - p[2]) * 0.8) - r * (0.9 + 0.22 * noise2(c[0] * 0.5 + s, c[1] * 0.6 + c[2] * 0.5, 9));
+    const l = el.toLocal(p), res = b.fracture(el, cells, clamp(l[0], 0, el.w), clamp(l[1], 0, el.h), { hole: 0, reach: 40, fine: 0.9 + 0.5 * this.hasty, coarse: 1.9 + 0.8 * this.hasty, vary: 0.45, craze: 0.9 });
+    const list = res.fresh.length ? [...el.cells].filter((c) => !c.cluster) : cells, go = new Set(list.filter((c) => line(c.pos) < 0)); if (res.fresh.length) this.swapColliders(b, res.hit, res.fresh, null, go); if (!go.size) return;
+    const w = b.toWorld(el.pos), side = Math.sign(el.pos[2] - p[2]) || 1, dust = [], U = (v) => quatRotate(b.quat, ...v, [0, 0, 0]);
+    this.hooks.hole({ el, b, pos: w, r: 1.5, n: quatRotate(mulQuat(b.quat, el.q), 0, 0, 1, [0, 0, 0]), dir: [0, 1, 0], cluster: null, P: b.toWorld(p), heavy: true });
+    for (const c of go) {
+      if (c.dead) continue; if (c.vol < 0.012 || this.clusters.size > LIMITS.bodies * 0.95 || this.rng() < 0.3 * this.hasty) { dust.push(c); continue; }
+      const q = clamp(1 - Math.hypot(c.pos[0] - p[0], c.pos[2] - p[2]) / (r * 1.25), 0.15, 1), v = top ? U([(c.pos[0] - p[0]) * 0.22, (6 + 8 * q) * k * (0.8 + 0.4 * this.rng()), (c.pos[2] - p[2]) * 0.5 + side * 1.5]) : across ? U([Math.sign(c.pos[0] - p[0]) * (1 + 2.5 * q * this.rng()), 0.6 + 1.6 * q * this.rng(), (c.pos[2] - p[2]) * 0.6 * q]) : U([(c.pos[0] - p[0]) * 0.18, 1.2 + 3 * q * this.rng(), side * (5 + 9 * q) * k * (0.8 + 0.4 * this.rng())]);
+      this.spawnCluster(b, [c], null, { dv: v, spin: top ? 2.2 : 3.5, fly: true });
+    }
+    if (dust.length) this.pulverize(b, dust, null, top ? [0, 8, 0] : U([0, 2, side * 8])); this.stain(el); b.dirty = true; this.due(b, 0.15); this.fixDecor([el]);
+  }
+
   shove(body, m, P, v) {
     const t = body.translation(), dx = t.x - P[0], dy = t.y - P[1], dz = t.z - P[2], d = Math.max(0.6, Math.hypot(dx, dy, dz)), j = v * m, r = () => (this.rng() - 0.5) * j * 0.15;
     body.applyImpulse({ x: (dx / d) * j, y: (dy / d + 0.35) * j, z: (dz / d) * j }, true); body.applyTorqueImpulse({ x: r(), y: r(), z: r() }, true);
@@ -831,7 +875,8 @@ export class DestructionWorld {
     const cells = [...el.cells].filter((c) => !c.cluster); if (!cells.length) return;
     const c0 = el.pos, area = cells.reduce((s, c) => s + c.area, 0), d = Math.hypot(c0[0] - p[0], c0[1] - p[1], c0[2] - p[2]), w = b.toWorld(c0), l = Math.max(0.5, Math.hypot(w[0] - P[0], w[1] - P[1], w[2] - P[2]));
     if (d > core) { this.blastElement(b, el, null, p, P, dir, R, { bias: 0.15, push: push * 0.5, fine: 0.42 }); return; }
-    const out = (at, k) => at.map((v, i) => ((v - P[i]) / l) * k + (i === 1 ? k * 0.35 : 0)), v = (4 + 2.2 * push) * (1.25 - d / (core * 1.4));
+    const X = quatRotate(b.quat, 1, 0, 0, [0, 0, 0]), calm = b.small || p[0] < 4 || p[0] > b.size.len - 4 ? 0 : 0.7; // вдоль дома квартиры гасят разлёт: главное летит вверх и на улицу
+    const out = (at, k) => { const o = at.map((v, i) => ((v - P[i]) / l) * k + (i === 1 ? k * 0.35 : 0)), a = (o[0] * X[0] + o[2] * X[2]) * calm; return [o[0] - X[0] * a, o[1], o[2] - X[2] * a]; }, v = (4 + 2.2 * push) * (1.25 - d / (core * 1.4));
     this.hooks.hole({ el, b, pos: w, r: Math.min(1.6, Math.sqrt(area) * 0.4), n: quatRotate(mulQuat(b.quat, el.q), 0, 0, 1, [0, 0, 0]), dir, cluster: null, P, heavy: true });
     const roomy = this.clusters.size < LIMITS.bodies * 0.9, far = Math.max(el.hi[0] - el.lo[0], el.hi[1] - el.lo[1], el.hi[2] - el.lo[2]) > 2;
     let list = cells, cut = null;
@@ -930,7 +975,7 @@ outside(b, el, P) {
    * бетон пробивает и сечёт трещинами. Каждое перекрытие и стена на пути ослабляют.
    */
   wave(P, dir, W, push = 1, only = null, from = 0, fog = 0) {
-    if (!(W > 0)) return; const jobs = [], big = W > 7, lim = big ? [22, 70, 20] : [4, 10, 3]; // перегородок, раненых, наружных стен
+    if (!(W > 0)) return; if (!from) this.settle(P, W * 1.3 + 1, W > 4 ? clamp(W / 9, 0, 0.7) : 0, only); const jobs = [], big = W > 7, lim = big ? [22, 70, 20] : [4, 10, 3]; // перегородок, раненых, наружных стен
     for (const b of only ? [only] : this.buildings) {
       if (b.gap(P) > W) continue; const p = b.toRest(P), list = [], H = b.size.height;
       for (const el of b.elements) { if (el.kind === 'flight' || el.kind === 'gate' || (el.spine && b.size.floors > 1)) continue; const dd = boxDist(el.lo, el.hi, p); if (dd > W * 1.5 || dd < from * 0.8) continue; const fl = el.kind === 'slab' ? Math.max(0, Math.abs(el.pos[1] - p[1]) / 2.8 - 1) : Math.max(0, Math.abs(el.pos[1] - p[1]) / 2.8 - 0.55); list.push([dd * (1 + 0.55 * fl) + fl * 1.2, el]); }
@@ -945,7 +990,7 @@ outside(b, el, P) {
       }
       for (const [d0, el] of list) {
         const lid = el.kind === 'slab' && el.pos[1] > p[1] && (el.outer === 'roof' || el.hi[1] > H - 0.8); // крышу сверху ничто не держит
-        const s = el.soft ? 1 : lid ? 0.62 : !el.reinf ? (el.outer ? 0.62 : 0.5) : el.outer === 'wall' ? (b.small ? 0.78 : 0.5) : b.small ? 0.52 : 0.34, far = W * 1.5 * (0.45 + s * 0.55); if (d0 > far) continue;
+        const s = el.soft ? 1 : lid ? 0.62 : !el.reinf ? (el.outer ? 0.54 : 0.42) : el.outer === 'wall' ? (b.small ? 0.74 : 0.43) : b.small ? 0.5 : 0.28, far = W * 1.5 * (0.45 + s * 0.55); if (d0 > far) continue;
         // заслоняет ли что-нибудь эту стену, смотрим, когда волна до неё дойдёт: сквозь уже выбитое она идёт дальше
         jobs.push({ at: this.arrive(d0, 0.016), run: () => {
           const mid = b.toWorld(el.pos), l = Math.hypot(mid[0] - P[0], mid[1] - P[1], mid[2] - P[2]), d = l > 0.5 && this.blocked(P, mid, Math.max(0.1, l - 0.5)) ? (big ? d0 * 1.1 : d0 * 1.35 + 0.3) : d0, k = 1 - d / far; if (k <= 0) return; const next = [];
@@ -1323,20 +1368,25 @@ outside(b, el, P) {
   part(b, all) {
     const cells = all.filter((c) => !c.cluster && !c.dead); if (!cells.length) return;
     const els = new Set(cells.map((c) => c.el)), vol = cells.reduce((s, c) => s + c.vol, 0);
+    this.falling = new Set(cells); // эти стены сами падают: конец плиты они уже не зажимают
     if (vol < 0.004) this.pulverize(b, cells, null, [0, 0, 0]);
     else for (const part of this.partition(b, cells)) {
       const k = this.spawnCluster(b, part, null, { spin: 0.12 }), B = this.lastBlast;
       if (B?.panels && this.time - B.t < 0.6) { // панель уносит давлением
         const w = b.toWorld(k.origin), d = Math.max(1, Math.hypot(w[0] - B.p[0], w[1] - B.p[1], w[2] - B.p[2])), f = Math.max(0, 1 - d / (B.panels * 2)) * 9;
-        if (f > 0) { k.hit = this.time; k.body.setLinvel({ x: ((w[0] - B.p[0]) / d) * f, y: ((w[1] - B.p[1]) / d) * f * 0.6 + f * 0.15, z: ((w[2] - B.p[2]) / d) * f }, true); }
+        if (f > 0) { k.hit = this.time; const X = quatRotate(b.quat, 1, 0, 0, [0, 0, 0]), x = ((w[0] - B.p[0]) / d) * f, z = ((w[2] - B.p[2]) / d) * f, a = b.small ? 0 : (x * X[0] + z * X[2]) * 0.7; k.body.setLinvel({ x: x - X[0] * a, y: ((w[1] - B.p[1]) / d) * f * 0.6 + f * 0.15, z: z - X[2] * a }, true); }
       }
-      if (k.vol > 0.25) this.hooks.detach(k);
+      const tip = part.find((c) => c.tip && !c.dead)?.tip; if (tip && k.body) { k.hit = this.time; k.body.setLinvel({ x: tip[0], y: 0, z: tip[2] }, true); k.body.setAngvel({ x: tip[2] * 0.45, y: (this.rng() - 0.5) * 0.4, z: -tip[0] * 0.45 }, true); } for (const c of part) c.tip = null;
+      if (k.vol > 0.25 && k.cells.size) this.hooks.detach(k);
       if (!k.chip && k.vol > 0.05 && k.vol < 1.3 && this.hangs.length < LIMITS.hangs && this.rng() < 0.45) this.snag(b, k, part);
       this.wakeProps(b, k.origin, 2.2 + Math.cbrt(k.vol) * 1.5);
       if (k.vol > 0.1) this.thaw(b.toWorld(k.origin), 4, true);
     }
-    this.fixDecor(els);
+    this.falling = null; this.fixDecor(els);
   }
+
+  /** После взрыва осмотреть, что осталось: подрезанная кладка осыпается, тонкие столбы падают. */
+  settle(P, r, blow, only) { for (const t of blow ? [0.45, 1, 1.8, 3, 5] : [0.4, 1.2]) this.after(t, () => { for (const b of only ? [only] : this.buildings) if (b.gap(P) < r) ruin(this, b, P, r, blow, blow && t > 0.9); }); }
 
   /** Снять с дома расчётную схему и отдать её считать. */
   ready(b, budget) {
@@ -1416,17 +1466,18 @@ outside(b, el, P) {
     }
     // Взрыв должен уложиться в первую секунду: считаем, сколько работы осталось, и делим на оставшиеся кадры, но не больше потолка.
     if (this.rush > 0) { this.rush--; budgetMs = Math.max(base, Math.min(base < 2 ? 5 : 8, Math.max((this.queue.length * C.op + this.dirtyEls.size * C.el) / 9, ((this.queue.length + this.surf.length) * C.op + this.dirtyEls.size * C.el) / Math.max(6, this.rush - 8)))); if (!this.rush && this.queue.length + this.surf.length > 60) this.rush = 1; }
+    if (this.gale > 0) { this.gale--; budgetMs = Math.max(budgetMs, base < 2 ? 9 : 15); while (this.fast.length && performance.now() - t0 < budgetMs * 0.45) { const op = this.fast.shift(); try { op.run(); } catch (e) { this.fault(e); } } if (this.fast.length) this.gale = 26; }
     // если модели стен сильно отстали, сначала догоняем их: дыра должна появиться сразу
     const late = this.dirtyEls.size > 24 ? 0.55 : 0.75;
-    while (this.queue.length && (n === 0 || left() > budgetMs * (1 - late))) { const op = this.queue.shift(); n++; try { op.run(); } catch (e) { this.fault(e); } }
+    while (this.queue.length && !this.fast.length && (n === 0 || left() > budgetMs * (1 - late))) { const op = this.queue.shift(); n++; try { op.run(); } catch (e) { this.fault(e); } }
     if (n) C.op = lerpN(C.op, Math.min(3, (performance.now() - t0) / n), 0.08);
     for (const b of this.buildings) if (!this.queue.length || left() > 1 || this.time > (this.solvedAt || 0) + 0.25) { this.solvedAt = this.time; this.structure(b, Math.max(0.8, left() * 0.6)); }
     if (this.panes.length) { const t1 = performance.now(); n = 0; while (this.panes.length && (n++ < 2 || performance.now() - t1 < 1.6)) this.hooks.glass(...this.panes.shift()); }
     this.checkSupport(); if (this.hangs.length) this.checkHangs();
     if (this.clusters.size > LIMITS.bodies) this.cull(); else if (this.ghosts.length > LIMITS.ghosts) this.sweep();
-    // модели пересобираем порциями: сначала стены, потом отлетевшие куски
-    n = 0; const t2 = performance.now(); for (const el of this.dirtyEls) { this.dirtyEls.delete(el); this.hooks.elementChanged(el); if (++n > 1 && left() < 0) break; } if (n) C.el = lerpN(C.el, Math.min(5, (performance.now() - t2) / n), 0.08);
-    if (this.dirtyEls.size < 8) for (const k of this.clusters) if (k.dirtyMesh) { k.dirtyMesh = false; this.hooks.clusterMesh(k); if (left() < -0.5) break; }
+    // Модели пересобираем порциями: сначала отлетевшие куски, потом стены, от которых они отлетели. Наоборот нельзя: стена уже с дырой, а куска ещё не видно — крыша на пару секунд исчезает.
+    const raw = this.raw ??= new Set(); raw.clear(); n = 0; for (const k of this.clusters) if (k.dirtyMesh) { if (n && left() < (this.gale ? -4 : -0.5)) { for (const c of k.cells) raw.add(c.el); continue; } k.dirtyMesh = false; this.hooks.clusterMesh(k); n++; }
+    n = 0; const t2 = performance.now(); for (const el of this.dirtyEls) { if (raw.size && raw.has(el)) continue; this.dirtyEls.delete(el); this.hooks.elementChanged(el); if (++n > 1 && left() < 0) break; } if (n) C.el = lerpN(C.el, Math.min(5, (performance.now() - t2) / n), 0.08);
   }
 
   /** Сбой в одной операции не должен останавливать игру. */

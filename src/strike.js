@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, smoothstep } from './core/math.js';
 import { MODELS } from './munitions.js';
+import { BLAST } from './blast.js';
 import { L } from './world/layers.js';
 
 const R1 = Math.random, rr = (a, b) => a + (b - a) * R1();
@@ -115,9 +116,10 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
       const b = this.list[i], { d, w } = b, was = b.t; b.t -= dt;
       const s = Math.ceil(b.t); if (s < b.said && s > 0) { b.said = s; g.hud.hint(s >= 4 ? `Цель отмечена. Отойди метров на ${w.far}` : `${w.name}: ${s}`, 1.3); }
       if (d.way === 'plane') { if (this.pass(b)) this.list.splice(i, 1); continue; }
-      const lead = d.way === 'ballistic' ? 0.5 : d.buzz ? 7.5 : d.low ? 3.4 : 1.5; if (was > lead && b.t <= lead && !b.quiet) { if (d.buzz) g.audio.moped(b.target, lead, d.buzz); else g.audio.howl(b.target, lead); } // ракета быстрее звука: слышно её только в последний миг
-      if (b.t > (d.way === 'ballistic' ? 1.4 : d.low ? 7 : 2.2)) continue;
+      const lead = d.way === 'ballistic' ? 0.5 : d.low ? 3.4 : 1.5; if (was > lead && b.t <= lead && !b.quiet && !d.buzz) g.audio.howl(b.target, lead); // ракета быстрее звука: слышно её только в последний миг
+      if (b.t > (d.way === 'ballistic' ? 1.4 : d.low ? (d.buzz ? 8.8 : 7) : 2.2)) continue;
       if (!b.mesh) { b.mesh = this.model(d.model).clone(); b.mesh.scale.setScalar(d.scale); g.scene.add(b.mesh); b.p = b.target.clone().addScaledVector(b.dir, -d.v * b.t); b.fall = b.dir.clone(); b.flat = new THREE.Vector3(b.dir.x, 0, b.dir.z).normalize(); b.mesh.lookAt(this.v.copy(b.mesh.position).sub(b.dir)); }
+      if (d.buzz) (b.hum ??= g.audio.engine(d.buzz))?.at(b.p, dt);
       if (d.cluster && b.t * d.v < d.cluster.high) { this.list.splice(i, 1); g.scene.remove(b.mesh); this.scatter(b); continue; }
       if (d.low) { // крылатая: идёт ровно над крышами, у цели ныряет
         const s = d.v * b.t, k = clamp((s - d.low + 12) / 24, 0, 1); b.dir = b.fall.clone().lerp(b.flat, k).normalize(); if (s > d.low) b.p.copy(b.target).addScaledVector(b.fall, -d.low).addScaledVector(b.flat, d.low - s); else if (!b.dived) { b.dived = true; b.p.copy(b.target).addScaledVector(b.fall, -s); } else if (b.t > 0.05) b.dir.copy(b.target).sub(b.p).normalize();
@@ -125,8 +127,8 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
       }
       const step = Math.min(d.v * dt, 45), h = this.cast(b.p, b.dir, step + 0.3);
       if (d.motor || d.way === 'ballistic') for (let q = 0; q < step; q += 3) { const o = this.v.copy(b.p).addScaledVector(b.dir, q); if (d.motor) g.fx.trail(o.x, o.y, o.z, b.dir.x * 9, b.dir.y * 9, b.dir.z * 9, true); else g.fx.add(o.x, o.y, o.z, b.dir.x * 14, b.dir.y * 14, b.dir.z * 14, { life: rr(0.5, 1.1), s0: 0.5, s1: 1.6, c: [0.5, 0.49, 0.47], a: 0.22, drag: 2, lift: 0 }); }
-      if (!h) { g.throughGlass(b.p, this.v.copy(b.p).addScaledVector(b.dir, step)); b.p.addScaledVector(b.dir, step); b.mesh.position.copy(b.p); b.mesh.rotateZ(Math.sin(b.t * 5) * 0.01); if (b.t < -1.5) { this.list.splice(i, 1); g.scene.remove(b.mesh); } continue; }
-      b.p.addScaledVector(b.dir, h.timeOfImpact); this.list.splice(i, 1); g.scene.remove(b.mesh); this.hit(b, h);
+      if (!h) { g.throughGlass(b.p, this.v.copy(b.p).addScaledVector(b.dir, step)); b.p.addScaledVector(b.dir, step); b.mesh.position.copy(b.p); b.mesh.rotateZ(Math.sin(b.t * 5) * 0.01); if (b.t < -1.5) { this.list.splice(i, 1); g.scene.remove(b.mesh); b.hum?.stop(); } continue; }
+      b.p.addScaledVector(b.dir, h.timeOfImpact); this.list.splice(i, 1); g.scene.remove(b.mesh); b.hum?.stop(); this.hit(b, h);
     }
     this.fly(dt);
     // дымящие обломки тянут за собой хвосты
@@ -200,14 +202,14 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
   /** Объёмный взрыв: бомба распыляет облако, через треть секунды оно вспыхивает целиком. */
   cloud(b, n, inside) {
     const { g } = this, q = b.p.clone().addScaledVector(b.dir, -1.6), k = b.d.size; g.fx.cloud(q.x, q.y, q.z, 3 * k); g.audio.impact([q.x, q.y, q.z], 60000, 'metal'); g.player.shake(0.2);
-    g.after.later(0.34, () => { g.fx.fireball(q.x, q.y + 0.5, q.z, 2.6 * k); g.fx.bomb(q.x, q.y, q.z, 0.75 * k, !inside); g.detonate(q, b.dir, n, 'odab', { hit: inside, size: k }); if (q.y < 4) for (const [ch, r, a] of [[0, 12, 0.9], [1, 16, 0.35]]) g.env.mark(q.x, q.z, r * k, ch, a); g.hold = 0.5; });
+    g.after.later(0.34, () => { g.fx.fireball(q.x, q.y + 0.5, q.z, 2.6 * k); g.fx.bomb(q.x, q.y, q.z, 0.75 * k, !inside); g.detonate(q, b.dir, n, 'odab', { hit: inside, size: BLAST[id]?.own ? 1 : k }); if (q.y < 4) for (const [ch, r, a] of [[0, 12, 0.9], [1, 16, 0.35]]) g.env.mark(q.x, q.z, r * k, ch, a); g.hold = 0.5; });
   }
 
   /** Тяжёлый взрыв. many — один из многих в залпе: без замедления времени и с меньшим количеством мелочи. */
   blow(p, dir, n, k, inside, id = 'kab', many = false) {
     const { g } = this, { fx, rubble: Q, env } = g, low = p.y < 2.6;
     fx.bomb(p.x, p.y, p.z, k, !inside);
-    g.detonate(p, dir, n, id, { hit: inside, size: k });
+    g.detonate(p, dir, n, id, { hit: inside, size: BLAST[id]?.own ? 1 : k });
     // воронка: в землю уходит до трёх метров, грунт вылетает столбом
     const cr = (id === 'deep' ? 3.6 : inside ? 2.1 : 3.3) * k, c = low && env.crater(p.x, p.z, cr);
     if (c) {
@@ -220,11 +222,12 @@ dir.set(Math.sin(base + da) * Math.cos(el), -Math.sin(el), Math.cos(base + da) *
     }
     const o = [p.x, p.y + 1, p.z], up = [0, 9, 0]; // всё лёгкое взлетает и потом долго опускается
     if (many) { Q.papers(o, 14, [0, 10, 0]); Q.wool(o, 22, up, { spread: 2, fan: 8, size: 0.2 }); Q.rods(o, 7, [0, 8, 0], 1.6); Q.unsettle(p.x, p.y, p.z, 12 * k, 8 * k); return; }
-    Q.papers(o, 60, [0, 10, 0]); Q.wool(o, 90, up, { spread: 3, fan: 9, size: 0.2 }); Q.rods(o, 26, [0, 8, 0], 2.5); Q.feathers(o, 50, [0, 8, 0]);
-    Q.curls(o, 24, up, L.WALLPAPER_A, 0xe8dcc0, 0.3, 3, 8);
+    const m = Math.min(1.3, k * k), N = (n) => Math.round(n * m);
+    Q.papers(o, N(60), [0, 10, 0]); Q.wool(o, N(70), up, { spread: 3 * k, fan: 9 * k, size: 0.2 }); Q.rods(o, N(26), [0, 8, 0], 2.5 * k); Q.feathers(o, N(50), [0, 8, 0]);
+    Q.curls(o, N(24), up, L.WALLPAPER_A, 0xe8dcc0, 0.3, 3, 8);
     Q.unsettle(p.x, p.y, p.z, 15 * k, 9 * k);
-    if (!many) g.hold = 0.18; // доля секунды, когда время словно вязнет: видно, как раскрывается взрыв
+    if (!many && k > 0.6) g.hold = 0.18; // доля секунды, когда время словно вязнет: видно, как раскрывается взрыв
   }
 
-  clear() { for (const b of this.list) if (b.mesh) this.g.scene.remove(b.mesh); for (const j of this.jets) if (j.m) this.g.scene.remove(j.m); this.fire.length = this.jets.length = this.list.length = this.comets.length = this.shells.length = this.queue.length = 0; for (const k in this.pools) this.pools[k].count = 0; this.spot.visible = false; }
+  clear() { for (const b of this.list) { b.hum?.stop(); if (b.mesh) this.g.scene.remove(b.mesh); } for (const j of this.jets) if (j.m) this.g.scene.remove(j.m); this.fire.length = this.jets.length = this.list.length = this.comets.length = this.shells.length = this.queue.length = 0; for (const k in this.pools) this.pools[k].count = 0; this.spot.visible = false; }
 }

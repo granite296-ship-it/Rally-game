@@ -106,7 +106,7 @@ export function* planPanelka({ type = 'panel', sections = 2, floors = 9, ...opts
       const parts = [];
       for (const s of [0, 1]) for (let k = 0; k < 5; k++) {
         const px = s ? x0 + w + 0.12 - (k + 0.5) * cw / 5 : x0 - 0.12 + (k + 0.5) * cw / 5;
-        parts.push([px, cy, cz + (k % 2 ? 0.018 : -0.018), cw / 5 + 0.012, ch, 0.012, L.FABRIC, cloth]);
+        parts.push([px, cy, cz, cw / 4.55 + 0.006, ch, 0.006, L.FABRIC, cloth, 0, 'zz', 0, [1, (k + s) % 2 ? 0.44 : -0.44]]); // складки гармошкой, без щелей
       }
       parts.push([x0 + w / 2, cy + ch / 2, cz, w + 0.5, 0.03, 0.03, L.WOOD, 0x7a5a3c]);
       el.decor.push({ boxes: parts, anchors: [loc(x0 + w * 0.5, y0 + h + 0.12), loc(x0 + w * 0.25, y0 + h + 0.12)], need: 1, kind: 'cloth' });

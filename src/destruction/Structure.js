@@ -57,6 +57,13 @@ export class Element {
     return Math.sqrt(best);
   }
 
+  /** Насколько стена растрескалась: плавная карта с шагом в четверть метра. f(x, y) — от 0 до 1. */
+  scar(f) {
+    const G = 0.25, nx = Math.ceil(this.w / G) + 2, ny = Math.ceil(this.h / G) + 2, Z = this.haze ??= { nx, a: new Float32Array(nx * ny) }; for (let j = 0, o = 0; j < ny; j++) for (let i = 0; i < nx; i++, o++) Z.a[o] = Math.max(Z.a[o], Math.min(1, f(i * G, j * G)));
+  }
+  worn(x, y) {
+    const { nx, a } = this.haze, u = clamp(x * 4, 0, nx - 1.001), v = clamp(y * 4, 0, a.length / nx - 1.001), i = Math.floor(u), j = Math.floor(v), o = j * nx + i; return lerp(lerp(a[o], a[o + 1], u - i), lerp(a[o + nx], a[o + nx + 1], u - i), v - j);
+  }
   locate(x, y, cells = this.cells) { // ячейка под точкой
     for (const c of cells) if (pointInPoly(c.poly, x, y, 2e-3)) return c;
     return null;
@@ -464,6 +471,7 @@ export class Building {
       if (d < hole * 1.15) return fine;
       return lerp(fine * 1.25, coarse, smoothstep(hole, reach * 1.25, d));
     };
+    if (el.bond) el.scar(tear ? (px, py) => Math.max(1.1 - Math.abs(tear(px, py)) * 0.5, craze * 0.7) : (px, py) => 1 - smoothstep(hole + (reach - hole) * 0.35, reach * 1.15, Math.hypot(px - x, py - y)));
     // что уже раздроблено до нужного размера, заново не режем: иначе от каждого попадания кусков становится вдвое больше
     const inReach = cells.filter((c) => { const d = Math.hypot(c.cx - x, c.cy - y); return d - c.rad < reach && (d < reach || distToPoly(c.poly, x, y) < reach); }), keep = [], hit = [];
     const cut = new Map(), near2 = (x0, y0, x1, y1) => (tear ? Math.min(spacing(x0, y0), spacing(x1, y0), spacing(x0, y1), spacing(x1, y1), spacing((x0 + x1) / 2, (y0 + y1) / 2)) : spacing(clamp(x, x0, x1), clamp(y, y0, y1))); // кладку режем сразу: что не разрезалось, уже достаточно мелкое
@@ -497,14 +505,22 @@ export class Building {
     for (let i = 0, n = el.bond ? 0 : Math.min(tear ? 260 : 160, 5 + (x1 - x0) * (y1 - y0) * (tear ? 14 : 5)); i < n; i++) tryAdd(rng.range(x0, x1), rng.range(y0, y1));
     if (!el.bond && sites.length < 2) return { fresh: [], hole: [], hit: [] };
 
+    const fresh = this.recut(el, hit, (c) => cut.get(c) || voronoiSplit(c.poly, sites), (n, c) => {
+      n.crack = Math.max(c.crack, tear ? clamp(1.1 - Math.abs(tear(n.cx, n.cy)) * 0.5, craze * (0.5 + 0.5 * rng()), 1) : 1 - smoothstep(hole + (reach - hole) * 0.35, reach * 1.15, Math.hypot(n.cx - x, n.cy - y)));
+    });
+    return { fresh, hole: inHole(fresh, holeOf(keep, holeOf(fresh, []))), hit };
+  }
+
+  /** Заменить куски hit на части: pieces(c) — многоугольники, mark(новый, старый). Связи, точки швов и крепления декора переходят к новым кускам. */
+  recut(el, hit, pieces, mark) {
     const fresh = [];
     for (const c of hit) {
-      const parts = cut.get(c) || voronoiSplit(c.poly, sites);
+      const parts = pieces(c);
       for (const p of parts) {
         if (Math.abs(polyArea(p)) < 0.0025) continue;
         const n = new Cell(el, p, 0, c.z0, c.z1);
         n.cluster = c.cluster;
-        n.crack = Math.max(c.crack, tear ? clamp(1.1 - Math.abs(tear(n.cx, n.cy)) * 0.5, craze * (0.5 + 0.5 * rng()), 1) : 1 - smoothstep(hole + (reach - hole) * 0.35, reach * 1.15, Math.hypot(n.cx - x, n.cy - y)));
+        mark(n, c);
         n.sol = (el.pristine ? el.sol : c.sol)?.slice() ?? null;
         fresh.push(n);
       }
@@ -528,8 +544,7 @@ export class Building {
       if (ka) w.ca = c; if (kb) w.cb = c;
     }
     for (const d of el.decor) d.cells = d.cells.map((c, i) => (c && c.dead ? pick(d.anchors[i]) || null : c));
-
-    return { fresh, hole: inHole(fresh, holeOf(keep, holeOf(fresh, []))), hit };
+    return fresh;
   }
 
   /** Выбитый блок кладки колется и по толщине стены: снаружи остаётся облицовка, изнутри штукатурка. Вернёт куски вместо c. */

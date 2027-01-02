@@ -38,14 +38,12 @@ export function furnish(B, rng, { kind, x0, x1, y, side: s, z: z0, z0: za, to, l
   const near = side < 0 ? near0 : far0, opp = side < 0 ? far0 : near0;
   /** Повесить на стену el у координаты x: коробки даны в мировых осях дома. */
   const hang = (el, boxes, p, o) => { if (!el) return; const q = el.toLocal(p); el.decor.push({ boxes, anchors: [[q[0], q[1]]], need: 1, ...o }); };
-  const carpet = (z) => hang(near, [[wall(0.012), y + 1.72, s * z, 0.012, 1.15, 1.75, L.CARPET, 0xffffff, 1]], [wall(0), y + 1.9, s * z], { kind: 'cloth', name: 'carpet' });
   if (kind === 'hall') {
     put(F.sofa(cloth()), wall(0.47), s * 4.1, yawIn); put(F.tv(), far(0.27), s * 4.2, -yawIn);
     put(F.shelf(wood(), rng), far(0.2), s * 3.0, -yawIn); if (rng() < 0.7) put(F.shelf(wood(), rng), far(0.2), s * 5.35, -yawIn);
     put(F.table(), cx, s * 5.2, 0); put(F.chair(wood()), cx - 0.2, s * 4.62, s > 0 ? 0 : Math.PI);
-    if (rng() < 0.75) carpet(4.1);
   } else if (kind === 'bed' || kind === 'studio') {
-    if (kind === 'studio' || rng() < 0.3) { put(F.sofa(cloth()), wall(0.47), s * 4.5, yawIn); put(F.tv(), far(0.27), s * 4.6, -yawIn); if (rng() < 0.6) carpet(4.5); } else {
+    if (kind === 'studio' || rng() < 0.3) { put(F.sofa(cloth()), wall(0.47), s * 4.5, yawIn); put(F.tv(), far(0.27), s * 4.6, -yawIn); } else {
       put(F.bed(cloth()), wall(0.8), s * 4.7, s > 0 ? 0 : Math.PI);
       if (rng() < 0.7) hang(near, [[wall(0.015), y + 1.6, s * 4.9, 0.025, 0.42, 0.56, L.WOOD, 0x7a5a34], [wall(0.03), y + 1.6, s * 4.9, 0.006, 0.34, 0.48, L.WHITEWASH, rng.pick([0x9fb4a0, 0xa9b9c6, 0xc2a98a])]], [wall(0), y + 1.6, s * 4.9], { kind: 'cloth', name: 'picture' });
     }
@@ -58,7 +56,7 @@ export function furnish(B, rng, { kind, x0, x1, y, side: s, z: z0, z0: za, to, l
     const c = rng.pick([0xd6cfba, 0xb4c0b0, 0xc09a66]), z = s * 3.75;
     hang(near, [[wall(0.16), y + 1.75, z, 0.3, 0.6, 0.9, L.WOOD, c], ...[-0.225, 0.225].map((q) => [wall(0.318), y + 1.75, z + q, 0.014, 0.56, 0.42, L.WOOD, c + 0x080808])], [wall(0), y + 1.75, z], { kind: 'box', name: 'cupboard' });
   }
-  if (kind !== 'kitchen' && rng() < 0.55) B.props.push({ name: 'rug', fuel: 9, size: [1.9, 0.02, 1.3], m: 6, flat: true, boxes: [[0, 0.01, 0, 1.9, 0.016, 1.3, L.CARPET, 0xffffff, 1]], pos: [cx, y + 0.004, s * 3.1], yaw: 0 });
+  if (kind !== 'kitchen' && rng() < 0.85) { const w = Math.min(1.5, x1 - x0 - 1.2), d = 2.3; B.props.push({ name: 'rug', fuel: 9, size: [w, 0.02, d], m: 6, flat: true, boxes: [[0, 0.01, 0, w, 0.016, d, L.CARPET, 0xffffff, 1]], pos: [cx, y + 0.004, s * 3.7], yaw: 0 }); } // ковёр лежит посреди комнаты
   // люстра: шнур, обод и плафоны
   const t = y + H - TS, z = s * (z0 + 6) / 2, c = rng.pick([0xf3ead2, 0xe9d9b0, 0xdfe6e6]), many = rng() < 0.6;
   hang(ceil, [[cx, t - 0.02, z, 0.11, 0.04, 0.11, L.METAL, 0x8d7a4a], [cx, t - 0.2, z, 0.014, 0.36, 0.014, L.METAL, 0x6d6142], ...(many

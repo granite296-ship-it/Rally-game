@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { elementMesh } from '../destruction/geometry.js';
-import { toBufferGeometry } from './batch.js';
+import { CAST, toBufferGeometry } from './batch.js';
 import { makeBuildingMaterial } from './BuildingView.js';
 import { softSun } from './sun.js';
 import { SHATTER } from './glass.js';
@@ -11,7 +11,7 @@ import { Herd, share } from './herd.js';
 import { LAMP, SHARE } from './mood.js';
 import { LIT } from './light.js';
 
-const SHADE = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false });
+const SHADE = new THREE.MeshBasicMaterial({ colorWrite: false, depthWrite: false, shadowSide: THREE.FrontSide });
 const FAR = 65, LOW = 190, DARK = 95, FINE = 0.05, BIG = 0.3; // с какого расстояния хватает упрощённой оболочки, с какого — самой простой, докуда нужна тень; мельче скольких м² граней в них нет
 
 /** Вырезать оболочку из целого дома. Порциями, вернёт { near, far, low }. */
@@ -93,7 +93,7 @@ export class Shell {
     const M = new THREE.Matrix4().makeRotationY(yaw).setPosition(...pos), put = (m) => { m.matrixAutoUpdate = false; m.matrix.copy(M); m.matrixWorld.copy(M); m.matrixWorldAutoUpdate = false; scene.add(m); return m; };
     const near = put(new THREE.Mesh(this.geo.near, this.mat)), far = put(new THREE.Mesh(this.geo.far, this.mat)); near.receiveShadow = far.receiveShadow = true;
     // тень всегда от упрощённой модели: она рисуется только в карту теней, в кадре — ничего
-    const sg = share(this.geo.far), dark = put(new THREE.Mesh(sg, SHADE)); dark.castShadow = true; dark.layers.enable(LIT); dark.onBeforeRender = () => { sg.drawRange.count = 0; }; dark.onBeforeShadow = () => { sg.drawRange.count = Infinity; };
+    const sg = share(this.geo.far), dark = put(new THREE.Mesh(sg, SHADE)); dark.castShadow = true; dark.customDepthMaterial = CAST; dark.layers.enable(LIT); dark.onBeforeRender = () => { sg.drawRange.count = 0; }; dark.onBeforeShadow = () => { sg.drawRange.count = Infinity; };
     const g = share(this.pane), br = new THREE.InstancedBufferAttribute(new Float32Array(this.panes.length), 1); g.setAttribute('aBroke', br); const win = new THREE.InstancedMesh(g, this.glass, 0); win.instanceMatrix = this.at; win.count = this.panes.length; put(win);
     return new Stand(near, far, win, br, dark);
   }

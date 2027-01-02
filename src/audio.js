@@ -2,7 +2,7 @@
 
 import { clamp, lerp } from './core/math.js';
 
-const SND = { boom: 3, crack: 3, far: 2, fall: 0, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, reload: 2, click: 5, rifle: 3, mg: 3, sniper: 2, shotgun: 2, thump: 0, motor: 0 }; // сколько вариантов, 0 — один файл
+const SND = { boom: 3, crack: 3, far: 2, fall: 0, rock: 5, thud: 3, glass: 5, wood: 3, metal: 4, step: 4, soft: 4, snow: 2, big: 0, launch: 0, ignite: 0, fire: 0, wind: 0, siren: 0, tear: 0, whistle: 0, jet: 0, shot: 3, reload: 2, click: 5, rifle: 3, mg: 3, sniper: 2, shotgun: 2, thump: 0, motor: 0, geran: 0 }; // сколько вариантов, 0 — один файл
 
 export class Audio {
   constructor() { this.ctx = null; this.vol = 0.85; this.amb = 0.6; this.voices = 0; this.pos = { x: 0, y: 0, z: 0 }; this.right = { x: 1, z: 0 }; this.last = {}; }
@@ -81,8 +81,17 @@ export class Audio {
   incoming(p, lead, k) { if (!this.ctx || !this.gate('inc', 0.12)) return; const { att, pan } = this.at([p.x, p.y, p.z]), t = this.ctx.currentTime; this.swell('whistle', t, lead, { g: 0.05 + 0.14 * att, pan, r0: 1.35, r1: 0.85 }); this.swell('tear', t, lead, { g: (0.10 + 0.5 * att) * Math.min(1, k + 0.3), pan, r0: 1.1, r1: 1.3 }); }
   tear(p) { if (!this.ctx) return; const { att, pan } = this.at([p.x, p.y, p.z]); this.swell('tear', this.ctx.currentTime, 0.32, { g: 0.5 + 0.6 * att, pan, r0: 1.5, r1: 1.9 }); }
   /** Дрон-камикадзе тарахтит всё громче. */
-  moped(p, lead, rate) { if (!this.ctx) return; const { att, pan } = this.at([p.x, p.y, p.z]); this.swell('motor', this.ctx.currentTime, lead, { g: 0.25 + 0.55 * att, pan, r0: rate, r1: rate * 1.12 }); }
   /** Свой дрон: моторы звучат, пока он в воздухе, высота тона — от скорости. */
+  /** Мотор летящего дрона: звук идёт от него самого. Чем дальше, тем тише и глуше; летит на нас — тон выше, от нас — ниже. */
+  engine(rate) {
+    const c = this.ctx, b = this.bank?.geran?.[0]; if (!c || !b) return null;
+    const s = c.createBufferSource(), f = c.createBiquadFilter(), g = c.createGain(), w = c.createStereoPanner(), r = c.createGain(); s.buffer = b; s.loop = true; s.playbackRate.value = rate; f.type = 'lowpass'; f.frequency.value = 900; g.gain.value = 0; r.gain.value = 0.35;
+    s.connect(f); f.connect(g); g.connect(w); w.connect(this.master); g.connect(r); r.connect(this.verb); s.start(); let was = null, off = false;
+    return {
+      at: (p, dt) => { const { d, pan } = this.at([p.x, p.y, p.z]), t = c.currentTime, v = was === null || dt <= 0 ? 0 : clamp((d - was) / dt, -90, 90); was = d; g.gain.setTargetAtTime(0.95 / (1 + (d / 70) ** 1.1), t, 0.12); f.frequency.setTargetAtTime(700 + 6500 / (1 + d / 60), t, 0.12); w.pan.setTargetAtTime(pan, t, 0.1); s.playbackRate.setTargetAtTime(rate * 340 / (340 + v), t, 0.12); },
+      stop: () => { if (off) return; off = true; const t = c.currentTime; g.gain.cancelScheduledValues(t); g.gain.setTargetAtTime(0, t, 0.02); s.stop(t + 0.2); },
+    };
+  }
   buzz(on) { if (this.hum) { const h = this.hum, t = this.ctx.currentTime; h.g.gain.linearRampToValueAtTime(0, t + 0.06); h.s.stop(t + 0.1); this.hum = null; } const b = this.bank?.motor?.[0]; if (!on || !b) return; const c = this.ctx, s = c.createBufferSource(), g = c.createGain(); s.buffer = b; s.loop = true; s.playbackRate.value = 1.6; g.gain.value = 0.16; s.connect(g); g.connect(this.master); s.start(); this.hum = { s, g }; }
   buzzAt(k) { this.hum?.s.playbackRate.setTargetAtTime(1.7 * k, this.ctx.currentTime, 0.08); }
 

@@ -4,6 +4,7 @@
 import * as THREE from 'three';
 import { clamp } from '../core/math.js';
 import { Tongues } from './flat.js';
+import { GI } from './light.js';
 
 /** Бесшовный трёхмерный шум, четыре независимых канала. Складки и клубы из него делает сам шейдер. */
 export function noise3D(n = 32) {
@@ -30,8 +31,9 @@ const boxes = (cap, names) => {
 };
 // вход и выход луча из коробки, с остановкой на ближайшей поверхности сцены
 const RAY = /* glsl */`
-  uniform sampler3D uN; uniform sampler2D uDepth; uniform vec2 uNF, uRes; uniform float uT, uQ; uniform vec3 uFwd;
+  uniform sampler3D uN; uniform sampler2D uDepth; uniform vec2 uNF, uRes; uniform float uT, uQ, uSoft; uniform vec3 uFwd;
   float ign(vec2 p){ return fract(52.9829189*fract(dot(p,vec2(.06711056,.00583715)))); }
+  float jit(vec2 p){ if(uSoft<.5) return ign(p+fract(uT*7.)*61.); vec2 c=mod(floor(p),3.); return fract((3.*mod(c.x+c.y,3.)+mod(c.x+2.*c.y,3.)+.5)/9.+fract(uT*7.)); } // девять разных сдвигов в каждом квадрате 3×3: размыв того же размера убирает сетку без остатка
   bool span(vec3 lo, vec3 hi, vec3 rd, out float t0, out float t1){
     vec3 v=1./(abs(rd)+1e-5)*sign(rd+1e-9), a=(lo-cameraPosition)*v, b=(hi-cameraPosition)*v, mn=min(a,b), mx=max(a,b);
     float z=texture2D(uDepth,gl_FragCoord.xy/uRes).x, sz=uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x));
@@ -40,8 +42,8 @@ const RAY = /* glsl */`
 export class Volumes {
   constructor(fx) {
     const U = fx.uniforms; this.fx = fx; this.noise = noise3D();
-    this.u = { uN: { value: this.noise }, uT: { value: 0 }, uQ: { value: 1 }, uGain: { value: 1 }, uFwd: { value: new THREE.Vector3(0, 0, -1) }, uDepth: U.uDepth, uNF: U.uNF, uRes: U.uRes, uSun: U.uSun, uSunC: U.uSunC, uAmb: U.uAmb, uFog: U.uFog, uFogD: U.uFogD, uFire: U.uFire };
-    this.load = 1; this.steps = 1; this.grain = 1; this.flat = false; this.list = []; this.nf = 0; this.linger = 20; this.most = BALLS; this.stand = STAND; this.tongues = new Tongues(fx);
+    this.u = { uN: { value: this.noise }, uT: { value: 0 }, uQ: { value: 1 }, uSoft: { value: 0 }, uGain: { value: 1 }, uFwd: { value: new THREE.Vector3(0, 0, -1) }, uDepth: U.uDepth, uNF: U.uNF, uRes: U.uRes, uSun: U.uSun, uSunC: U.uSunC, uAmb: U.uAmb, uFog: U.uFog, uFogD: U.uFogD, uFire: U.uFire };
+    this.load = 1; this.steps = 1; this.grain = 1; this.flat = false; this.shady = true; this.veils = []; this.list = []; this.nf = 0; this.linger = 20; this.tall = 1; this.most = BALLS; this.stand = STAND; this.tongues = new Tongues(fx);
     const [g, a] = boxes(FLAMES, ['aP', 'aS', 'aB', 'aK']); this.fa = a;
     this.flames = new THREE.Mesh(g, new THREE.ShaderMaterial({ uniforms: this.u, ...BLEND,
       vertexShader: /* glsl */`
@@ -54,7 +56,7 @@ export class Volumes {
         void main(){
           vec3 rd=normalize(vW-cameraPosition); float t0,t1; if(!span(vLo,vHi,rd,t0,t1)) discard;
           float n=clamp(ceil((t1-t0)*13.*uQ),5.,24.*min(uQ,1.)+2.), dt=(t1-t0)/n, T=1., H=vR.y, up=uT*(.50+.20*sqrt(H))*vB.z; vec3 C=vec3(0.), sd=vec3(vB.w*7.3,vB.w*3.1,vB.w*5.7);
-          t0+=dt*ign(gl_FragCoord.xy+fract(uT*7.)*61.);
+          t0+=dt*jit(gl_FragCoord.xy);
           for(int i=0;i<26;i++){ if(float(i)>=n||T<.04) break;
             vec3 q=cameraPosition+rd*(t0+dt*float(i))-vC; float y=q.y/H; if(y<0.||y>1.||dot(q.xz,vCut.xy)>vCut.z) continue; // за целую наружную стену пламя не пролезает
             q.xz-=vB.xy*y*y;
@@ -109,7 +111,7 @@ export class Volumes {
         void main(){
           vec3 rd=normalize(vW-cameraPosition); float t0,t1; if(!span(vLo,vHi,rd,t0,t1)) discard;
           vec3 m=vP.xyz-cameraPosition; vec3 iq=vec3(1.,1./vS.w,1.); vec3 om=m*iq, od=rd*iq; float A=dot(od,od), B=dot(om,od)/A, D=B*B-(dot(om,om)-1.69*vP.w*vP.w)/A; if(D<=0.) discard; D=sqrt(D); t0=max(t0,B-D); t1=min(t1,B+D); if(t1<=t0) discard;
-          float n=floor(mix(10.,vB.y<0.?20.:26.,clamp((t1-t0)/(2.4*vP.w),0.,1.))*clamp(uQ,.3,1.))+3., dt=(t1-t0)/n, T=1., K=vS.z*9./vP.w, zc=t0; vec3 C=vec3(0.); t0+=dt*ign(gl_FragCoord.xy+fract(uT*7.)*61.);
+          float n=floor(mix(10.,vB.y<0.?20.:26.,clamp((t1-t0)/(2.4*vP.w),0.,1.))*clamp(uQ,.3,1.))+3., dt=(t1-t0)/n, T=1., K=vS.z*9./vP.w, zc=t0; vec3 C=vec3(0.); t0+=dt*jit(gl_FragCoord.xy);
           float cold=smoothstep(.9,.25,vS.x), ph=.72+.5*pow(max(dot(rd,uSun),0.),4.);
           for(int i=0;i<32;i++){ if(float(i)>=n||T<.03) break; vec3 p=cameraPosition+rd*(t0+dt*float(i)); vec2 d=dens(p,true); if(d.x<.01) continue;
             float a=1.-exp(-d.x*dt*K), sh=(vB.y<0.?shade(p+uSun*vP.w*.3):lump(p+uSun*vP.w*.28))*1.55, h=clamp((p.y-vP.y)/vP.w/vS.w*.5+.5,0.,1.);
@@ -146,7 +148,7 @@ export class Volumes {
         void main(){
           vec3 rd=normalize(vW-cameraPosition); float t0,t1; if(!span(vLo,vHi,rd,t0,t1)) discard;
           { float s=(t1-t0)/14., a=-1., b=t0; for(int i=0;i<15;i++){ float t=t0+s*float(i); if(around(cameraPosition+rd*t)){ if(a<0.) a=t; b=t; } } if(a<0.) discard; t0=max(t0,a-s); t1=min(t1,b+s); } // отрезать пустоту: шаги тратятся только на сам дым
-          float n=floor(mix(8.,26.,clamp((t1-t0)/12.,0.,1.))*clamp(uQ,.3,1.))+3., dt=(t1-t0)/n, T=1., zc=-1.; vec3 C=vec3(0.); t0+=dt*ign(gl_FragCoord.xy+fract(uT*7.)*61.); float ph=.72+.6*pow(max(dot(rd,uSun),0.),4.);
+          float n=floor(mix(8.,26.,clamp((t1-t0)/12.,0.,1.))*clamp(uQ,.3,1.))+3., dt=(t1-t0)/n, T=1., zc=-1.; vec3 C=vec3(0.); t0+=dt*jit(gl_FragCoord.xy); float ph=.72+.6*pow(max(dot(rd,uSun),0.),4.);
           for(int i=0;i<34;i++){ if(float(i)>=n||T<.03) break; float t=t0+dt*float(i); vec3 p=cameraPosition+rd*t; vec2 d=dens(p); if(d.x<.01) continue; if(zc<0.) zc=t;
             float q=p.y-vP.y, R=vP.w+q*vB.z, K=vS.z/(.35+R*.55), a=1.-exp(-d.x*dt*K), sh=lump(p+uSun*R*.62)*R*K*.8;
             vec3 c=vC.rgb*(uSunC*exp(-sh)*ph*(.75+.5*d.y)+uAmb*(.45+.55*d.y)*(.55+.45*exp(-sh*.5)));
@@ -185,6 +187,18 @@ export class Volumes {
     if (this.list.length >= this.most) { let k = 0; this.list.forEach((b, i) => { if (b.t / b.life * (1 + 2 / b.R) > this.list[k].t / this.list[k].life * (1 + 2 / this.list[k].R)) k = i; }); this.list.splice(k, 1); }
     this.list.push({ x, y, z, t: 0, seed: Math.random() * 9, R: 2, life: 3, rise: 1.5, grow: 9, hot: 1.15, cool: 1.6, c: [0.05, 0.045, 0.04], roll: 1.2, squash: 1, dens: 1, lag: 0.25, floor: 0, fine: 2.2, glow: 1, vx: 0, vz: 0, wait: 0, ...o }); const b = this.list.at(-1), s = this.sky?.(x, y, z) ?? 1; if (s < 0.7) b.c = b.c.map((v) => v * (0.15 + 1.2 * s)); // в тёмной комнате дым не светится сам
   }
+  // ------------------------------------------------------------ тени от дыма
+  /** В плоском стиле шаров нет, поэтому клуб для тени заводим отдельно. */
+  veil(x, y, z, R, life, k = 1.6, rise = 1.5) { if (this.flat && this.shady) { if (this.veils.length > 20) this.veils.shift(); this.veils.push({ x, y, z, R, life, k, rise, t: 0 }); } }
+  /** Дюжина самых заметных клубов и кусков столбов уходит в общий свет: сквозь них солнце доходит до земли и стен слабее. */
+  shade(dt, cam, wind) {
+    const N = 12, L = this.shady ? (this.cast ??= []) : []; L.length = 0; const c = cam.position, put = (x, y, z, R, k) => { if (k > 0.05) L.push({ x, y, z, R, k, w: k * R * R / (30 + Math.hypot(x - c.x, z - c.z)) }); };
+    GI.uSmkT.value = (GI.uSmkT.value + dt * 0.55) % 628.318; if (!this.shady) { GI.uSmkN.value = 0; return; }
+    for (const b of this.list) { if (b.wait > 0) continue; const g = 1 - Math.exp(-b.grow * b.t), er = clamp((b.k - b.lag) / (1 - b.lag), 0, 1); put(b.x, b.y, b.z, b.R * (0.16 + 0.84 * g) * (1.05 + 0.35 * b.k), 2.3 * b.dens * (1 - er) ** 1.4); }
+    for (let i = this.veils.length - 1; i >= 0; i--) { const v = this.veils[i]; v.t += dt; if (v.t > v.life) { this.veils.splice(i, 1); continue; } const u = v.t / v.life; v.y += v.rise * Math.exp(-v.t * 0.4) * dt; v.x += wind.x * 0.8 * dt; v.z += wind.z * 0.8 * dt; put(v.x, v.y, v.z, v.R * (0.3 + 0.7 * (1 - Math.exp(-v.t * 5))) * (1 + 0.5 * u), v.k * (1 - u) ** 1.2); }
+    for (const q of this.stacks) for (let i = 0; i < 4; i++) { const u = [0.1, 0.27, 0.5, 0.78][i], y = q.h * u; if (u < q.cut) continue; const e = y * (0.35 + 0.65 * u) * 0.4, R = q.r + y * (q.fat || 0.13); put(q.x + wind.x * e, q.y + y, q.z + wind.z * e, Math.max(R * 1.35, q.h * 0.13), 2.4 * q.k * (1 - 0.55 * u) * (1 - q.cut * 0.6)); }
+    L.sort((a, b) => b.w - a.w); const n = Math.min(N, L.length), { uSmk, uSmkK, uSmkN } = GI; for (let i = 0; i < n; i++) { uSmk.value[i].set(L[i].x, L[i].y, L[i].z, L[i].R); uSmkK.value[i] = L[i].k; } uSmkN.value = n;
+  }
   // ------------------------------------------------------------ столбы дыма
   /** Столб от бомбы: бьёт вверх за пару секунд, живёт сам по себе t секунд и отрывается от земли. */
   column(x, y, z, r, h, t, tone, k = 1, hot = 0.6, stand = true) {
@@ -208,13 +222,13 @@ export class Volumes {
   puff(dt) {
     const L = this.stacks, fx = this.fx, all = Math.max(1, L.length / 5), r = () => Math.random() - 0.5;
     for (const q of L) { if (!q.ask && q.cut) continue; const S = 0.5 + 0.55 * q.r; q.emit = (q.emit || 0) + dt * (1.6 + 3.4 * q.k) * fx.mult / all;
-      while (q.emit > 1) { q.emit--; const u = Math.random(), T = q.tone, c = T.length ? T : [T, T, T], w = 0.8 + 0.5 * u, life = clamp(q.max / 2.6, 4, 13) * (0.7 + 0.6 * u);
-        fx.add(q.x + r() * q.r * 1.6, q.y + 0.3 + Math.random() * 0.5, q.z + r() * q.r * 1.6, r() * 0.7, 1.5 + 1.7 * u + 0.5 * S, r() * 0.7, { life, s0: 0.5 * S, s1: (1.5 + 1.7 * u) * S, c: c.map((v) => v * w), a: 0.30 + 0.38 * q.k, t: q.hot * 0.5 * u, cool: 4, drag: 0.22, lift: 0.35, hard: u > 0.6 ? 1 : 0, swirl: 1.2, keep: true }); } }
+      while (q.emit > 1) { q.emit--; const u = Math.random(), T = q.tone, c = T.length ? T : [T, T, T], w = 0.8 + 0.5 * u, up = this.tall ** 0.5, life = clamp(q.max * up / 2.6, 2.5, 22) * (0.7 + 0.6 * u);
+        fx.add(q.x + r() * q.r * 1.6, q.y + 0.3 + Math.random() * 0.5, q.z + r() * q.r * 1.6, r() * 0.7, (1.5 + 1.7 * u + 0.5 * S) * up, r() * 0.7, { life, s0: 0.5 * S, s1: (1.5 + 1.7 * u) * S, c: c.map((v) => v * w), a: 0.30 + 0.38 * q.k, t: q.hot * 0.5 * u, cool: 4, drag: 0.22, lift: 0.35, hard: u > 0.6 ? 1 : 0, swirl: 1.2, keep: true }); } }
   }
   stack(dt, cam, wind) {
     const L = this.stacks, e = cam.position, [P, S, B, C] = this.pa.map((a) => a.array); let n = 0;
-    for (let i = L.length - 1; i >= 0; i--) { const q = L[i]; q.t += dt; if (q.self) { q.ask = q.t < q.self; q.hot *= Math.exp(-dt * 1.3); q.h += (q.max - q.h) * (1 - Math.exp(-dt * 0.85));
-        q.want = q.deep * (q.t < 9 ? 1 : 0.5 + 0.5 * Math.exp(-(q.t - 9) * 0.04)) * (0.9 + 0.1 * Math.sin(q.t * 0.23 + q.seed)); if (q.t > q.next && q.stand && this.ground && q.ask) { q.next = q.t + 1.5; q.y += (this.ground(q.x, q.y, q.z) - 0.2 - q.y) * 0.5; } } else q.h += (q.max - q.h) * (1 - Math.exp(-dt * 0.11)) + Math.min(2.2, q.max - q.h) * dt * 0.5; if (!q.ask) { q.cut = Math.min(1, q.cut + dt * 2.6 / q.h); q.want = q.k * 0.995; } q.ask = dt > 0 ? false : q.ask; q.k += (q.want - q.k) * (1 - Math.exp(-dt * 0.8)); if (q.cut >= 0.97 || (q.k < 0.02 && q.t > 4)) { L.splice(i, 1); continue; } q.d = Math.hypot(q.x - e.x, q.z - e.z); }
+    for (let i = L.length - 1; i >= 0; i--) { const q = L[i], top = q.max * this.tall; q.t += dt; if (q.self) { q.ask = q.t < q.self; q.hot *= Math.exp(-dt * 1.3); q.h += Math.min((top - q.h) * (1 - Math.exp(-dt * 0.85)), 14 * dt);
+        q.want = q.deep * (q.t < 9 ? 1 : 0.5 + 0.5 * Math.exp(-(q.t - 9) * 0.04)) * (0.9 + 0.1 * Math.sin(q.t * 0.23 + q.seed)); if (q.t > q.next && q.stand && this.ground && q.ask) { q.next = q.t + 1.5; q.y += (this.ground(q.x, q.y, q.z) - 0.2 - q.y) * 0.5; } } else q.h += (top - q.h) * (1 - Math.exp(-dt * 0.11)) + Math.min(2.2, top - q.h) * dt * 0.5; if (!q.ask) { q.cut = Math.min(1, q.cut + dt * 2.6 / q.h); q.want = q.k * 0.995; } q.ask = dt > 0 ? false : q.ask; q.k += (q.want - q.k) * (1 - Math.exp(-dt * 0.8)); if (q.cut >= 0.97 || (q.k < 0.02 && q.t > 4)) { L.splice(i, 1); continue; } q.d = Math.hypot(q.x - e.x, q.z - e.z); }
     if (this.flat) { this.puff(dt); return 0; }
     L.sort((a, b) => b.d - a.d); const wl = 0.20;
     for (const q of L) { const o = n++ * 4; P[o] = q.x; P[o + 1] = q.y; P[o + 2] = q.z; P[o + 3] = q.r; S[o] = q.h; S[o + 1] = q.cut; S[o + 2] = 3.4 * q.k * (1 - q.cut * 0.6); S[o + 3] = q.seed; B[o] = wind.x * wl * 2; B[o + 1] = wind.z * wl * 2; B[o + 2] = (q.fat || 0.13) + 0.05 * q.cut; B[o + 3] = 2.1; const T = q.tone, c = T.length ? T : [T * 1.05, T, T * 0.96]; C[o] = c[0]; C[o + 1] = c[1]; C[o + 2] = c[2]; C[o + 3] = q.cut ? 0 : q.hot; }
@@ -227,12 +241,14 @@ export class Volumes {
   warm(r, cam) { const L = [this.flames, this.balls, this.plumes, this.tongues.mesh, this.fx.mesh, this.fx.front]; for (const m of L) m.geometry.instanceCount = 1; r.compile(this.fx.scene, cam); r.render(this.fx.scene, cam); for (const m of L) m.geometry.instanceCount = 0; }
   /** Сколько ещё больших шаров можно пустить. */
   get room() { return this.most - this.list.length; }
-  clear() { this.list.length = this.stacks.length = 0; this.tongues.begin(); this.tongues.end(); this.plumes.geometry.instanceCount = 0; this.nf = 0; this.flames.geometry.instanceCount = this.balls.geometry.instanceCount = 0; }
+  /** Пожар потушен: столбы отрываются от земли и расходятся. */
+  hush() { for (const q of this.stacks) if (q.self) q.self = Math.min(q.self, q.t + Math.random() * 1.5); }
+  clear() { this.list.length = this.stacks.length = this.veils.length = GI.uSmkN.value = 0; this.tongues.begin(); this.tongues.end(); this.plumes.geometry.instanceCount = 0; this.nf = 0; this.flames.geometry.instanceCount = this.balls.geometry.instanceCount = 0; }
 
   update(dt, cam, wind) {
     const L = this.list, c = cam.position, [P, S, B, C] = this.ba.map((a) => a.array); this.u.uT.value = (this.u.uT.value + dt) % 7200; cam.getWorldDirection(this.u.uFwd.value);
     for (let i = L.length - 1; i >= 0; i--) { const b = L[i]; if (b.wait > 0 && (b.wait -= dt) > 0) continue; b.t += dt; if (b.t >= b.life) { L.splice(i, 1); continue; }
-      const k = b.t / b.life; b.y += b.rise * Math.exp(-b.t * 0.55) * dt; const w = Math.min(1, b.t * 0.3); b.x += (b.vx * Math.exp(-b.t * 2) + wind.x * w) * dt; b.z += (b.vz * Math.exp(-b.t * 2) + wind.z * w) * dt; b.k = k; b.d = Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z); }
+      const k = b.t / b.life; b.y += b.rise * (b.rise > 3 ? this.tall ** 0.7 : 1) * Math.exp(-b.t * 0.55) * dt; const w = Math.min(1, b.t * 0.3); b.x += (b.vx * Math.exp(-b.t * 2) + wind.x * w) * dt; b.z += (b.vz * Math.exp(-b.t * 2) + wind.z * w) * dt; b.k = k; b.d = Math.hypot(b.x - c.x, b.y - c.y, b.z - c.z); }
     L.sort((p, q) => q.d - p.d); let n = 0, cover = 0; const f = cam.projectionMatrix.elements[5]; this.near = null;
     for (const b of L) { if (b.wait > 0) continue; const o = n++ * 4, g = 1 - Math.exp(-b.grow * b.t), R = b.R * (0.16 + 0.84 * g) * (1 + 0.35 * b.k), er = clamp((b.k - b.lag) / (1 - b.lag), 0, 1);
       P[o] = b.x; P[o + 1] = b.y; P[o + 2] = b.z; P[o + 3] = R; S[o] = b.hot * Math.exp(-b.cool * b.t); S[o + 1] = er ** 1.3; S[o + 2] = b.dens * (1 - er) ** 1.4; S[o + 3] = b.squash;
@@ -243,6 +259,6 @@ export class Volumes {
     const all = cover * 1.4 + (this.fcover || 0) + (this.pcover || 0), spend = this.load * this.steps, want = clamp(spend * 2.6 / Math.max(2.6, all), 0.3, 1); this.cover = all; this.u.uQ.value += (want - this.u.uQ.value) * (want < this.u.uQ.value ? 0.5 : 0.08);
     // и мельче буфер, в который он рисуется: у дыма нет острых краёв. Меняем ступенями и с запасом, чтобы картинка не мерцала
     const g = clamp(Math.sqrt(spend * 2.2 / Math.max(0.5, all)), 0.5, 1), G = [1, 0.84, 0.7, 0.59, 0.5]; let j = G.indexOf(this.grain); if (j < 4 && g < this.grain * 0.9) j++; else if (j > 0 && g > G[j - 1] * 1.04 && (this.calm = (this.calm || 0) + dt) > 0.5) { j--; this.calm = 0; } this.grain = G[j];
-    const s = this.stack(dt, cam, wind); return n > 0 || this.nf > 0 || s > 0 || this.tongues.n > 0;
+    const s = this.stack(dt, cam, wind); this.shade(dt, cam, wind); return n > 0 || this.nf > 0 || s > 0 || this.tongues.n > 0;
   }
 }

@@ -7,7 +7,8 @@ const flat = (g) => { g = g.index ? g.toNonIndexed() : g; for (const k of Object
 export const merge = (a) => mergeGeometries(a.map(flat));
 export const box = (x, y, z, sx, sy, sz, rx = 0) => new THREE.BoxGeometry(sx, sy, sz).rotateX(rx).translate(x, y, z);
 export const cyl = (x, y, z, r, len, axis = 'z', r2 = r, seg = 20) => { const g = new THREE.CylinderGeometry(r, r2, len, seg); if (axis === 'z') g.rotateX(Math.PI / 2); if (axis === 'x') g.rotateZ(Math.PI / 2); return g.translate(x, y, z); };
-export const lathe = (pts, seg = 26) => new THREE.LatheGeometry(pts.map(([z, r]) => new THREE.Vector2(r, z)), seg).rotateX(Math.PI / 2);
+const out = (pts) => (pts[0][0] <= pts[pts.length - 1][0] ? pts : pts.slice().reverse()); // профиль всегда по возрастанию z, иначе тело вывернуто наизнанку
+export const lathe = (pts, seg = 26) => new THREE.LatheGeometry(out(pts).map(([z, r]) => new THREE.Vector2(r, z)), seg).rotateX(Math.PI / 2);
 export const std = (color, roughness, metalness = 0, o = {}) => new THREE.MeshStandardMaterial({ color, roughness, metalness, ...o });
 export const group = (parts) => { const g = new THREE.Group(); for (const [geo, mat] of parts) { const m = new THREE.Mesh(geo, mat); m.receiveShadow = true; g.add(m); } return g; };
 

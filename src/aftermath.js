@@ -63,7 +63,7 @@ export class Aftermath {
       this.ash -= dt; const n = dt * 15 * Math.min(1, this.ash / 6);
       for (let i = Math.floor(n + R1()); i > 0; i--) {
         const a = R1() * 6.28, r = 2 + R1() * 15, x = c.x + Math.cos(a) * r, z = c.z + Math.sin(a) * r, y = Math.max(c.y, 0) + rr(5, 12), d = rr(0.02, 0.12); if (g.skyAt(x, y, z) < 0.5) continue;
-        if (R1() < 0.72) Q.emit('paper', x, y, z, rr(-0.6, 1), -0.6, rr(-0.6, 0.6), rr(0.015, 0.07), 1, rr(0.02, 0.08), [d, d, d], L.WHITEWASH, null, 6); else Q.wool([x, y, z], 1, [0, -0.5, 0], { spread: 0.1, fan: 0.5, size: 0.07 });
+        Q.emit('paper', x, y, z, rr(-0.6, 1), -0.6, rr(-0.6, 0.6), rr(0.015, 0.07), 1, rr(0.02, 0.08), [d, d, d], L.WHITEWASH, null, 6);
       }
     }
     // пелена: воздух мутнеет, солнце тускнеет, потом всё медленно оседает

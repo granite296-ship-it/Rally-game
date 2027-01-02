@@ -89,15 +89,18 @@ export class Environment {
     const mat = new THREE.MeshStandardMaterial({ roughness: 1 }); this.dug = new THREE.DataTexture(new Uint8Array(Terrain.AREA[4] * Terrain.AREA[5]), Terrain.AREA[4], Terrain.AREA[5], THREE.RedFormat); this.dug.unpackAlignment = 1; this.dug.needsUpdate = true;
     mat.onBeforeCompile = (sh) => {
       Object.assign(sh.uniforms, { uAlbedo: { value: this.tex.albedo }, uNormal: { value: this.tex.normal }, uSplat: { value: this.splatTex }, uMarks: { value: this.markTex }, uT: this.time, uDug: { value: this.dug }, uDusty: DUSTY, uSnow: SNOW, uGreen: GREEN, uRelief: RELIEF, ...this.mirror.uniforms });
-      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDirt; attribute vec2 aHeap; varying vec2 vH; varying vec2 vW; varying vec4 vG; varying float vY;').replace('#include <project_vertex>', '#include <project_vertex>\nvW=position.xz; vY=position.y; vG=vec4(normal,aDirt); vH=aHeap;');
+      sh.vertexShader = sh.vertexShader.replace('#include <common>', '#include <common>\nattribute float aDirt; attribute vec3 aHeap; varying vec3 vH; varying vec2 vW; varying vec4 vG; varying float vY;').replace('#include <project_vertex>', '#include <project_vertex>\nvW=position.xz; vY=position.y; vG=vec4(normal,aDirt); vH=aHeap;');
       const sc = (n) => `${(1 / LAYERS[L[n]][1]).toFixed(4)}, ${L[n]}.`, deep = (n) => `gK=${(1 / LAYERS[L[n]][1]).toFixed(4)}; gId=${L[n]}.; D=${DEEP[n][0].toFixed(4)}`;
       sh.fragmentShader = sh.fragmentShader
         .replace('#include <common>', `#include <common>
-          varying vec2 vW; varying vec2 vH; varying vec4 vG; varying float vY; uniform sampler2D uDug; uniform float uDusty, uSnow, uGreen; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform sampler2D uSplat; uniform sampler2D uMarks; uniform sampler2D uMirror; uniform mat4 uMirrorM; uniform float uMirrorOn, uMirrorLod, uT;
+          varying vec2 vW; varying vec3 vH; varying vec4 vG; varying float vY; uniform sampler2D uDug; uniform float uDusty, uSnow, uGreen; uniform highp sampler2DArray uAlbedo; uniform highp sampler2DArray uNormal; uniform sampler2D uSplat; uniform sampler2D uMarks; uniform sampler2D uMirror; uniform mat4 uMirrorM; uniform float uMirrorOn, uMirrorLod, uT;
           ${DELVE}
           vec4 gA, gN; float gWet; vec2 gP, gDx, gDy; bool gNear = false; int gSide = 0; const vec2 wetT = vec2(.475,.445);
           vec3 even(vec3 c, vec3 p, float k){ float l=log2(float(textureSize(uAlbedo,0).x)); vec3 m=textureLod(uAlbedo,p,l-3.).rgb, g=textureLod(uAlbedo,vec3(.5,.5,p.z),l).rgb; return c*mix(vec3(1.), clamp(g*g/max(m*m,vec3(.004)),.45,2.2), k); } // снять пятна, по которым виден повтор плитки
           void pick(out vec4 a, out vec4 n, float k, float id, float e){ vec3 p=vec3(gP*k,id); if (gNear) { a=textureGrad(uAlbedo,p,gDx*k,gDy*k); n=textureGrad(uNormal,p,gDx*k,gDy*k); } else { a=texture(uAlbedo,p); n=texture(uNormal,p); } a.rgb=even(a.rgb*a.rgb,p,e); }
+          // камни: xy — наклон грани, z — номер, w — расстояние до щели
+          vec3 hs(vec2 p){ vec3 q = fract(vec3(p.xyx)*vec3(.1031,.1030,.0973)); q += dot(q,q.yxz+33.33); return fract((q.xxy+q.yzz)*q.zyx); }
+          vec4 stones(vec2 p, float px){ if (px > 1.6) return vec4(.5,.5,.5,1.); vec2 i = floor(p), f = p-i; float a = 9., b = 9.; vec3 w = vec3(.5); for (int y=-1;y<=1;y++) for (int x=-1;x<=1;x++) { vec2 g = vec2(x,y); vec3 h = hs(i+g); vec2 d = g+.12+h.xy*.76-f; float ang = h.z*6.283, c = cos(ang), s = sin(ang); d = vec2(d.x*c-d.y*s, (d.x*s+d.y*c)*1.35); float l = max(abs(d.x)+abs(d.y)*.45, abs(d.y)+abs(d.x)*.35); if (l<a) { b = a; a = l; w = h; } else if (l<b) b = l; } return vec4(w, b-a); }
           // стык двух покрытий идёт по рельефу: что выше, то и видно
           void lay(inout vec4 a, inout vec4 n, float k, float id, float w){ if (w<.003) return; vec4 q, m; pick(q,m,k,id,.8); w=clamp(w+(m.a-n.a)*2.4*w*(1.-w),0.,1.); a=mix(a,q,w); n=mix(n,m,w); }`)
         .replace('#include <map_fragment>', `
@@ -105,11 +108,13 @@ export class Environment {
           vec2 su = vW/${SPAN}.+.5; float nz = texture(uAlbedo, vec3(vW*.31,1.)).g, mz = texture(uAlbedo, vec3(vW*.021,0.)).g, m2 = texture(uAlbedo, vec3(vW*.11+.3,0.)).g;
           vec3 sp = texture(uSplat, su + (vec2(nz, texture(uAlbedo, vec3(vW.yx*.31,1.)).g)-.6)*.006).rgb;
           if (abs(su.x-.5)>.497 || abs(su.y-.5)>.497) sp = vec3(0.);
-          float leaf = smoothstep(.50,.66,m2 + (nz-.6)*.5)*.85*(1.-uGreen)*(1.-uSnow), eject = smoothstep(.30,.62,vG.w + (nz-.6)*.9 + (mz-.53)*.8); sp = mix(sp, vec3(0.,0.,1.), eject);
+          float leaf = smoothstep(.34,.50,m2 + (nz-.6)*.5)*.96*(1.-uGreen)*(1.-uSnow), eject = smoothstep(.30,.62,vG.w + (nz-.6)*.9 + (mz-.53)*.8); sp = mix(sp, vec3(0.,0.,1.), eject);
           float soil = smoothstep(.3,.7,sp.b + (nz-.55)*.9), as = smoothstep(.42,.58,sp.r + (nz-.6)*.25), pv = smoothstep(.42,.58,sp.g + (nz-.6)*.2);
           // рельеф под ногами: зерно асфальта, комья земли, трава и листва
           gP = vW; gDx = dFdx(vW); gDy = dFdy(vW); float yx = dFdx(vY), yy = dFdy(vY), away = length(vViewPosition); vec3 Nw = normalize(vG.xyz);
-          float hp = smoothstep(.22,.62, vH.x + (nz-.6)*.9 + (m2-.54)*.8)*step(.004,vH.x); // завал: битый бетон и кирпич
+          float hp = smoothstep(.22,.62, vH.x + (nz-.6)*.9 + (m2-.54)*.8)*step(.004,vH.x), home = smoothstep(.5,.75,vH.z);
+          if (home > .5 && vH.x > .004) { hp = 1.; if (vH.x < .16 + (nz-.6)*1.3 + (m2-.54)*.5) discard; } // в комнате из-под боя виден пол, а не трава с асфальтом: край рваный, как у рассыпанного мусора
+          // завал: битый бетон и кирпич
           if (vG.w + vH.x > .01 && Nw.y < .72 + (nz-.6)*.6) { gNear = true; if (abs(Nw.x) > abs(Nw.z)) { gSide = 1; gP = vec2(vW.y,vY); gDx = vec2(gDx.y,yx); gDy = vec2(gDy.y,yy); } else { gSide = 2; gP = vec2(vW.x,vY); gDx = vec2(gDx.x,yx); gDy = vec2(gDy.x,yy); } } // крутая стенка ямы: рисунок ложится по ней, а не тянется сверху вниз
           if (uRelief > .5 && away < 11. && gSide == 0) { float gK, gId, D; if (hp > .5) { ${deep('RUBBLE')}*.5*smoothstep(.5,.8,hp); } else if (pv > .5) { ${deep('ASPHALT')}; D = 0.; } else if (as > .5) { ${deep('ASPHALT')}*smoothstep(.5,.8,as); } else if (soil > .5) { ${deep('DIRT')}*smoothstep(.5,.8,soil); } else if (leaf > .5) { ${deep('LEAVES')}; } else { ${deep('GRASS')}; }
             if (as <= .5 && soil <= .5 && hp <= .5) D *= 1. - smoothstep(.2,.5,max(max(as,soil),pv));
@@ -125,7 +130,11 @@ export class Environment {
           gA.rgb *= mix(.80, 1.35, smoothstep(.44,.62,mz)); 
           lay(gA, gN, ${sc('ASPHALT')}, as);
           lay(gA, gN, ${sc('CONCRETE')}, pv);
-          if (hp > .003) { vec4 q, m; pick(q,m,${sc('RUBBLE')},.75); float lu = dot(q.rgb,vec3(.3,.6,.1)), part = texture(uAlbedo,vec3(gP*.4545,${L.RUBBLE}.),3.).g, br = clamp(vH.y*1.3-.1+(mz-.53),0.,1.); q.rgb = mix(vec3(lu), q.rgb, .45)*mix(.20,.92,smoothstep(.28,.66,m.a))*mix(.72,1.18,smoothstep(.42,.62,part))*mix(vec3(1.02,1.01,.97), vec3(1.10,.90,.77), br*.7)*mix(.7,1.08,smoothstep(.4,.66,m2)); // битый бетон серый, кирпичный бой теплее
+          if (hp > .003) { vec4 q, m; pick(q,m,${sc('RUBBLE')}*1.6,.6); // завал: камни двух размеров, у каждого свой цвет и свой наклон, между ними тёмные щели
+            float br = clamp(vH.y*1.25-.1+(mz-.53),0.,1.), px = length(gNear ? gDx : dFdx(vW)) + length(gNear ? gDy : dFdy(vW)), tone = mix(.62,1.25,clamp(dot(q.rgb,vec3(.3,.6,.1))*1.7,0.,1.)); vec2 gw = gP+(q.rg-.3)*.05; vec4 S = stones(gw*7.4, px*7.4), s2 = stones(gw*23.+7.3, px*23.); float big = step(.58, S.z);
+            vec4 T = mix(s2, S, big); float lid = T.z, kind = fract(lid*7.31+T.x*3.7), v = fract(lid*13.7+T.y*5.1); vec3 st = kind < br*.62 ? mix(vec3(.17,.068,.045), vec3(.30,.13,.085), v) : kind > .9 ? vec3(.44,.42,.38)*mix(.8,1.,v) : mix(vec3(.115,.108,.098), vec3(.30,.285,.255), v);
+            float gap = smoothstep(.0,.22,T.w), far = smoothstep(.02,.09,px), grit = clamp(smoothstep(.50,.66,texture(uAlbedo,vec3(gP.yx*.83+.4,${L.RUBBLE}.),2.).g+(nz-.6)*.5)+.25,0.,1.)*(big>.5 ? .55 : .9); st = mix(st, mix(vec3(.25,.235,.21),vec3(.24,.16,.125),br*.55)*mix(.7,1.2,nz), grit); gap = mix(gap, 1., grit*.6); // мелочь и пыль засыпали половину камней
+            q.rgb = mix(st*mix(.26,1.,gap), mix(vec3(.19,.178,.16),vec3(.21,.11,.078),br*.6), far)*tone*mix(.8,1.06,smoothstep(.4,.66,m2)); m.xy = mix(m.xy, .5+(T.xy-.5)*.62, .62*(1.-far)*gap*(1.-grit*.5)); m.a = mix(.25,.75,gap);
             float w = clamp(hp+(m.a-gN.a)*2.4*hp*(1.-hp),0.,1.); gA = mix(gA,q,w); gN = mix(gN,m,w); pv *= 1.-hp; as *= 1.-hp; }
           vec2 tl = abs(fract(vW/1.0)-.5); float jt = smoothstep(.488,.497,max(tl.x,tl.y))*pv; gA.rgb *= 1.-.55*jt;
           float hard = max(as,pv); gA.rgb *= mix(1., mix(.72,1.12,smoothstep(.45,.61,m2)), hard);
@@ -199,7 +208,7 @@ export class Environment {
 
   setGrass(count) {
     this.lawnMap(); const H = this.mirror.hide;
-    if (this.grassMesh) { H.splice(H.indexOf(this.grassMesh), 1); this.scene.remove(this.grassMesh); this.grassMesh.geometry.dispose(); this.grassMesh.material.dispose(); this.grassMesh.dispose(); this.grassMesh = null; }
+    for (const im of this.carpets ?? []) { H.splice(H.indexOf(im), 1); this.scene.remove(im); im.geometry.dispose(); im.material.dispose(); im.dispose(); } this.carpets = []; this.grassMesh = null;
     this.grassCount = count; if (!count) return; const sea = MOOD.season; if (sea === 2) count = Math.round(count * 0.4);
     const blades = [], R = makeRng(41), tall = [1, 1.55, 0.85][sea];
     for (let i = 0; i < 9; i++) {
@@ -209,12 +218,25 @@ export class Environment {
     const g = new THREE.BufferGeometry();
     g.setAttribute('position', new THREE.Float32BufferAttribute(blades, 3));
     g.setAttribute('normal', new THREE.Float32BufferAttribute(blades.map((_, i) => (i % 3 === 1 ? 1 : 0)), 3));
-    const mat = new THREE.MeshStandardMaterial({ roughness: 0.9, side: THREE.DoubleSide });
+    this.grassMesh = this.carpet(g, count, R, sea, false); if (sea === 0) this.carpet(this.fallen(R), Math.round(count * 0.62), R, sea, true);
+  }
+  /** Горсть опавших листьев: каждый — загнутая по жилке пластинка со своим цветом и наклоном. */
+  fallen(R) {
+    const P = [], N = [], C = [], c = new THREE.Color(), HUE = [0xd9a21c, 0xc98414, 0xb85e12, 0x9c3a12, 0x7a4a1e, 0x5f4224, 0xa08a2a, 0xe0b840], v = new THREE.Vector3(), q = new THREE.Quaternion(), e = new THREE.Euler();
+    for (let i = 0; i < 7; i++) {
+      const s = R.range(0.032, 0.062), x = R.range(-0.17, 0.17), z = R.range(-0.17, 0.17), curl = R.range(0.15, 0.75), lobes = R() < 0.5 ? [1, 0.62, 0.95, 0.55, 0.8] : [1.25, 0.72, 0.6, 0.5, 0.4]; q.setFromEuler(e.set(R.range(-0.45, 0.45), R() * 6.28, R.range(-0.45, 0.45), 'YXZ')); c.setHex(HUE[R.int(HUE.length)]).multiplyScalar(R.range(0.55, 1.05));
+      const at = (a, r) => { const w = Math.sin(a) * r; return [w * s, Math.abs(w) * curl * s, Math.cos(a) * r * s]; }, rim = [[0, lobes[0]], [0.55, lobes[1]], [1.15, lobes[2]], [1.9, lobes[3]], [3.14, lobes[4]], [-1.9, lobes[3]], [-1.15, lobes[2]], [-0.55, lobes[1]]].map(([a, r]) => at(a, r)), y = 0.006 + 0.004 * i + s * 0.35;
+      for (let j = 0; j < 8; j++) for (const p of [[0, 0, 0], rim[j], rim[(j + 1) % 8]]) { v.set(...p).applyQuaternion(q); P.push(v.x + x, v.y + y, v.z + z); N.push(0, 1, 0); const k = p === rim[j] || p === rim[(j + 1) % 8] ? 0.78 : 1.12; C.push(c.r * k, c.g * k, c.b * k); }
+    }
+    const g = new THREE.BufferGeometry(); for (const [n, a] of [['position', P], ['normal', N], ['color', C]]) g.setAttribute(n, new THREE.Float32BufferAttribute(a, 3)); return g;
+  }
+  carpet(g, count, R, sea, dry) { // dry — опавшая листва: лежит и на асфальте, но редко
+    const mat = new THREE.MeshStandardMaterial({ roughness: dry ? 0.72 : 0.9, side: THREE.DoubleSide, vertexColors: dry });
     mat.onBeforeCompile = (sh) => {
       sh.uniforms.uT = this.time; sh.uniforms.uWave = WAVE; sh.uniforms.uDusty = DUSTY; sh.uniforms.uLawn = this.lawn; sh.uniforms.uSplat = { value: this.splatTex }; sh.uniforms.uCut = { value: this.cutTex };
       sh.vertexShader = sh.vertexShader.replace('#include <common>', `#include <common>\nuniform float uT; uniform vec2 uLawn; uniform sampler2D uSplat; uniform highp sampler2D uCut; varying float vH; ${GUST}`).replace('#include <project_vertex>', '#include <project_vertex>\nif (gone > .5) gl_Position=vec4(0.,0.,-2.,1.);')
-        .replace('#include <begin_vertex>', `#include <begin_vertex>\n vH=position.y/.2; vec3 ip=instanceMatrix[3].xyz; vec2 hop=floor((uLawn-ip.xz)/${LAWN}.+.5)*${LAWN}.; ip.xz+=hop; vec3 on=textureLod(uSplat,ip.xz/${SPAN}.+.5,0.).rgb; float edge=length(ip.xz-uLawn)/${LAWN / 2}.; float gone=step(.24,on.r)+step(.24,on.g)+step(.36,on.b)+step(1.,edge)+step(instanceMatrix[1].y,0.); transformed*=1.-smoothstep(.72,1.,edge); transformed.xz+=vec2(dot(hop,instanceMatrix[0].xz)/max(1e-4,dot(instanceMatrix[0].xz,instanceMatrix[0].xz)),dot(hop,instanceMatrix[2].xz)/max(1e-4,dot(instanceMatrix[2].xz,instanceMatrix[2].xz))); transformed.x+=sin(uT*1.9+ip.x*.6+ip.z*.4)*.035*vH; transformed.z+=cos(uT*1.5+ip.z*.7)*.025*vH; vec2 gw=gust(ip.xz); gw*=vH*.06/(1.+length(gw)*.35); vec3 gx=vec3(gw.x,0.,gw.y); transformed.x+=dot(gx,instanceMatrix[0].xyz); transformed.z+=dot(gx,instanceMatrix[2].xyz); transformed.y*=1.-min(.75,length(gw)*5.); { ivec2 cu=ivec2(floor((ip.xz-vec2(${Terrain.AREA[0]}.,${Terrain.AREA[1]}.))/${CUT})); ivec2 cs=textureSize(uCut,0); if(cu.x>=0&&cu.y>=0&&cu.x<cs.x*4&&cu.y<cs.y){ float cv=floor(texelFetch(uCut,ivec2(cu.x>>2,cu.y),0)[cu.x&3]*255.+.5); if(cv>254.) gone=1.; else if(cv>0.) transformed.y+=((cv-1.)/253.*6.-4.5)/max(.1,instanceMatrix[1].y); } }`);
-      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH; uniform float uDusty;').replace('#include <color_fragment>', '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb*mix(.35,1.15,vH),vec3(.26,.24,.20)*mix(.5,1.1,vH),uDusty*.7);').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal); nonPerturbedNormal = normal;'); // травинка светлая с обеих сторон
+        .replace('#include <begin_vertex>', `#include <begin_vertex>\n vH=position.y/.2; vec3 ip=instanceMatrix[3].xyz; vec2 hop=floor((uLawn-ip.xz)/${LAWN}.+.5)*${LAWN}.; ip.xz+=hop; vec3 on=textureLod(uSplat,ip.xz/${SPAN}.+.5,0.).rgb; float edge=length(ip.xz-uLawn)/${LAWN / 2}.; float gone=${dry ? 'step(.24,max(on.r,on.g))*step(.10,fract(instanceMatrix[3].x*7.31))' : 'step(.24,on.r)+step(.24,on.g)'}+step(.36,on.b)+step(1.,edge)+step(instanceMatrix[1].y,0.); transformed*=1.-smoothstep(.72,1.,edge); transformed.xz+=vec2(dot(hop,instanceMatrix[0].xz)/max(1e-4,dot(instanceMatrix[0].xz,instanceMatrix[0].xz)),dot(hop,instanceMatrix[2].xz)/max(1e-4,dot(instanceMatrix[2].xz,instanceMatrix[2].xz))); transformed.x+=sin(uT*1.9+ip.x*.6+ip.z*.4)*.035*vH; transformed.z+=cos(uT*1.5+ip.z*.7)*.025*vH; vec2 gw=gust(ip.xz); gw*=vH*.06/(1.+length(gw)*.35); vec3 gx=vec3(gw.x,0.,gw.y); transformed.x+=dot(gx,instanceMatrix[0].xyz); transformed.z+=dot(gx,instanceMatrix[2].xyz); transformed.y*=1.-min(.75,length(gw)*5.); { ivec2 cu=ivec2(floor((ip.xz-vec2(${Terrain.AREA[0]}.,${Terrain.AREA[1]}.))/${CUT})); ivec2 cs=textureSize(uCut,0); if(cu.x>=0&&cu.y>=0&&cu.x<cs.x*4&&cu.y<cs.y){ float cv=floor(texelFetch(uCut,ivec2(cu.x>>2,cu.y),0)[cu.x&3]*255.+.5); if(cv>254.) gone=1.; else if(cv>0.) transformed.y+=((cv-1.)/253.*6.-4.5)/max(.1,instanceMatrix[1].y); } }`);
+      sh.fragmentShader = sh.fragmentShader.replace('#include <common>', '#include <common>\nvarying float vH; uniform float uDusty;').replace('#include <color_fragment>', dry ? '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb,vec3(.26,.24,.20),uDusty*.5);' : '#include <color_fragment>\ndiffuseColor.rgb=mix(diffuseColor.rgb*mix(.35,1.15,vH),vec3(.26,.24,.20)*mix(.5,1.1,vH),uDusty*.7);').replace('#include <normal_fragment_begin>', '#include <normal_fragment_begin>\nnormal = normalize(vNormal); nonPerturbedNormal = normal;'); // травинка светлая с обеих сторон
     };
     const im = new THREE.InstancedMesh(g, mat, count), m = new THREE.Matrix4(), c = new THREE.Color(), s = new THREE.Vector3(); this.lawn ??= { value: new THREE.Vector2() };
     let n = 0;
@@ -222,15 +244,17 @@ export class Environment {
       const x = R() * LAWN, z = R() * LAWN;
       const k = R.range(0.7, 1.5);
       im.setMatrixAt(n, m.makeRotationY(R() * 6.28).scale(s.set(k, k * R.range(0.7, 1.2), k)).setPosition(x, 0, z));
-      const q = R(); if (sea === 1) { if (R() < 0.02) c.setRGB(0.95, 0.68, 0.02); else c.setRGB(lerp(0.05, 0.17, q), lerp(0.16, 0.34, q), lerp(0.015, 0.06, q)); } else if (sea === 2) c.setRGB(lerp(0.30, 0.55, q), lerp(0.27, 0.48, q), lerp(0.17, 0.36, q)); else c.setRGB(lerp(0.13, 0.36, q), lerp(0.15, 0.30, q), lerp(0.05, 0.12, q)); im.setColorAt(n, c);
+      const q = R(); if (dry) { const k = lerp(0.7, 1.15, q); c.setRGB(k, k * R.range(0.86, 1), k); } else if (sea === 1) { if (R() < 0.02) c.setRGB(0.95, 0.68, 0.02); else c.setRGB(lerp(0.05, 0.17, q), lerp(0.16, 0.34, q), lerp(0.015, 0.06, q)); } else if (sea === 2) c.setRGB(lerp(0.30, 0.55, q), lerp(0.27, 0.48, q), lerp(0.17, 0.36, q)); else c.setRGB(lerp(0.13, 0.36, q), lerp(0.15, 0.30, q), lerp(0.05, 0.12, q)); im.setColorAt(n, c);
       n++;
     }
     im.count = n; im.receiveShadow = true;
     im.frustumCulled = false;
-    this.scene.add(im); this.grassMesh = im; H.push(im);
+    this.scene.add(im); this.carpets.push(im); this.mirror.hide.push(im); return im;
   }
 
   inHouse(x, z) { return solid(x, z); }
+  /** Лежит ли здесь сухая листва: осень, газон, не выкошено и не выжжено. */
+  litter(x, z) { if (MOOD.season !== 0 || solid(x, z)) return false; const [a, c, d] = this.surface(x, z); if (a > 90 || c > 90 || d > 110) return false; const [X, Z] = Terrain.AREA, i = Math.floor((x - X) / CUT), j = Math.floor((z - Z) / CUT), T = this.cutTex; return !T || i < 0 || j < 0 || i >= T.image.width * 4 || j >= T.image.height || this.cuts[j * T.image.width * 4 + i] !== 255; }
 
   /** Раз в кадр до отрисовки: трава и пачки предметов следуют за камерой. */
   follow(cam, half) { this.lawn?.value.set(cam.matrixWorld.elements[12], cam.matrixWorld.elements[14]); return Herd.update(cam, half); }

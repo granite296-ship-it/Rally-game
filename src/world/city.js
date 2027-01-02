@@ -42,6 +42,7 @@ export class City {
   /** Поставить дом b на участок q. */
   *move(b, q, N) {
     const { g } = this, v = g.views.get(b), old = b.site;
+    if (b.draughty && !b.scarred) { if (old) { let i = 0; for (const el of b.elements) for (const p of el.glass) { if (p.broken || p.cracked) { const jag = p.jag ?? (p.broken ? 0.9 : 0.04); old.broke.set(i, jag); old.stand.break(i, jag); } i++; } } v.mendGlass(); } // дом уходит на другой участок: выбитые окна остаются здесь
     if (old) { old.b = null; b.site = null; old.stand.shade(true); old.stand.show(true, old.d); v.shade(true); old.hull.setEnabled(true); v.show(false); this.index(); }
     for (const s of g.D.shift(b, q.pos, q.yaw, N)) { if (s === 2) { v.move(); g.fire.moved(b); } yield s; }
     this.seat(b, q); this.stats.moved++;
@@ -71,7 +72,7 @@ export class City {
   /** Первая загрузка или «Отстроить»: сломанное снести, у каждого чертежа — по целому дому ближе к игроку. */
   async build(say) {
     const { g } = this, D = g.D; this.job = null;
-    for (const b of [...D.buildings]) if (b.scarred) { D.removeBuilding(b); g.views.get(b).dispose(g.scene); g.views.delete(b); if (b.site) { b.site.b = null; b.site = null; } if (b.kin) b.kin.copies = b.kin.copies.filter((c) => c !== b); }
+    for (const b of [...D.buildings]) if (b.scarred) { D.removeBuilding(b); g.views.get(b).dispose(g.scene); g.views.delete(b); if (b.site) { b.site.b = null; b.site = null; } if (b.kin) b.kin.copies = b.kin.copies.filter((c) => c !== b); } else if (b.draughty) g.views.get(b).mendGlass(); // стены целы — вставляем стёкла
     for (const q of this.sites) { q.calls.length = 0; q.broke.clear(); q.aim = 0; q.stand?.heal(); if (!q.b && q.stand) { q.stand.shade(true); q.stand.show(true, q.d); q.hull.setEnabled(true); } }
     await say('Строю магазины и частные дома'); this.halls ??= HALLS.map(() => null);
     for (let i = 0; i < HALLS.length; i++) { const old = this.halls[i]; if (old && !old.gone) continue; const b = this.halls[i] = HALLS[i](), v = new BuildingView(b, g.tex, g.scene); g.views.set(b, v); D.addBuilding(b); v.batch.seal(); this.label(b); if (i % 5 === 4) await say('Строю магазины и частные дома'); }

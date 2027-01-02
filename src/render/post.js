@@ -35,7 +35,7 @@ class ParticlePass extends Pass {
     super(); this.fx = fx; this.camera = camera; this.depth = depth; this.scale = scale; this.needsSwap = false; this.rt = HDR();
     this.half = new THREE.Vector2(); this.full = new THREE.Vector2(); this.part = new THREE.Vector2(1, 1);
     // редкие шаги луча дают зернистость; в маленьком буфере её почти даром снимают четыре отсчёта на пиксель
-    this.soft = HDR(); this.mix = quad('varying vec2 vUv; uniform sampler2D t; uniform vec2 uHalf, uPart; vec4 g(vec2 o){ return min(texture2D(t,clamp(vUv+o/uHalf,.5/uHalf,1.-.5/uHalf)*uPart),vec4(200.)); } void main(){ gl_FragColor=.25*(g(vec2(.75,.25))+g(vec2(-.25,.75))+g(vec2(-.75,-.25))+g(vec2(.25,-.75))); }', { t: { value: this.rt.texture }, uHalf: { value: this.half }, uPart: { value: this.part } });
+    this.soft = HDR(); this.mix = quad('varying vec2 vUv; uniform sampler2D t; uniform vec2 uHalf, uPart; vec4 g(vec2 o){ return min(texture2D(t,clamp(vUv+o/uHalf,.5/uHalf,1.-.5/uHalf)*uPart),vec4(200.)); } void main(){ gl_FragColor=.25*(g(vec2(.6667))+g(vec2(-.6667,.6667))+g(vec2(-.6667))+g(vec2(.6667,-.6667))); }', { t: { value: this.rt.texture }, uHalf: { value: this.half }, uPart: { value: this.part } });
     this.q = quad(/* glsl */`
       varying vec2 vUv; uniform sampler2D tFx, tDepth; uniform vec2 uHalf, uNF, uPart;
       float lin(vec2 u){ float z=texture2D(tDepth,u).x; return uNF.x*uNF.y/(uNF.y-z*(uNF.y-uNF.x)); }
@@ -55,7 +55,8 @@ class ParticlePass extends Pass {
     const z = this.depth(), auto = r.autoClear; fx.uniforms.uDepth.value = fx.sparkU.uDepth.value = this.q.material.uniforms.tDepth.value = z; r.autoClear = false;
     if (fx.visible) {
       this.fit(); r.setRenderTarget(this.rt); r.getClearColor(C0); const a = r.getClearAlpha(); r.setClearColor(0, 0); r.clear(true, false, false); r.setClearColor(C0, a);
-      r.render(fx.scene, this.camera); const s = fx.vol && !fx.vol.flat && (fx.vol.level < 3 || fx.vol.grain < 1); if (s) { r.setRenderTarget(this.soft); this.mix.render(r); }
+      const s = fx.vol && !fx.vol.flat && (fx.vol.level < 3 || fx.vol.grain < 1); if (fx.vol) fx.vol.u.uSoft.value = s ? 1 : 0;
+      r.render(fx.scene, this.camera); if (s) { r.setRenderTarget(this.soft); this.mix.render(r); }
       this.q.material.uniforms.tFx.value = (s ? this.soft : this.rt).texture; r.setRenderTarget(read); this.q.render(r);
     }
     if (fx.sparking) { r.setRenderTarget(read); r.render(fx.sparkScene, this.camera); }
@@ -100,7 +101,7 @@ const Grade = {
       v=(v*(v+.0245786)-.000090537)/(v*(.983729*v+.4329510)+.238081);
       return clamp(mat3(1.60475,-.10208,-.00327,-.53108,1.10813,-.07276,-.07367,-.00605,1.07602)*v,0.,1.); }
     void main(){
-      vec2 d=vUv-.5; float r2=dot(d,d); vec2 o=d*r2*(.006*uFilm+uHurt*.05), uv=vUv;
+      vec2 d=vUv-.5; float r2=dot(d,d); vec2 o=d*r2*(.0012*uFilm+uHurt*.05), uv=vUv;
       if(uShock.w>0.){ // фронт ударной волны преломляет воздух
         vec2 s=(vUv-uShock.xy)*vec2(uAspect,1.); float l=length(s), w=.035+uShock.z*.16, q=(l-uShock.z)/w;
         uv-=s/max(l,1e-4)/vec2(uAspect,1.)*q*exp(-q*q*2.)*uShock.w; }

@@ -4,9 +4,9 @@
 import * as THREE from 'three';
 import { LAYERS, L } from '../world/layers.js';
 import { GUST, WAVE } from './gust.js';
-import { RAG, shade } from './rag.js';
+import { RAG, WOOL, shade } from './rag.js';
 
-const CAP = 460, rr = (a, b) => a + (b - a) * Math.random(), R4 = (a, b) => a + (b - a) * Math.random() ** 1.8;
+const CAP = 700, R1 = Math.random, rr = (a, b) => a + (b - a) * Math.random(), R4 = (a, b) => a + (b - a) * Math.random() ** 1.8;
 
 function strip() {
   const pos = [], uv = [], N = 12, W = 3; // сетка; рваный контур вырезает шейдер, у каждой полосы свой
@@ -29,12 +29,12 @@ export class Peels {
         .replace('#include <begin_vertex>', `vec3 transformed=vec3(position.x, sin(pa)/pw, (1.-cos(pa))/pw+.004+pf*.05*position.y); if(cl>.5){ float y=position.y; transformed=vec3(position.x*(1.-.18*y),y*cos(ca),y*sin(ca)+sin(y*7.-uT*5.5+aPeel.y)*.06*y+sin(position.x*19.+aPeel.y)*.022); } vP=vec2(position.x*length(instanceMatrix[0].xyz),position.y*length(instanceMatrix[1].xyz))+aPeel.y; vLay=aPeel.z; vQ=position.xy; vS=vec4(length(instanceMatrix[0].xyz),length(instanceMatrix[1].xyz),aPeel.y,aSoot.x); vSky=aSoot.y;`);
       sh.fragmentShader = sh.fragmentShader.replace('#include <common>', `#include <common>\nvarying vec2 vP, vQ; flat varying float vLay, vSky; flat varying vec4 vS; uniform highp sampler2DArray uAlbedo; ${RAG} uniform vec2 uScale[${LAYERS.length}];`)
         .replace('#include <color_fragment>', `#include <color_fragment>
-          vec3 gT=texture(uAlbedo,vec3(vP*uScale[int(vLay+.5)],vLay)).rgb; diffuseColor.rgb*=gT*gT;
+          bool wl=vLay>29.5; vec3 gT=wl?sqrt(woolly(vP,vS.z)):texture(uAlbedo,vec3(vP*uScale[min(int(vLay+.5),21)],vLay)).rgb; diffuseColor.rgb*=gT*gT;
           if(abs(vLay-${L.METAL}.)>.5){ bool cloth=abs(vLay-${L.FABRIC}.)<.5; vec2 m=vQ*vS.xy; float sd=vS.z*13.7;
             if(!cloth){ float y=m.y, side=sign(vQ.x), wd=.5-.22*fract(vS.z*5.1)*vQ.y; // полоса сужается, бока и низ рваные
               float ds=(wd-abs(vQ.x))*vS.x-(rn(vec2(y*6.+sd,side*3.))*.085+rn(vec2(y*27.+sd,side*5.))*.028)*smoothstep(0.,.10,y), dt=(1.-vQ.y)*vS.y-(rn(vec2(m.x*8.+sd,7.))*.55+rn(vec2(m.x*34.+sd,2.))*.16)*min(.42,vS.y*.6), d=min(ds,dt);
-              if(d<0.) discard; if(!gl_FrontFacing) diffuseColor.rgb=backing(m,vS.z); else diffuseColor.rgb=mix(vec3(.50,.47,.40),diffuseColor.rgb,smoothstep(.002,.011,d+.004*rn(m*60.))); } // по надрыву видна бумага
-            if(vS.w>.01){ float q=eaten(m,vS.z,vS.w,vQ.y*.16-.05); if(q>0.) discard; diffuseColor.rgb=charred(diffuseColor.rgb,q,vS.w); } }`);
+              if(wl){ d=min(d,m.y-.05*rn(vec2(m.x*19.+sd,3.))-.02*rn(vec2(m.x*70.+sd,9.))); d-=(rn(vec2(m.x*70.+sd,m.y*9.))*.5+rn(m*55.+sd)*.5)*.055; } if(d<0.) discard; if(wl) diffuseColor.rgb*=.62+.38*smoothstep(0.,.05,d); else if(!gl_FrontFacing) diffuseColor.rgb=backing(m,vS.z); else diffuseColor.rgb=mix(vec3(.50,.47,.40),diffuseColor.rgb,smoothstep(.002,.011,d+.004*rn(m*60.))); } // по надрыву видна бумага
+            if(vS.w>.01){ float q=eaten(m,vS.z,vS.w,vQ.y*.16-.05); if(q>0.) discard; diffuseColor.rgb=wl?molten(diffuseColor.rgb,q,vS.w):charred(diffuseColor.rgb,q,vS.w); } }`);
       sh.fragmentShader = shade(sh.fragmentShader, 'vSky');
     };
     mat.onBeforeCompile = hook;
@@ -63,13 +63,30 @@ export class Peels {
     q.burn = Math.max(q.burn, s); if (Math.abs(v - q.sky) > 0.06) q.sky = v; return was !== q.burn + q.sky * 9;
   }
 
+  /** Где у края пролома ещё есть за что держаться: идём от дыры наружу, пока за полосой шириной w не окажется стена целиком. */
+  grip(pos, u, v, a, r, N, t, w) {
+    const ca = Math.cos(a), sa = Math.sin(a), y = this.ray, back = (q, d) => { const at = (k) => pos[k] + (u[k] * ca + v[k] * sa) * q + u[k] * d + N[k] * (t / 2 + 0.12); y.origin.x = at(0); y.origin.y = at(1); y.origin.z = at(2); y.dir.x = -N[0]; y.dir.y = -N[1]; y.dir.z = -N[2]; const h = this.world.castRay(y, 0.16, true); return h && h.timeOfImpact > 0.05 && !h.collider.parent()?.isDynamic(); };
+    for (let q = r * 0.55; q < r * 1.5 + 0.35; q += 0.09) if (back(q, 0) && back(q, -w * 0.42) && back(q, w * 0.42)) return q + 0.02;
+    return 0;
+  }
+
   /** Бахрома по краю дыры: сверху свисает, с боков заворачивается в комнату. */
   fringe({ pos, n, r, layer, tint, side, t, count }) {
     const N = n.map((v) => v * side), h = Math.hypot(N[0], N[2]), ux = h > 0.3 ? [-N[2] / h, 0, N[0] / h] : [1, 0, 0], uy = [N[1] * ux[2] - N[2] * ux[1], N[2] * ux[0] - N[0] * ux[2], N[0] * ux[1] - N[1] * ux[0]], up = uy[1] < 0 ? -1 : 1, c = [((tint >> 16) / 255) ** 2, (((tint >> 8) & 255) / 255) ** 2, ((tint & 255) / 255) ** 2];
+    const felt = layer === L.ROOF; // рубероид задирается длинными языками, обои рвутся коротко
     for (let i = 0; i < count; i++) {
-      const a = i < count * 0.6 ? rr(0.35, 2.8) : rr(0, 6.28), ca = Math.cos(a), sa = Math.sin(a) * up, rad = r * rr(1.0, 1.22), root = pos.map((v, k) => v + (ux[k] * ca + uy[k] * sa) * rad + N[k] * (t / 2 + 0.004));
-      const along = ux.map((v, k) => -(v * ca + uy[k] * sa) * 0.55 + (k === 1 ? -1 : 0) * (h > 0.3 ? 0.8 : 0)), len = rr(0.16, 0.5) * Math.min(1.3, 0.5 + r * 0.5), k = rr(0.75, 1);
-      this.add({ root, along, n: N, w: rr(0.10, 0.34), len, curl: R4(0.4, 3.4), layer, col: c.map((v) => v * k) });
+      const a = i < count * 0.6 && !felt ? rr(0.35, 2.8) : rr(0, 6.28), ca = Math.cos(a), sa = Math.sin(a) * up, wd = felt ? rr(0.22, 0.75) : rr(0.10, 0.34), back = felt && R1() < 0.7 ? -1.6 : 1, rad = this.grip(pos, ux, [0, 1, 2].map((k) => uy[k] * up), a, r, N, t, wd), root = pos.map((v, k) => v + (ux[k] * ca + uy[k] * sa) * rad + N[k] * (t / 2 + 0.004));
+      const along = ux.map((v, k) => -(v * ca + uy[k] * sa) * 0.55 * back + (k === 1 ? -1 : 0) * (h > 0.3 ? 0.8 : 0)), len = (felt ? rr(0.45, 1.6) : rr(0.16, 0.5)) * Math.min(felt ? 1.6 : 1.3, 0.5 + r * 0.5), k = rr(0.75, 1);
+      if (rad) this.add({ root, along, n: N, w: wd, len, curl: R4(0.4, 3.4), layer, col: c.map((v) => v * k) });
+    }
+  }
+
+  /** Утеплитель на голой стене под обоями: оборванные жёлтые маты свисают с краёв пролома, по два-три слоя. */
+  batts({ pos, n, r, side, t, count }) {
+    const N = n.map((v) => v * side), h = Math.hypot(N[0], N[2]); if (h < 0.3) return; const ux = [-N[2] / h, 0, N[0] / h];
+    for (let i = 0; i < count; i++) {
+      const top = i < count * 0.7, a = top ? rr(0.35, 2.8) : rr(-0.5, 3.6), w = rr(0.16, 0.42), rad = this.grip(pos, ux, [0, 1, 0], a, r, N, t, w), c = Math.cos(a) * rad, s = Math.sin(a) * rad, len = rr(0.22, 0.75) * Math.min(1.35, 0.45 + r * 0.55), lean = rr(-0.25, 0.25) - Math.cos(a) * 0.15; if (!rad) continue;
+      for (let j = top && R1() < 0.6 ? 2 : 1; j > 0; j--) { const k = rr(0.85, 1.1) * (j > 1 ? 0.8 : 1); this.add({ root: [pos[0] + ux[0] * c + N[0] * (t / 2 + 0.006 * j), pos[1] + s, pos[2] + ux[2] * c + N[2] * (t / 2 + 0.006 * j)], along: [ux[0] * lean, -1, ux[2] * lean], n: N, w: w * (j > 1 ? 1.15 : 1), len: len * (j > 1 ? rr(0.6, 0.9) : 1), curl: R4(0.15, 1.3), layer: WOOL, col: [k, k, k] }); }
     }
   }
 
@@ -81,11 +98,11 @@ export class Peels {
 
   update(dt) {
     const N = this.list; if (!N.length || dt <= 0) return;
-    for (const q of N) if (q.open < 1) { q.open = Math.min(1, q.open + dt * 6); this.p.setW(q.i, q.open); this.p.needsUpdate = true; }
+    for (const q of N) if (q.open < 1) { q.open = Math.min(1, q.open + dt * (q.layer === L.ROOF ? 0.5 : 6)); this.p.setW(q.i, q.open); this.p.needsUpdate = true; }
     for (let k = Math.min(8, N.length); k > 0; k--) { // стены под корнем полосы больше нет — полоса падает
       this.at = (this.at + 1) % N.length; const q = N[this.at], r = this.ray, a = q.hold, o = a ? 0 : 0.08; Object.assign(r.origin, { x: q.root[0] + q.n[0] * o, y: q.root[1] + q.n[1] * o, z: q.root[2] + q.n[2] * o }); Object.assign(r.dir, a ? { x: a[0], y: a[1], z: a[2] } : { x: -q.n[0], y: -q.n[1], z: -q.n[2] });
       const h = this.world.castRay(r, a ? 0.45 : 0.3, true), b = h?.collider.parent(); if (!h || (b && b.isDynamic())) { this.drop(this.at); if (!N.length) return; continue; }
-      if (this.weather(q)) { if (q.burn > 1.02) { this.drop(this.at, true); if (!N.length) return; } else { this.b.setXY(q.i, q.burn, q.sky); this.b.needsUpdate = true; } }
+      if (this.weather(q)) { if (q.layer === WOOL && q.burn > 0.3 && q.burn < 1 && Math.random() < 0.6) this.rubble.emit('flake', q.root[0] + q.n[0] * 0.08 + rr(-0.5, 0.5) * q.w * Math.abs(q.n[2]), q.root[1] - q.len * (1 - q.burn * 0.7), q.root[2] + q.n[2] * 0.08 + rr(-0.5, 0.5) * q.w * Math.abs(q.n[0]), 0, -0.2, 0, rr(0.012, 0.03), 0.01, rr(0.012, 0.03), [0.10, 0.06, 0.02], L.WHITEWASH, null, 3); /* плавится и капает */ if (q.burn > 1.02) { this.drop(this.at, true); if (!N.length) return; } else { this.b.setXY(q.i, q.burn, q.sky); this.b.needsUpdate = true; } }
     }
   }
 

@@ -5,11 +5,12 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { clamp, lerp, smoothstep } from '../core/math.js';
 import { ARSENAL as ROUNDS } from '../arsenal.js';
 import { HOLD } from './arms.js';
+import { lathe as turn } from './tools.js';
 import { MODELS } from '../munitions.js';
 
 const canvasTex = (w, h, draw) => { const c = document.createElement('canvas'); c.width = w; c.height = h; draw(c.getContext('2d'), w, h); const t = new THREE.CanvasTexture(c); t.colorSpace = THREE.SRGBColorSpace; t.wrapS = t.wrapT = THREE.RepeatWrapping; t.anisotropy = 4; return t; };
 // профиль вращения [[z, r], ...] вдоль оси Z
-const lathe = (pts, seg = 28) => { const g = new THREE.LatheGeometry(pts.map(([z, r]) => new THREE.Vector2(r, z)), seg); return g.rotateX(Math.PI / 2); };
+const lathe = (pts, seg = 32) => turn(pts, seg);
 const box = (x, y, z, sx, sy, sz, rx = 0) => new THREE.BoxGeometry(sx, sy, sz).rotateX(rx).translate(x, y, z);
 const cyl = (x, y, z, r, len, axis = 'z', r2 = r) => { const g = new THREE.CylinderGeometry(r, r2, len, 18); if (axis === 'z') g.rotateX(Math.PI / 2); if (axis === 'x') g.rotateZ(Math.PI / 2); return g.translate(x, y, z); };
 const merge = (a) => mergeGeometries(a.map((g) => (g.index ? g.toNonIndexed() : g)).map((g) => { for (const k of Object.keys(g.attributes)) if (!['position', 'normal', 'uv'].includes(k)) g.deleteAttribute(k); return g; }));

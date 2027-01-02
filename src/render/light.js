@@ -23,6 +23,7 @@ export const GI = {
   uGI: { value: null }, uGIb: { value: new THREE.Vector4(BOX[0], BOX[1], 1 / BOX[2], 1 / BOX[3]) }, uGIn: { value: new THREE.Vector4(1 / TALL, 2, 1, 3) }, // 1/высота, слоёв, сила отражённого солнца, отступ от стены
   uSkyM: { value: new THREE.Vector3(0.5, 0.5, 0.5) }, uFar: { value: null }, uFarM: { value: new THREE.Matrix4() }, uFarK: { value: new THREE.Vector4(0, 0.3, 0.0004, 1.5) }, // включены ли, отступ по нормали, по глубине, размытие в текселях
   uFarT: { value: new THREE.Vector2(1, 1) }, uPool: { value: null }, uPoolC: { value: new THREE.Vector3() }, uFogTo: FOG_TO, uFogOff: FOG_OFF, uFogL: { value: SUN_DIR }, uFogH: { value: 70 },
+  uSmk: { value: Array.from({ length: 12 }, () => new THREE.Vector4(0, -99, 0, 1)) }, uSmkK: { value: new Float32Array(12) }, uSmkN: { value: 0 }, uSmkL: { value: SUN_DIR }, uSmkT: { value: 0 }, // клубы дыма, от которых падает тень: центр, радиус, густота
 };
 
 // ---------------------------------------------------------------- как этим светит любой материал
@@ -44,6 +45,13 @@ void giAt(vec3 p, out vec3 b, out vec4 s) {
   T.forEach(([x, y], i) => put('shadowmap_pars_fragment', `vogelDiskSample( ${i}, 5, phi )`, `vec2( ${x.toFixed(2)}, ${y.toFixed(2)} )`));
 }
 C.shadowmap_pars_fragment += /* glsl */`
+uniform vec4 uSmk[12]; uniform float uSmkK[12], uSmkT; uniform vec3 uSmkL; uniform int uSmkN;
+/** Тень дыма считается без карты теней: луч к солнцу проходит сквозь клубы, и чем толще слой, тем темнее. */
+float smokeShade(vec3 p) {
+  if (uSmkN == 0) return 1.; float tau = 0., w = .82 + .26*sin(p.x*.9 + p.y*.6 + uSmkT)*sin(p.z*.8 - p.y*.5 - uSmkT*.8) + .14*sin(p.x*2.3 - uSmkT*1.4 + p.y)*sin(p.z*2.1 + uSmkT);
+  for (int i = 0; i < 12; i++) { if (i >= uSmkN) break; vec3 d = uSmk[i].xyz - p; float a = dot(d, uSmkL), q = (dot(d, d) - a*a)/(uSmk[i].w*uSmk[i].w)*w; if (q < 1. && a > -uSmk[i].w) { q = 1. - q; tau += uSmkK[i]*q*sqrt(q)*clamp(.5 + .5*a/uSmk[i].w, 0., 1.); } }
+  return .13 + .87*exp(-tau);
+}
 #ifdef USE_SHADOWMAP
 uniform highp sampler2DShadow uFar; uniform mat4 uFarM; uniform vec4 uFarK; uniform vec2 uFarT;
 float sunFar(vec3 wp, vec3 wn) {
@@ -55,7 +63,7 @@ float sunBoth(float near, vec3 sc, vec3 wp, vec3 wn) { if (uFarK.x < .5) return 
 #endif
 `;
 put('lights_fragment_begin', 'directLight.color *= ( directLight.visible && receiveShadow ) ? getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ) : 1.0;',
-  'directLight.color *= ( directLight.visible && receiveShadow ) ? sunBoth( getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ), vDirectionalShadowCoord[ i ].xyz, cameraPosition - vViewPosition*mat3( viewMatrix ), geometryNormal*mat3( viewMatrix ) ) : 1.0;');
+  'directLight.color *= ( directLight.visible && receiveShadow ) ? sunBoth( getShadow( directionalShadowMap[ i ], directionalLightShadow.shadowMapSize, directionalLightShadow.shadowIntensity, directionalLightShadow.shadowBias, directionalLightShadow.shadowRadius, vDirectionalShadowCoord[ i ] ), vDirectionalShadowCoord[ i ].xyz, cameraPosition - vViewPosition*mat3( viewMatrix ), geometryNormal*mat3( viewMatrix ) )*smokeShade( cameraPosition - vViewPosition*mat3( viewMatrix ) ) : 1.0;');
 // выключенный огонь и фонарик не считаем вовсе: раньше каждая погашенная лампа стоила как горящая
 C.lights_fragment_begin = C.lights_fragment_begin.split('#if ( NUM_DIR_LIGHTS > 0 )').map((s, i) => (i ? s : s.replaceAll('RE_Direct( directLight,', 'if ( directLight.visible ) RE_Direct( directLight,'))).join('#if ( NUM_DIR_LIGHTS > 0 )');
 // пятно фонарика: яркая середина, тусклый край и кольцо от отражателя

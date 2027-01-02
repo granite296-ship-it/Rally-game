@@ -5,6 +5,7 @@ import * as THREE from 'three';
 import { clamp, lerp, hash } from './core/math.js';
 import { bounds } from './destruction/DestructionWorld.js';
 import { L } from './world/layers.js';
+import { GREEN, SNOW } from './render/mood.js';
 
 const RATE = [0, 0.45, 1, 2.3], CREEP = [0, 0.4, 1, 2.6], LIMIT = [0, 34, 96, 170];
 const DECOR = { cloth: 6, window: 20, door: 26 };
@@ -29,29 +30,38 @@ export class Fire {
   /** Дом переехал. */
   moved(b) { if (b.burn) for (const q of b.burn) q.w = null; }
   *frames(P, r) { for (const b of this.D.buildings) if (b.gap(P) < r) yield* this.burnables(b); }
-  clear() { this.nodes.length = 0; for (const l of this.lights) l.intensity = 0; this.glow.forEach((g) => (g.w = 0)); this.power = 0; this.tongues = []; }
+  clear() { this.nodes.length = this.calm = 0; for (const l of this.lights) l.intensity = 0; this.glow.forEach((g) => (g.w = 0)); this.power = 0; this.tongues = []; }
 
+  /** Потушить всё сразу. Вещи остаются обугленными, а не рассыпаются; то, что собиралось вспыхнуть, уже не вспыхнет. */
+  douse() {
+    const n = this.nodes.length; this.calm = this.t + 7; let s = 0;
+    for (const q of this.nodes) { q.out3 = true; q.fuel = Math.min(q.fuel, rr(0.1, 0.9)); if (s++ < 40) for (let i = 0; i < 2; i++) { const c = rr(0.55, 0.75); this.fx.add(q.x + rr(-q.ex, q.ex), q.y + q.ey, q.z + rr(-q.ez, q.ez), rr(-0.4, 0.4), rr(0.8, 1.8), rr(-0.4, 0.4), { wait: rr(0, 0.8), life: rr(2, 4.5), s0: 0.25, s1: rr(0.9, 1.7), c: [c, c, c], a: rr(0.18, 0.34), drag: 0.8, lift: 0.5, top: q.top - 0.1, way: q.way }); } }
+    return n;
+  }
   get rate() { return RATE[this.level]; }
 
   // ------------------------------------------------------------ поджиг
   add(host, o) {
-    if (!this.level || host.ref.fire || this.nodes.length >= LIMIT[this.level]) return null;
-    const n = { host, heat: 0.12, grow: 0.07, fuel: 15, x: 0, y: 0, z: 0, ex: 0.3, ey: 0.3, ez: 0.3, seed: R1(), smoke: R1(), t: 0, top: 1e9, out: null, next: R1(), ...o };
+    if (!this.level || this.t < (this.calm ?? 0) || host.ref.fire || this.nodes.length >= LIMIT[this.level]) return null;
+    const n = { host, heat: 0.08, grow: 0.032, fuel: 15, x: 0, y: 0, z: 0, ex: 0.3, ey: 0.3, ez: 0.3, seed: R1(), smoke: R1(), t: 0, top: 1e9, out: null, next: R1(), ...o };
     n.max = n.fuel *= this.level === 3 ? 1.5 : 1;
     host.ref.fire = n;
     if (!this.track(n)) { host.ref.fire = null; return null; }
     this.probe(n); this.nodes.push(n);
     return n;
   }
-  prop(p, heat = 0.12) { return p.fuel && p.alive ? this.add({ kind: 'prop', ref: p }, { fuel: p.fuel * rr(1.8, 3), heat }) : null; }
-  frame(q, heat = 0.12) { return q.d.gone ? null : this.add({ kind: 'decor', ref: q.d, q }, { fuel: DECOR[q.d.kind] * rr(1.2, 2), heat, grow: q.d.kind === 'cloth' ? 0.35 : 0.07 }); }
-  car(c, heat = 0.3) { return c.ash ? null : this.add({ kind: 'car', ref: c }, { fuel: rr(34, 50), heat, grow: 0.3 }); }
+  prop(p, heat = 0.08) { return p.fuel && p.alive ? this.add({ kind: 'prop', ref: p }, { fuel: p.fuel * rr(2.4, 4), heat }) : null; }
+  frame(q, heat = 0.08) { return q.d.gone ? null : this.add({ kind: 'decor', ref: q.d, q }, { fuel: DECOR[q.d.kind] * rr(1.2, 2), heat, grow: q.d.kind === 'cloth' ? 0.13 : 0.028 }); }
+  car(c, heat = 0.3) { return c.ash ? null : this.add({ kind: 'car', ref: c }, { fuel: rr(60, 110), heat, grow: 0.07 }); }
   /** Очаг на полу: лужа горючего, паркет, хлам. */
   spot(x, y, z, r = 0.5, fuel = 14, heat = 0.3, oil = false) { // oil — разлито горючее; на голой земле без него горит пару секунд
     const o = this.down(x, y, z, 3.2); if (!o) return null;
-    return this.add({ kind: 'spot', ref: {} }, { lies: !!o.obj && (o.obj.isProp || o.obj.el?.front === L.PARQUET), x, y: o.y, z, ex: r, ey: 0.05, ez: r, fuel: fuel * rr(0.7, 1.3) * (o.obj || oil ? 1 : 0.12), heat });
+    const wood = this.tinder(o.obj), dry = !o.obj && GREEN.value < 0.5 && SNOW.value < 0.3 && this.litter?.(x, z); if (!wood && !oil && !dry) return null;
+    return this.add({ kind: 'spot', ref: {} }, { lies: wood, low: !wood, x, y: o.y, z, ex: r, ey: 0.05, ez: r, fuel: fuel * rr(0.7, 1.3) * (wood || oil ? 1 : 0.8), heat });
   }
 
+  /** Есть ли чему гореть: вещь, паркет, дощатый пол. Кирпич, бетон, зелёная трава и снег не горят. */
+  tinder(o) { return !!o && (!!(o.isProp && o.fuel) || (o.el?.kind === 'slab' && o.el.front === L.PARQUET)); }
   down(x, y, z, d) {
     const r = this.ray; Object.assign(r.origin, { x, y: y + 0.15, z }); Object.assign(r.dir, { x: 0, y: -1, z: 0 });
     const h = this.world.castRay(r, d + 0.15, true); return h ? { y: y + 0.15 - h.timeOfImpact, obj: this.D.byCollider.get(h.collider.handle) } : null;
@@ -61,29 +71,30 @@ export class Fire {
   quench(x, y, z, r) { for (const n of this.nodes) if (n.y < y && Math.hypot(n.x - x, n.z - z) < r) { n.fuel = Math.min(n.fuel, 0.4); n.heat *= 0.5; } }
 
   /** Взрыв поджигает всё горючее вокруг: чем ближе, тем вернее. */
-  blast(P, r, chance) {
+  /** lot — сколько вещей вправе зажечь один выстрел: граната не превращает комнату в печь, с неё начинается один огонёк. */
+  blast(P, r, chance, lot = { n: 99 }) {
     if (!this.level) return;
     const k = chance * this.rate;
     const roll = (d, m = 1, w = P) => R1() < k * m * (1 - d / r) ** 0.7 * (d > 1.5 && this.D.blocked(P, w, d) ? 0.12 : 1); // за целой стеной загорается редко
     const dist = (x, y, z) => Math.hypot(x - P[0], y - P[1], z - P[2]);
-    const later = (fn) => this.D.after(rr(0.05, 1.3), fn);
+    const later = (fn) => { if (lot.n-- > 0) this.D.after(rr(0.05, 1.3), fn); };
     for (const p of this.D.around(P, r)) { if (!p.fuel) continue; const t = p.body.translation(), d = dist(t.x, t.y + 0.4, t.z); if (d < r && roll(d, 1, [t.x, t.y + 0.5, t.z])) later(() => this.prop(p)); }
     for (const q of this.frames(P, r)) { if (q.d.gone) continue; const w = (q.d.host || q.b).toWorld(bounds(q.d).c), d = dist(...w); if (d < r && roll(d, q.d.kind === 'cloth' ? 1.3 : 0.8, w)) later(() => this.frame(q)); }
     for (const c of this.cars.list) { const t = c.rb.translation(), d = dist(t.x, t.y, t.z); if (d < r * 0.8 && roll(d)) later(() => this.car(c)); }
-    for (let i = 0; i < 3 + k * 4; i++) if (R1() < k * 0.8) { const a = rr(0, 6.28), s = rr(0.3, r * 0.6); later(() => this.spot(P[0] + Math.cos(a) * s, P[1] + 0.3, P[2] + Math.sin(a) * s, rr(0.25, 0.6), rr(7, 18))); }
+    if (lot.n > 0) for (let i = 0; i < 3 + k * 4; i++) if (R1() < k * 0.8) { const a = rr(0, 6.28), s = rr(0.3, r * 0.6); later(() => this.spot(P[0] + Math.cos(a) * s, P[1] + 0.3, P[2] + Math.sin(a) * s, rr(0.25, 0.6), rr(7, 18))); }
   }
 
   /** Тяжёлый удар: обломки и то, что под ними, занимаются через несколько секунд и горят долго. */
   embers(P, r, n) {
     if (!this.level) return; n = Math.round(n * this.rate ** 0.5);
     for (let i = 0; i < n; i++) this.D.after(rr(1.2, 6), () => {
-      for (let j = 0; j < 6; j++) { const a = rr(0, 6.28), s = r * Math.sqrt(R1()), x = P[0] + Math.cos(a) * s, z = P[2] + Math.sin(a) * s, o = this.down(x, P[1] + 9, z, P[1] + 12); if (!o?.obj || o.y > P[1] + 3 && !o.obj.cluster) continue; if (o.obj.isProp && o.obj.fuel) this.prop(o.obj, 0.4); else this.add({ kind: 'spot', ref: {} }, { lies: true, x, y: o.y, z, ex: rr(0.35, 0.8), ey: 0.08, ez: rr(0.35, 0.8), fuel: rr(45, 120), heat: 0.3 }); return; }
+      for (let j = 0; j < 6; j++) { const a = rr(0, 6.28), s = r * Math.sqrt(R1()), x = P[0] + Math.cos(a) * s, z = P[2] + Math.sin(a) * s, o = this.down(x, P[1] + 9, z, P[1] + 12); if (!o?.obj || o.y > P[1] + 3 && !o.obj.cluster) continue; if (o.obj.isProp && o.obj.fuel) this.prop(o.obj, 0.4); else if (!this.tinder(o.obj) && (!o.obj.cluster || o.obj.el?.kind === 'wall' || R1() < 0.5)) continue; else this.add({ kind: 'spot', ref: {} }, { lies: true, x, y: o.y, z, ex: rr(0.35, 0.8), ey: 0.08, ez: rr(0.35, 0.8), fuel: rr(45, 120), heat: 0.3 }); return; }
     });
   }
   /** Снаряд влетел в квартиру: внутри загорается то, что ближе к пробоине, и хлам на полу. */
-  lodge(P, d, k) {
-    if (!this.level) return; const m = Math.min(5, Math.round(k * this.rate * rr(1.2, 2.6))); let hit = 0;
-    for (let i = 0; i < m * 3 && hit < m; i++) { const s = rr(0.8, 3.2), w = rr(-1.3, 1.3), x = P[0] + d[0] * s - d[2] * w, z = P[2] + d[2] * s + d[0] * w, o = this.down(x, P[1] + d[1] * s * 0.5 + 0.2, z, 3); if (!o?.obj) continue; hit++; if (o.obj.isProp && o.obj.fuel) this.prop(o.obj, 0.5); else this.add({ kind: 'spot', ref: {} }, { lies: true, x, y: o.y, z, ex: rr(0.3, 0.65), ey: 0.06, ez: rr(0.3, 0.65), fuel: rr(26, 52), heat: 0.45 }); }
+  lodge(P, d, k, most = 5) {
+    if (!this.level) return; const m = Math.min(Math.round(most * this.rate * rr(0.3, 1)), Math.round(k * this.rate * rr(1.2, 2.6))); let hit = 0;
+    for (let i = 0; i < m * 3 && hit < m; i++) { const s = rr(0.8, 3.2), w = rr(-1.3, 1.3), x = P[0] + d[0] * s - d[2] * w, z = P[2] + d[2] * s + d[0] * w, o = this.down(x, P[1] + d[1] * s * 0.5 + 0.2, z, 3); if (!o?.obj) continue; hit++; if (o.obj.isProp && o.obj.fuel) this.prop(o.obj, 0.15); else if (!this.tinder(o.obj)) hit--; else this.add({ kind: 'spot', ref: {} }, { lies: true, x, y: o.y, z, ex: rr(0.3, 0.65), ey: 0.06, ez: rr(0.3, 0.65), fuel: rr(40, 80), heat: 0.15, grow: 0.045 }); }
   }
 
   // ------------------------------------------------------------ жизнь очага
@@ -170,26 +181,31 @@ export class Fire {
   /** Сколько очагов вокруг уже разгорелось: вместе они греют комнату, и дальше вспыхивает всё разом. */
   crowd(n) { let c = 0; for (const q of this.nodes) if (q !== n && q.heat > 0.5 && Math.abs(q.y - n.y) < 1.8 && Math.abs(q.x - n.x) < 3.2 && Math.abs(q.z - n.z) < 3.2) c += 0.5 + Math.min(1, q.ex + q.ez); return Math.min(6, c); }
 
+  /**
+   * Прогреть соседа: v — доля нужного тепла в секунду. Греет самый жаркий из очагов рядом, остальные к нему не прибавляются:
+   * иначе десяток мелких огоньков поджигал бы комнату за секунду. Отвернулся огонь — вещь остывает.
+   */
+  bake(o, v) { const gap = this.t - (o.bakeT ?? this.t - 0.1); if (gap > 2) { o.warm = (o.warm || 0) * Math.exp((2 - gap) / 25); o.bakeV = 0; } o.bakeV = Math.max((o.bakeV || 0) * Math.exp(-gap * 1.5), v * (o.slow ??= rr(0.6, 1.5))); o.warm = (o.warm || 0) + o.bakeV * Math.min(gap, 0.5); o.bakeT = this.t; if (o.warm < 1) return false; o.warm = 0; return true; }
   spread(n) {
-    if (!this.creep) return; const hot = this.crowd(n), k = CREEP[this.creep] * n.heat * 0.036 * (1 + 0.5 * hot), reach = 1.1 + 0.16 * hot, { D } = this;
+    if (!this.creep) return; const hot = this.crowd(n), k = CREEP[this.creep] * n.heat * (1 + 0.10 * hot), reach = 1.1 + 0.06 * hot, { D } = this;
     const near = (x, y, z, ex, ez, ey) => { const dx = Math.max(0, Math.abs(x - n.x) - ex - n.ex), dz = Math.max(0, Math.abs(z - n.z) - ez - n.ez), dy = y - n.y, v = dy > 0 ? Math.max(0, dy - ey - n.ey) * 0.55 : Math.max(0, -dy - ey - n.ey) * 1.6; return Math.hypot(dx, dz, v); };
     const clear = (x, y, z) => !D.blocked([n.x, n.y + n.ey * 0.5, n.z], [x, y, z], Math.hypot(x - n.x, y - n.y - n.ey * 0.5, z - n.z));
     for (const p of D.around([n.x, n.y, n.z], 3.4)) {
       if (!p.fuel || p.fire) continue; const t = p.dormant ? p.at : p.body.translation(); if (Math.abs(t.x - n.x) > 3.4 || Math.abs(t.z - n.z) > 3.4 || Math.abs(t.y - n.y) > 3) continue;
-      const d = near(t.x, t.y + p.size[1] / 2, t.z, p.size[0] / 2, p.size[2] / 2, p.size[1] / 2); if (d < reach && R1() < 0.16 * k * (reach + 0.1 - d) && clear(t.x, t.y + p.size[1] / 2, t.z)) this.prop(p);
+      const d = near(t.x, t.y + p.size[1] / 2, t.z, p.size[0] / 2, p.size[2] / 2, p.size[1] / 2); if (d < reach && clear(t.x, t.y + p.size[1] / 2, t.z) && this.bake(p, 0.036 * k * (reach + 0.1 - d) / reach)) this.prop(p);
     }
     for (const q of this.frames([n.x, n.y, n.z], 3.5)) {
       const { d } = q; if (d.gone || d.fire) continue; const B = bounds(d), w = d.host ? d.host.toWorld(B.c) : (q.w ??= q.b.toWorld(B.c));
       if (Math.abs(w[0] - n.x) > 3 || Math.abs(w[2] - n.z) > 3) continue;
       const up = w[1] - n.y, e = near(w[0], w[1], w[2], 0.4, 0.4, B.size[1] / 2);
-      if (e < reach - 0.1 && R1() < (d.kind === 'cloth' ? 0.4 : 0.13) * k * (reach - e) && clear(...w)) this.frame(q);
-      else if (n.host.kind === 'decor' && up > 1.5 && up < 3.3 && Math.hypot(w[0] - n.x, w[2] - n.z) < 0.9 && R1() < 0.05 * k) this.frame(q); // по фасаду на этаж выше
+      if (e < reach - 0.1 && clear(...w)) { if (this.bake(d, (d.kind === 'cloth' ? 0.07 : 0.028) * k * (reach - e) / reach)) this.frame(q); }
+      else if (n.host.kind === 'decor' && up > 1.5 && up < 3.3 && Math.hypot(w[0] - n.x, w[2] - n.z) < 0.9 && this.bake(d, 0.0045 * k)) this.frame(q); // по фасаду на этаж выше
     }
-    for (const c of this.cars.list) { const t = c.rb.translation(); if (!c.fire && Math.hypot(t.x - n.x, t.y - n.y, t.z - n.z) < 2.3 && R1() < 0.2 * k) this.car(c); }
-    if (n.host.kind === 'spot' && n.lies) { const g = 0.45 * k, w = n.ex + n.ez; if (w < 2.6) { n.ex += g; n.ez += g * rr(0.6, 1.2); n.fuel += g * 26; n.max = Math.max(n.max, n.fuel); } } // по полу огонь расползается лужей
-    if (R1() < 0.4 * k && n.ey < 1.2) { // по паркету и хламу
+    for (const c of this.cars.list) { const t = c.rb.translation(); if (!c.fire && Math.hypot(t.x - n.x, t.y - n.y, t.z - n.z) < 2.3 && this.bake(c, 0.05 * k)) this.car(c); }
+    if (n.host.kind === 'spot' && n.lies) { const g = 0.007 * k, w = n.ex + n.ez; if (w < 2.6) { n.ex += g; n.ez += g * rr(0.6, 1.2); n.fuel += g * 26; n.max = Math.max(n.max, n.fuel); } } // по полу огонь расползается лужей
+    if (R1() < 0.006 * k && n.ey < 1.2) { // по паркету и хламу
       const a = rr(0, 6.28), x = n.x + Math.cos(a) * (n.ex + 0.5), z = n.z + Math.sin(a) * (n.ez + 0.5), o = this.down(x, n.y - n.ey + 0.3, z, 0.8);
-      if (o?.obj && (o.obj.isProp || o.obj.el?.front === L.PARQUET)) { const m = this.nodes.find((q) => q !== n && q.host.kind === 'spot' && Math.abs(q.y - n.y) < 0.6 && Math.abs(q.x - x) < q.ex + 0.2 && Math.abs(q.z - z) < q.ez + 0.2); if (!m) this.spot(x, n.y - n.ey + 0.3, z, rr(0.25, 0.5), rr(14, 28), 0.1); }
+      if (this.tinder(o?.obj) || (n.low && o && !o.obj)) { const m = this.nodes.find((q) => q !== n && q.host.kind === 'spot' && Math.abs(q.y - n.y) < 0.6 && Math.abs(q.x - x) < q.ex + 0.2 && Math.abs(q.z - z) < q.ez + 0.2); if (!m) this.spot(x, n.y - n.ey + 0.3, z, rr(0.25, 0.5), rr(14, 28), 0.1); }
     }
   }
 
@@ -216,6 +232,7 @@ export class Fire {
     if (host.kind === 'prop' && o.alive) { o.char = 1; this.D.removeProp(o, true, { power: 0.15, burnt: true }); }
     if (host.kind === 'decor' && !o.gone) { o.char = 1; this.D.breakDecor(host.q.b, host.q.el, o, null, 0.15); }
     if (host.kind === 'car') this.cars.burnout(o);
+    if (n.low) this.onAsh?.(n); // выгоревшая листва: чёрное пятно
   }
 
   update(dt, cam) {
@@ -232,24 +249,26 @@ export class Fire {
       n.fuel -= dt * (0.35 + 0.65 * n.heat);
       const want = n.fuel > 0 ? 1 : 0, tail = clamp(n.fuel / (n.max * 0.3), 0, 1);
       n.heat = clamp(n.heat + (want ? n.grow * (0.25 + n.heat) : -0.6) * dt, 0, 0.25 + 0.75 * tail);
-      if (!alive || n.fuel <= 0) { if (alive) this.finish(n); else n.host.ref.fire = null; N[i] = N[N.length - 1]; N.pop(); continue; }
+      if (!alive || n.fuel <= 0) { if (alive && !n.out3) this.finish(n); else n.host.ref.fire = null; N[i] = N[N.length - 1]; N.pop(); continue; }
       if (n.next <= 0 && think-- > 0) { const late = Math.min(0.9, 0.3 - n.next); n.next = rr(0.27, 0.33); this.think(n, late); } // думают по очереди: большой пожар не должен дёргать кадр
       const d = Math.hypot(n.x - cp.x, n.y - cp.y, n.z - cp.z), size = n.heat * (0.6 + n.ex + n.ez);
       this.power += size / (1 + d * d * 0.02);
       if (d < 1.3) this.hurt = Math.max(this.hurt, n.heat * (1.3 - d));
-      if (n.top > 50) { n.stack = !vol.flat && n.heat > 0.3 && d < 260 && vol.plume(n, n.x, n.y + n.ey + 0.35 + 0.5 * n.heat, n.z, 0.30 + 0.42 * (n.ex + n.ez), clamp(n.heat * 1.1, 0, 1) * (0.55 + 0.25 * (n.ex + n.ez)), n.heat, 10 + 11 * (n.ex + n.ez)); }
+      if (n.top > 50 && !n.low) { n.stack = !vol.flat && n.heat > 0.3 && d < 260 && vol.plume(n, n.x, n.y + n.ey + 0.35 + 0.5 * n.heat, n.z, 0.30 + 0.42 * (n.ex + n.ez), clamp(n.heat * 1.1, 0, 1) * (0.55 + 0.25 * (n.ex + n.ez)), n.heat, 10 + 11 * (n.ex + n.ez)); }
       // дым: в комнате стелется под потолком, выходит через окно и уже снаружи встаёт столбом
-      n.smoke += dt * smokeK * n.heat * (1.6 + 1.5 * (n.ex + n.ez)) * (n.stack && n.top > 50 ? 0.25 : 1);
+      n.smoke += dt * smokeK * n.heat * (n.low ? 0.25 : 1) * (1.6 + 1.5 * (n.ex + n.ez)) * (n.stack && n.top > 50 ? 0.25 : 1);
       while (n.smoke > 1) {
         n.smoke--; const c = rr(0.018, 0.05), o = n.out, v = o ? rr(0.5, 1.2) : rr(-0.3, 0.3), a = rr(0, 6.28), room = n.top < 50, sz = 0.7 + n.heat;
         fx.add(n.x + rr(-n.ex, n.ex) * 0.8, Math.min(n.y + n.ey + rr(0.4, 1.1) * (0.5 + n.heat), n.top - 0.2), n.z + rr(-n.ez, n.ez) * 0.8, room ? Math.cos(a) * v : v, rr(1.1, 2.3), room ? Math.sin(a) * v : rr(-0.3, 0.3),
           { life: n.way ? rr(8, 15) : rr(6, 12), s0: rr(0.18, 0.4) * sz, s1: room ? rr(0.7, 1.35) : rr(2.2, 4.6) * (0.5 + 0.6 * n.heat), c: [c * 1.06, c, c * 0.95], a: 0.40 + 0.30 * n.heat, t: 0.30 * n.heat, cool: 6, drag: room ? 0.9 : 0.35, lift: room ? 1.1 : 0.55, vent: 0.9, top: n.top - 0.12 - (n.way ? 0 : Math.min(1.1, n.t * 0.02) * R1()), way: n.way });
       }
       if (R1() < dt * 7 * n.heat) fx.add(n.x + rr(-n.ex, n.ex), n.y + n.ey * rr(0, 1), n.z + rr(-n.ez, n.ez), rr(-0.7, 0.7), rr(1.2, 3.4), rr(-0.7, 0.7), { life: rr(0.7, 2.4), s0: 0.011, s1: 0.005, c: [1, 1, 1], a: 1, t: rr(0.55, 0.85), cool: 0.7, drag: 0.6, lift: rr(0, 1.1), spark: 1 });
-      // пламя: снизу огонь облизывает предмет со всех сторон, сверху встаёт факел
+      // пламя: сначала занимается угол вещи, потом огонь облизывает её со всех сторон, сверху встаёт факел
+      const part = n.host.kind === 'car' || n.low ? 1 : clamp(0.16 + n.heat * 1.15, 0.2, 1), EX = n.ex, EY = n.ey, EZ = n.ez, NX = n.x, NZ = n.z; if (part < 1) { n.ex *= part; n.ez *= part; n.ey *= 0.45 + 0.55 * part; n.x += (Math.sin(n.seed * 91) > 0 ? 1 : -1) * (EX - n.ex) * 0.8; n.z += (Math.cos(n.seed * 57) > 0 ? 1 : -1) * (EZ - n.ez) * 0.8; n.y += n.ey - EY; }
       const fl = 0.92 + 0.06 * Math.sin(this.t * (0.9 + n.seed * 0.7) + n.seed * 20) + 0.03 * Math.sin(this.t * (2.1 + n.seed) + n.seed * 9), w = n.ex + n.ez, base = n.y - n.ey * 0.96, up = (0.45 + 1.25 * Math.sqrt(w)) * (0.3 + 0.9 * n.heat) * fl, hot = clamp(n.heat * 1.7, 0, 1);
       const o = n.out && !n.way ? 0 : n.way ? 0.35 : 0, wx = n.way ? n.way.out[0] * o : fx.wind.x * 0.45, wz = n.way ? n.way.out[1] * o : fx.wind.z * 0.45, lid = n.top + 0.05;
-      if (vol.flat) { if (d < 160) this.sprites(n, d, vol.tongues); }
+      if (n.low) { if (d < 90) this.carpet(n, d, vol.tongues); }
+      else if (vol.flat) { if (d < 160) this.sprites(n, d, vol.tongues); }
       else if (n.host.kind === 'car' && d < 160) {
 const q = n.host.ref.rb.rotation(), axis = [1 - 2 * (q.y * q.y + q.z * q.z), 2 * (q.x * q.z - q.w * q.y)]; // машина вытянута по своей оси x
         for (const [k, r, h, e] of [[0, 0.62, 2.1, 0], [1.35, 0.55, 1.5, 1.7], [-1.35, 0.5, 1.2, 4.1]]) { const g = clamp(n.heat * 1.6 - Math.abs(k) * 0.35, 0, 1); if (g > 0.05) vol.flame(n.x + axis[0] * k, n.y + (k ? 0 : 0.15), n.z + axis[1] * k, r, h * (0.35 + 0.75 * g) * fl, r, g, n.seed + e, wx, wz); }
@@ -258,12 +277,18 @@ const q = n.host.ref.rb.rotation(), axis = [1 - 2 * (q.y * q.y + q.z * q.z), 2 *
         else if (n.ey > 0.42) { const h = Math.min(n.ey * 2 * (0.45 + 0.6 * n.heat) + 0.35, lid - base); vol.flame(n.x, base, n.z, n.ex + 0.10 + 0.10 * n.heat, h, n.ez + 0.10 + 0.10 * n.heat, hot, n.seed, 0, 0, 0.9, 1, n.cut); const y = base + n.ey * 2 * clamp(n.heat * 1.15, 0.2, 0.92); vol.flame(n.x, y, n.z, n.ex * 0.9 + 0.05, Math.min(up, lid - y), n.ez * 0.9 + 0.05, hot, n.seed + 3, wx, wz, 1, 1, n.cut); }
         else { const y = base + n.ey * 0.5; vol.flame(n.x, y, n.z, n.ex + 0.06, Math.min(up + n.ey * 1.5, lid - y), n.ez + 0.06, hot, n.seed, wx, wz, 1, 1, n.cut); }
       }
+      if (part < 1) { n.ex = EX; n.ey = EY; n.ez = EZ; n.x = NX; n.z = NZ; n.y += EY - EY * (0.45 + 0.55 * part); }
       if (n.way && n.heat > 0.55 && n.way.len < 5.5) this.lick(n, d);
     }
     this.flare(dt, vol); vol.end(cam);
     this.shine(dt, cp);
   }
 
+  /** Горит сама земля — листва или разлитый бензин: низкая россыпь язычков в ладонь высотой, а не костёр. */
+  carpet(n, d, T) {
+    const q = clamp(Math.round(34 * n.ex * n.ez * (d > 25 ? 0.4 : 1) * (0.4 + n.heat)), 3, 16), h = (k, j) => { const v = Math.sin(j * 12.9898 + n.seed * 78.233 + k * 37.719) * 43758.5453; return v - Math.floor(v); };
+    for (let j = 0; j < q; j++) { const a = h(1, j) * 6.283, r = Math.sqrt(h(2, j)), c = h(3, j), x = n.x + Math.cos(a) * r * n.ex * 1.1, z = n.z + Math.sin(a) * r * n.ez * 1.1, f = 0.75 + 0.25 * Math.sin(this.t * (2 + c * 2) + j * 1.7); T.put(x, n.y - 0.02, z, 0.05 + 0.05 * c, (0.05 + 0.06 * c) * f * (0.5 + 0.6 * n.heat) + 0.02, c + j, 0.5 + 0.6 * n.heat); }
+  }
   /** Плоский стиль: язычки пламени, рассаженные по предмету. */
   sprites(n, d, T) {
     const q = clamp(Math.round((2 + 2.3 * (n.ex + n.ez) + (n.ey > 0.5 ? 2 : 0)) * (d > 40 ? 0.5 : 1)), 2, 8), hs = 0.55 + 0.75 * Math.sqrt(n.ex + n.ez), h = (k, j) => { const v = Math.sin(j * 12.9898 + n.seed * 78.233 + k * 37.719) * 43758.5453; return v - Math.floor(v); };
@@ -274,20 +299,23 @@ const q = n.host.ref.rb.rotation(), axis = [1 - 2 * (q.y * q.y + q.z * q.z), 2 *
   }
   /** Комната разгорелась: языки вырываются в окно и загибаются вверх по фасаду. Соседние очаги кормят один факел. */
   lick(n, d) {
-    const w = n.way, p = w.pts.at(-1); if (d > 150) return; let q = this.tongues.find((q) => Math.hypot(q.x - p[0], q.z - p[1]) < 0.9 && Math.abs(q.y - w.y) < 1);
-    if (!q) { if (this.tongues.length > 16) return; this.tongues.push(q = { x: p[0], y: w.y, z: p[1], out: w.out, k: 0, want: 0, seed: R1() * 5 }); }
+    const w = n.way, p = w.pts.at(-1); if (d > 150 || !(w.len < 3.2)) return; // до проёма пламя ещё должно дотянуться
+    let q = this.tongues.find((q) => Math.hypot(q.x - p[0], q.z - p[1]) < 0.9 && Math.abs(q.y - w.y) < 1);
+    if (!q) { if (this.tongues.length > 16) return; this.tongues.push(q = { x: p[0], y: w.y, z: p[1], out: w.out, k: 0, want: 0, seed: R1() * 5 }); this.sill(q); }
     q.want += (n.heat - 0.45) * (1 - w.len / 6.5) * (0.5 + n.ex + n.ez);
   }
+  /** Откуда растёт язык: от подоконника, а если стену под окном выбило — от пола. Висеть в пустом проёме пламя не должно. */
+  sill(q) { const o = this.down(q.x - q.out[0] * 0.28, q.y - 0.2, q.z - q.out[1] * 0.28, 2.3); q.low = o ? o.y + 0.02 : null; q.look = rr(0.4, 0.7); }
   /** Гарь ложится туда, куда бьёт пламя: на стену над окном, на балкон и окно выше. */
   blacken(x, y, z, r, k) { const P = [x, y, z]; for (const b of this.D.buildings) if (b.gap(P) < 1.2) this.views.get(b)?.volume.burn(b.toRest(P), r, k, 0); }
   /** Языки лижут окно этажом выше: лопаются стёкла, занимаются рама и занавески. */
   climb(q) {
-    const P = [q.x, q.y + 1.9, q.z], k = 0.018 * CREEP[this.creep] * q.k; for (const b of this.D.buildings) { if (b.gap(P) > 1.5) continue; const p = b.toRest(P);
-      for (const o of this.burnables(b)) { const { d } = o; if (d.gone || d.fire || d.host) continue; const c = bounds(d).c; if (Math.abs(c[1] - p[1]) > 1.6 || Math.hypot(c[0] - p[0], c[2] - p[2]) > 1.3) continue; for (const g of o.el.glass) if (!g.broken && g.decor === d && R1() < 0.06 * CREEP[this.creep]) this.D.breakGlass(b, g, null); if (R1() < k * (d.kind === 'cloth' ? 2 : 1)) this.frame(o, 0.2); } }
+    const P = [q.x, q.y + 1.9, q.z], k = 0.0045 * CREEP[this.creep] * q.k; for (const b of this.D.buildings) { if (b.gap(P) > 1.5) continue; const p = b.toRest(P);
+      for (const o of this.burnables(b)) { const { d } = o; if (d.gone || d.fire || d.host) continue; const c = bounds(d).c; if (Math.abs(c[1] - p[1]) > 1.6 || Math.hypot(c[0] - p[0], c[2] - p[2]) > 1.3) continue; for (const g of o.el.glass) if (!g.broken && g.decor === d && R1() < 0.014 * CREEP[this.creep]) this.D.breakGlass(b, g, null); if (this.bake(d, k * (d.kind === 'cloth' ? 1.6 : 1))) this.frame(o); } }
   }
   flare(dt, vol) {
-    const T = this.tongues ??= []; for (let i = T.length - 1; i >= 0; i--) { const q = T[i], k = Math.min(1.25, q.want * 0.8); q.k += (k - q.k) * (1 - Math.exp(-dt * 1.2)); q.want = 0; if (q.k > 0.45 && i < 5) vol.plume(q, q.x + q.out[0] * 0.5, q.y - 0.1, q.z + q.out[1] * 0.5, 0.55, 0.55 + 0.5 * q.k, 0.5, 22, 0.022); if (q.k < 0.04 && !k) { T.splice(i, 1); continue; } if (q.k > 0.2 && (q.tar = (q.tar ?? 0.4) - dt) < 0) { q.tar = 0.4; const h = 0.5 + 2.1 * q.k, t = R1(), w = rr(-0.3, 0.3) * (1 + t); this.blacken(q.x - q.out[0] * 0.25 + q.out[1] * w, q.y - 0.3 + h * t, q.z - q.out[1] * 0.25 + q.out[0] * w, 0.75 + 0.35 * t, 0.10 * q.k * (1.25 - 0.7 * t)); } if (q.k > 0.5 && (q.climb = (q.climb ?? 2) - dt) < 0) { q.climb = 1; this.climb(q); } if (q.k < 0.12) continue;
-      const [ox, oz] = q.out, f = q.k * (0.92 + 0.08 * Math.sin(this.t * 1.2 + q.seed * 9)), rx = 0.14 + 0.34 * Math.abs(oz), rz = 0.14 + 0.34 * Math.abs(ox); if (vol.flat) { for (const s of [0, 1, 2]) vol.tongues.put(q.x + ox * (0.15 + 0.22 * s) + oz * (s - 1) * 0.28, q.y - 0.62 + 0.18 * s, q.z + oz * (0.15 + 0.22 * s) + ox * (s - 1) * 0.28, 0.42 + 0.16 * f, (0.9 + 1.5 * f) * (1 - 0.14 * s), q.seed + s * 1.3, 0.55 + 0.5 * f); continue; } vol.flame(q.x - ox * 0.2, q.y - 0.72, q.z - oz * 0.2, rx, 0.8 + 1.9 * f, rz, Math.min(1, 0.4 + f), q.seed, ox * (0.5 + 0.55 * f), oz * (0.5 + 0.55 * f), 1, 1.25); }
+    const T = this.tongues ??= []; for (let i = T.length - 1; i >= 0; i--) { const q = T[i], k = Math.min(1.25, q.want * 0.8); q.k += (k - q.k) * (1 - Math.exp(-dt * 1.2)); q.want = 0; if ((q.look -= dt) < 0) this.sill(q); if (q.low === null) { q.k = 0; if (!k) T.splice(i, 1); continue; } if (q.k > 0.45 && i < 5) vol.plume(q, q.x + q.out[0] * 0.5, q.y - 0.1, q.z + q.out[1] * 0.5, 0.55, 0.55 + 0.5 * q.k, 0.5, 22, 0.022); if (q.k < 0.04 && !k) { T.splice(i, 1); continue; } if (q.k > 0.2 && (q.tar = (q.tar ?? 0.4) - dt) < 0) { q.tar = 0.4; const h = 0.5 + 2.1 * q.k, t = R1(), w = rr(-0.3, 0.3) * (1 + t); this.blacken(q.x + q.out[0] * 0.3 + q.out[1] * w, q.y - 0.3 + h * t, q.z + q.out[1] * 0.3 + q.out[0] * w, 0.75 + 0.35 * t, 0.10 * q.k * (1.25 - 0.7 * t)); } if (q.k > 0.5 && (q.climb = (q.climb ?? 2) - dt) < 0) { q.climb = 1; this.climb(q); } if (q.k < 0.12) continue;
+      const [ox, oz] = q.out, f = q.k * (0.92 + 0.08 * Math.sin(this.t * 1.2 + q.seed * 9)), rx = 0.14 + 0.34 * Math.abs(oz), rz = 0.14 + 0.34 * Math.abs(ox), low = q.low, tall = Math.max(0, q.y - 0.72 - low) * 0.8; if (vol.flat) { for (const s of [0, 1, 2]) vol.tongues.put(q.x + ox * (0.15 + 0.22 * s) + oz * (s - 1) * 0.28, low + 0.18 * s, q.z + oz * (0.15 + 0.22 * s) + ox * (s - 1) * 0.28, 0.42 + 0.16 * f, (0.9 + 1.5 * f + tall) * (1 - 0.14 * s), q.seed + s * 1.3, 0.55 + 0.5 * f); continue; } vol.flame(q.x - ox * 0.2, low, q.z - oz * 0.2, rx, 0.8 + 1.9 * f + tall, rz, Math.min(1, 0.4 + f), q.seed, ox * (0.5 + 0.55 * f), oz * (0.5 + 0.55 * f), 1, 1.25); }
   }
 
   /** Три лампы ходят за самыми заметными скоплениями огня. */
@@ -307,7 +335,7 @@ const q = n.host.ref.rb.rotation(), axis = [1 - 2 * (q.y * q.y + q.z * q.z), 2 *
         const { n } = u, far = l.position.distanceToSquared(n) > 9; if (far && l.intensity > 2) { l.intensity *= Math.exp(-dt * 9); } else {
           if (far) l.position.set(n.x, n.y + n.ey + 0.5, n.z); else { const k = 1 - Math.exp(-dt * 5); l.position.x = lerp(l.position.x, n.x, k); l.position.y = lerp(l.position.y, n.y + n.ey * 0.6 + 0.55, k); l.position.z = lerp(l.position.z, n.z, k); }
           const f = 0.86 + 0.09 * Math.sin(this.t * 2.3 + i * 2) + 0.06 * Math.sin(this.t * 5.1 + i * 5) + 0.03 * Math.sin(this.t * 9 + i);
-          l.intensity = lerp(l.intensity, Math.min(38, 10 * u.e) * f, 1 - Math.exp(-dt * 14));
+          l.intensity = lerp(l.intensity, Math.min(17, 5.5 * u.e) * f, 1 - Math.exp(-dt * 14));
         }
       }
       g.set(l.position.x, l.position.y, l.position.z, l.intensity * (l.userData.lamp ? 0.007 : 0.035)); // уличный фонарь подсвечивает дым слабо, пожар — сильно

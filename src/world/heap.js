@@ -11,7 +11,7 @@ export class Heap {
   /** land — земля; D — разрушения: спрашиваем, что стоит на пути. */
   constructor(land, { world, R, D }) {
     Object.assign(this, { land, world, D }); const G = land.grid; Object.assign(this, G); this.ray = new R.Ray({ x: 0, y: 0, z: 0 }, { x: 0, y: -1, z: 0 });
-    this.tiles = new Map(); this.hot = new Set(); this.gates = new Map(); this.wet = new Map(); this.air = []; this.shelf = new Map(); this.over = new Map(); this.time = 0; this.total = 0; this.onGrow = null; land.heap = this;
+    this.tiles = new Map(); this.hot = new Set(); this.gates = new Map(); this.wet = new Map(); this.air = []; this.bank = new Map(); this.least = 0; this.shelf = new Map(); this.over = new Map(); this.time = 0; this.total = 0; this.onGrow = null; land.heap = this;
   }
 
   tile(o, make) { const i = o % this.W, j = (o - i) / this.W, C = this.CELLS, k = Math.floor(j / C) * 4096 + Math.floor(i / C); let t = this.tiles.get(k); if (!t && make) { t = { a: new Float32Array(C * C), b: new Float32Array(C * C).fill(NaN), m: new Float32Array(C * C) }; this.tiles.set(k, t); } this.at = (j % C) * C + (i % C); return t; }
@@ -104,10 +104,17 @@ export class Heap {
     this.total -= out; return out;
   }
 
+  /** Горсть боя от одного попадания холмом не ложится — лежат просто обломки. Насыпь растёт, когда рядом накопилось least кубометров. */
+  save(q) {
+    if (!this.least) { this.pour(q.x, q.z, q.vol, q.brick, q.r); return; } const B = this.bank, i = Math.floor(q.x / 3), j = Math.floor(q.z / 3), key = (a, b) => a * 4096 + b; let c = B.get(key(i, j)); if (!c) B.set(key(i, j), c = { vol: 0, list: [], open: false });
+    c.vol += q.vol; if (c.open) { this.pour(q.x, q.z, q.vol, q.brick, q.r); return; } c.list.push(q); let sum = 0; const near = []; for (let a = i - 1; a <= i + 1; a++) for (let b = j - 1; b <= j + 1; b++) { const u = B.get(key(a, b)); if (u) { sum += u.vol; near.push(u); } }
+    if (sum < this.least) return; for (const u of near) if (!u.open) { u.open = true; for (const p of u.list) this.pour(p.x, p.z, p.vol, p.brick, p.r + 0.3); u.list.length = 0; }
+  }
+
   /** Раз в кадр, не дольше ms миллисекунд. Возвращает true, если поверхность изменилась. */
   update(dt, ms = 1.2) {
     this.time += dt; const t0 = performance.now();
-    if (this.air.length) this.air = this.air.filter((q) => { if (q.t > this.time) return true; this.pour(q.x, q.z, q.vol, q.brick, q.r); this.onPour?.(q); return false; });
+    if (this.air.length) this.air = this.air.filter((q) => { if (q.t > this.time) return true; this.save(q); this.onPour?.(q); return false; });
     if (this.time > (this.shelfAt || 0)) { this.shelfAt = this.time + 0.4; for (const [k, s] of this.shelf) if (!this.D.holds(s.sup)) { this.shelf.delete(k); this.drop([s.x, s.y, s.z], [0, 0, 0], s.vol, s.brick, 1); } }
     if (this.over.size && this.time >= (this.fallAt || 0) && !this.D.crowded) { const [s, q] = this.over.entries().next().value; this.over.delete(s); if (!q.dead && this.shelf.get(s.sup.h) === s) this.load(s, q); }
     if (this.time > (this.gateAt || 0) && this.gates.size) { this.gateAt = this.time + 2.5; this.gates.clear(); }
@@ -118,5 +125,5 @@ export class Heap {
 
   /** Неровность поверхности: завал весь в буграх. */
   lump(x, z, a) { return Math.min(1, a * 2.2) * (0.13 * noise2(x * 1.3, z * 1.3, 9) + 0.10 * noise2(x * 3.1, z * 3.1, 11)); }
-  clear() { this.tiles.clear(); this.hot.clear(); this.gates.clear(); this.wet.clear(); this.shelf.clear(); this.over.clear(); this.air.length = this.total = 0; }
+  clear() { this.tiles.clear(); this.hot.clear(); this.gates.clear(); this.wet.clear(); this.shelf.clear(); this.over.clear(); this.bank.clear(); this.air.length = this.total = 0; }
 }

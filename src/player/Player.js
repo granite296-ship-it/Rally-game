@@ -3,7 +3,7 @@
 import * as THREE from 'three';
 import { clamp, lerp, noise2 } from '../core/math.js';
 
-const EYE = 1.55, CROUCH = 1.0, R = 0.26, HALF = 0.53, MID = HALF + R + 0.02, STEP = 0.42; // рост капсулы 1,58 м: в подъезде и в проёмах остаётся запас
+const EYE = 1.44, CROUCH = 0.95, R = 0.26, HALF = 0.48, MID = HALF + R + 0.02, STEP = 0.42; // рост капсулы 1,48 м: в подъезде и в проёмах остаётся запас
 
 export class Player {
   constructor({ physics, camera, spawn, yaw }) {

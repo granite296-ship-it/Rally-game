@@ -28,12 +28,14 @@ const bin = new Uint8Array(MOST * 2), head = new Int32Array(BINS + 1), ord = new
 /** Мельче этого (радиус на расстояние) кусок на экране не виден: для глаза, для отражения в луже. */
 export const TINY = { eye: 0.0017, mirror: 0.012, shadow: 0.075 };
 /** Где сейчас глаз: мебели в комнатах тень нужна только рядом с ним. */
-export const EYE = new THREE.Vector3();
+export const EYE = new THREE.Vector3(); EYE.zoom = 1; // zoom — во сколько раз прицел приближает
 
 /** Битая кладка ближе этого рисуется кирпич к кирпичу, дальше, в тени и в отражении — облегчённой моделью. */
 export const FINE = 17;
 /** Мебель за целой стеной дальше этого не рисуем: сквозь окно с занавеской её всё равно не разглядеть. */
 const SHUT = 24;
+// Тень отбрасывает освещённая грань, а не изнанка: иначе под стеной на полу остаётся светлая полоса. Чтобы грань не темнила сама себя, глубину отодвигаем, на косом свету — сильнее.
+export const CAST = new THREE.MeshDepthMaterial({ depthPacking: THREE.BasicDepthPacking, polygonOffset: true, polygonOffsetFactor: 2.6, polygonOffsetUnits: 400 });
 const dirty = new Set();
 /** Матрицы и обугленность отправляем все разом перед кадром: посреди отрисовки такая отправка останавливает видеочип. */
 export function flush(renderer) { for (const m of dirty) if (m.visible) { dirty.delete(m); m.send(renderer); } }
@@ -42,7 +44,7 @@ class Page extends THREE.BatchedMesh {
   constructor(size, inst, material) {
     super(inst + 1, size, 0, material); this.name = 'page'; this.layers.enable(3); /* LIT из light.js */ this.size = size; this.most = inst; // последний номер — «никто»: его вершины схлопнуты в точку под землёй
     { const Z = this._matricesTexture.image.data; Z[inst * 16 + 13] = -1e3; Z[inst * 16 + 15] = 1; }
-    this.castShadow = this.receiveShadow = true; this.frustumCulled = false;
+    this.castShadow = this.receiveShadow = true; this.customDepthMaterial = CAST; this.frustumCulled = false;
     const g = this.geometry, T = { position: Float32Array, normal: Int8Array, uv: Float32Array, aSurf: Uint8Array, aEdge: Uint16Array }; this.fresh = true;
     for (const [k, n, norm] of ATTR) g.setAttribute(k, new THREE.BufferAttribute(new T[k](size * n), n, norm)); g.setAttribute('aId', new THREE.BufferAttribute(new Uint16Array(size), 1));
     g.attributes.aId.onUpload(() => { this.fresh = false; }); this._geometryInitialized = true; this._initColorsTexture();

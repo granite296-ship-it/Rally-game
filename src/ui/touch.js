@@ -29,7 +29,7 @@ export class Touch {
     this.hold($('tSlow'), (on) => on && api.slow());
     this.hold($('tTorch'), (on) => on && api.torch());
     this.hold($('tFly'), (on) => { if (on) { api.fly(); this.key('KeyC', false); } });
-    this.hold($('tReset'), (on) => on || api.rebuild()); this.hold($('tMenu'), (on) => on || api.pause());
+    this.hold($('tReset'), (on) => on || api.rebuild()); this.hold($('tDouse'), (on) => on || api.douse()); this.hold($('tMenu'), (on) => on || api.pause());
     [...$('rounds').children].forEach((b, i) => this.hold(b, (on) => { if (i > 3) { if (!on) api.bag(); } else if (on) { api.slot(i); this.buzz(12); } }));
     addEventListener('pointermove', (e) => this.move(e), { passive: true });
     for (const n of ['pointerup', 'pointercancel']) addEventListener(n, (e) => this.drop(e.pointerId, n === 'pointercancel'));
